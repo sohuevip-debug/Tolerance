@@ -69,3 +69,10 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial ex
 - 精确有限平面交叠测量点、约束独立坐标和相关约束通道自动建模。
 - 新命令：`--draft-radial`、`--approved-radial`、`--draft-spatial`。详见 [接口说明](docs/RADIAL_SPATIAL_DRAFT.md)。
 本批未编译、未测试，工程语义、GD&T 和制造分布仍须审核或显式提供。
+
+## 联合空间公差与制造质量场景（仅开发）
+- 多装配约束共享变量，孔径/轴径与轴线偏移共同传播。
+- 有限修剪平面目标、名义重叠段的径向间隙与轴线位置联合分析。
+- 显式相关高斯或完整联合实测记录，多功能目标合格比例与模型范围外未知统计。
+- 保守混合约束成本分配；优化后重新计算全部最坏情况裕量。
+- 新命令：`--joint-fit`、`--optimize-joint-fit`。详见 [接口说明](docs/JOINT_FIT.md)。本批未编译、未测试。

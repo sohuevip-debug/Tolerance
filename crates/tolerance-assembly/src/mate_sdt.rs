@@ -91,16 +91,16 @@ fn solve(a:&[Vec<f64>],b:&[Vec<f64>],d:usize,n:usize,expected_rank:usize)->Resul
     }
     Ok(Solution{columns,nullspace,residual})
 }
-pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:Scenario)->Result<Report,String>{
-    if !s.unassigned_rows_are_ideal||s.reviewer.trim().is_empty()||s.inputs.is_empty()||s.inputs.len()>128||
-        s.measurements.is_empty()||s.measurements.len()>64{return Err("invalid or unconfirmed mate SDT model".into())}
-    let system=mobility::system(scene,planes,cylinders,&s.mobility)?;
-    let d=system.free_occurrences.len()*6;let n=s.inputs.len();
+/// Project reviewed ideal-mate error channels onto arbitrary geometric probes.
+// The caller must validate the probe references and geometry (surface or axis).
+pub(crate) fn project(system:&ConstraintSystem,inputs:&[Input],probes:&[Measurement],allow_size_only:bool)->Result<(Vec<sdt::Measurement>,f64),String>{
+    if inputs.is_empty()||inputs.len()>128||probes.is_empty()||probes.len()>64{return Err("projection input budget exceeded".into())}
+    let d=system.free_occurrences.len()*6;let n=inputs.len();
     if d>192||system.rows.len()>256{return Err("mate SDT solve budget exceeded".into())}
     let row_index:BTreeMap<_,_>=system.rows.iter().enumerate().map(|(i,r)|(r.id.as_str(),i)).collect();
     let mut rhs=vec![vec![0.;n];system.rows.len()];
-    for (j,v) in s.inputs.iter().enumerate(){
-        if v.channels.is_empty(){return Err("variable requires explicit mate channel".into())}
+    for (j,v) in inputs.iter().enumerate(){
+        if v.channels.is_empty()&&!allow_size_only{return Err("variable requires explicit mate channel".into())}
         let mut used=BTreeSet::new();
         for c in &v.channels{
             let i=*row_index.get(c.row_id.as_str()).ok_or("unknown mate channel")?;
@@ -114,8 +114,8 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
     let sol=solve(&system.normalized_jacobian,&rhs,d,n,system.mobility.independent_constraint_rank)?;
     let bodies:BTreeMap<_,_>=system.free_occurrences.iter().enumerate().map(|(i,k)|(k.as_str(),i)).collect();
     let origin=system.reference_origin_mm;let len=system.reference_length_mm;
-    let mut bindings=Vec::new();let mut measurements=Vec::new();
-    for q in s.measurements{
+    let mut measurements=Vec::new();
+    for q in probes{
         let axis_norm=norm(q.direction);
         if !axis_norm.is_finite()||axis_norm<1e-14{return Err("invalid measurement direction".into())}
         let axis=q.direction.map(|x|x/axis_norm);
@@ -124,7 +124,7 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
             if let Some(&i)=bodies.get(key.occurrence_key.as_str()){
                 let moment=mobility::cross(sub(p,origin),axis);
                 for j in 0..3{observable[6*i+j]+=sign*axis[j]*len;observable[6*i+3+j]+=sign*moment[j];}
-                for (j,input) in s.inputs.iter().enumerate(){
+                for (j,input) in inputs.iter().enumerate(){
                     let x=&sol.columns[j];let t=std::array::from_fn(|k|x[6*i+k]*len);let w=std::array::from_fn(|k|x[6*i+3+k]);
                     effects.push(sdt::Effect{variable_id:input.variable.id.clone(),endpoint,pivot_mm:origin,
                         translation_mm_per_unit:t,rotation_rad_per_unit:w});
@@ -140,15 +140,22 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
         }
         // Gauge-fixed small displacement sensitivities, observable under *any*
         // infinitesimal nullspace motion; no finite motion bound is inferred.
-        bindings.push(spatial::Binding{measurement_id:q.id.clone(),a:q.a,b:q.b,confirmed:q.confirmed});
-        measurements.push(sdt::Measurement{id:q.id,point_a_mm:q.point_a_mm,point_b_mm:q.point_b_mm,
+        measurements.push(sdt::Measurement{id:q.id.clone(),point_a_mm:q.point_a_mm,point_b_mm:q.point_b_mm,
             direction:q.direction,effects,limits_mm:q.limits_mm});
     }
+    Ok((measurements,sol.residual))
+}
+pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:Scenario)->Result<Report,String>{
+    if !s.unassigned_rows_are_ideal||s.reviewer.trim().is_empty()||s.inputs.is_empty()||s.inputs.len()>128||
+        s.measurements.is_empty()||s.measurements.len()>64{return Err("invalid or unconfirmed mate SDT model".into())}
+    let system=mobility::system(scene,planes,cylinders,&s.mobility)?;
+    let (measurements,residual)=project(&system,&s.inputs,&s.measurements,false)?;
+    let bindings=s.measurements.iter().map(|q|spatial::Binding{measurement_id:q.id.clone(),a:q.a.clone(),b:q.b.clone(),confirmed:q.confirmed}).collect();
     let model=spatial::Scenario{document_key:s.mobility.document_key.clone(),reviewer:s.reviewer.clone(),bindings,
         model:sdt::Scenario{variables:s.inputs.into_iter().map(|v|v.variable).collect(),measurements,gaussian:s.gaussian,max_linear_rotation_rad:s.max_linear_rotation_rad}};
     let analysis=spatial::evaluate(scene,&model)?;
     Ok(Report{document_key:model.document_key,reviewer:model.reviewer,constraints:system,bindings:model.bindings,
-        analysis,max_relative_equation_residual:sol.residual,
+        analysis,max_relative_equation_residual:residual,
         status:"observable_first_order_ideal_mate_sensitivity_not_nonlinear_contact_or_free_motion_bound"})
 }
 #[cfg(test)]

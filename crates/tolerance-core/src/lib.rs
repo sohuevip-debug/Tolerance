@@ -11,6 +11,7 @@ pub mod form;
 pub mod form3d;
 pub mod zone_sdt;
 pub mod material_zone;
+pub mod mixed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceSource {

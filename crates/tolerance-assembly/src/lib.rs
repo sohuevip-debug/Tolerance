@@ -27,6 +27,7 @@ pub mod functional_targets;
 pub mod shared_stackup;
 pub mod radial_draft;
 pub mod spatial_draft;
+pub mod joint_fit;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};

@@ -8,7 +8,7 @@ fn sub(a:V,b:V)->V{std::array::from_fn(|i|a[i]-b[i])}
 fn dot(a:V,b:V)->f64{a.iter().zip(b).map(|(x,y)|x*y).sum()}
 fn cross(a:V,b:V)->V{[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
 fn finite(v:V)->bool{v.iter().all(|x|x.is_finite())}
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variable{
     pub id:String,pub unit:String,pub source:String,pub lower:f64,pub upper:f64,
@@ -22,7 +22,7 @@ pub struct Effect{
     pub variable_id:String,pub endpoint:Endpoint,pub pivot_mm:V,
     pub translation_mm_per_unit:V,pub rotation_rad_per_unit:V,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Measurement{
     pub id:String,pub point_a_mm:V,pub point_b_mm:V,pub direction:V,
@@ -66,7 +66,7 @@ pub struct Report{
 }
 fn valid_interval(x:f64,y:f64)->bool{x.is_finite()&&y.is_finite()&&x<=y}
 fn name(s:&str)->bool{!s.trim().is_empty()}
-fn factor(g:&Gaussian,n:usize)->Result<Vec<Vec<f64>>,String>{
+pub(crate) fn factor(g:&Gaussian,n:usize)->Result<Vec<Vec<f64>>,String>{
     if !name(&g.source)||g.means.len()!=n||g.sigmas.len()!=n||g.correlation.len()!=n||
         g.correlation.iter().any(|r|r.len()!=n)||g.means.iter().any(|x|!x.is_finite())||
         g.sigmas.iter().any(|x|!x.is_finite()||*x<0.){
