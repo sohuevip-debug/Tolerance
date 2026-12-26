@@ -3,7 +3,7 @@ mod drafton_run;
 use tolerance_core::{analyze, Deviation, DimensionTerm, EvidenceSource, Stackup};
 
 fn usage() -> &'static str {
-    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json> | --suggest-tolerances <trim.json> <target.json> <catalog.json> <context.json> | --approved-stackup <trim.json> <target.json> <catalog.json> <context.json> <approval.json> | --sdt <scenario.json> | --optimize-sdt <scenario.json> <policy.json> | --datum-candidates <trim.json> <cylinders.json> | --constraint-system <scenario.json> <trim.json> <cylinders.json> | --mate-sdt <scenario.json> <trim.json> <cylinders.json> | --gdt <scenario.json> | --position-sdt <scenario.json>] | tolerance --form <scenario.json> | tolerance --semantic-train <dataset.json> | tolerance --inspect-export <exchange.json> <trim.json> [cylinders.json] | tolerance --drafton-step <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --drafton-step-full <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
+    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json> | --suggest-tolerances <trim.json> <target.json> <catalog.json> <context.json> | --approved-stackup <trim.json> <target.json> <catalog.json> <context.json> <approval.json> | --sdt <scenario.json> | --optimize-sdt <scenario.json> <policy.json> | --datum-candidates <trim.json> <cylinders.json> | --constraint-system <scenario.json> <trim.json> <cylinders.json> | --mate-sdt <scenario.json> <trim.json> <cylinders.json> | --gdt <scenario.json> | --position-sdt <scenario.json> | --datum-321 <scenario.json> | --finite-position <scenario.json>] | tolerance --form <scenario.json> | tolerance --semantic-train <dataset.json> | tolerance --inspect-export <exchange.json> <trim.json> [cylinders.json] | tolerance --drafton-step <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --drafton-step-full <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
 }
 fn read_csv(path: &str, limits: Option<(f64,f64)>) -> Result<Stackup,String> {
     let data=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -45,6 +45,14 @@ fn brep_mode(args:&[String])->Result<(),String>{
     eprintln!("Verified analytic faces: {}; diagnostics: {:?}",scene.faces.len(),scene.diagnostics);
     if args.len()==2 {
         let report=relations::discover(&scene,relations::SearchOptions::default()).map_err(|e|e.to_string())?;
+        println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+    } else if args.len()==4 && args[2]=="--datum-321" {
+        let scenario:tolerance_assembly::datum_321::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+        let report=tolerance_assembly::datum_321::evaluate(&scene,&scenario)?;
+        println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+    } else if args.len()==4 && args[2]=="--finite-position" {
+        let scenario:tolerance_assembly::finite_position::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+        let report=tolerance_assembly::finite_position::evaluate(&scene,scenario)?;
         println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
     } else if args.len()==4 && args[2]=="--position-sdt" {
         let scenario:tolerance_assembly::position_sdt::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;

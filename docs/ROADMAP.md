@@ -169,3 +169,13 @@ trim sidecars; reference length and model training-data identifier must be expli
   zonotope radial extrema and worst-case diameter. No automatic datum
   priority, finite trim verification, standard position interpretation or
   joint radial process probability.
+
+## Prioritized point locators, affine material coupling, finite poses
+- P8: ordered 3-2-1 explicit locator observations on nominal exact feature
+  IDs, conditioning and residual checks. Physical datum simulators pending.
+- P8/P7: material-condition affine size/position coupling over the common SDT
+  variable box, angular support partition and separate size interval acceptance.
+  No full GD&T standard semantics, automatic material side, or datum shift.
+- P7: finite rigid axis-angle pose for both target and reference and exact
+  axis segment radial extrema. Nonlinear contact/clearance solve and finite
+  worst-case search pending.

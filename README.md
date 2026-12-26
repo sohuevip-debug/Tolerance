@@ -143,3 +143,18 @@ specified segment along the target axis; no trimmed length is inferred.
 The shared-variable 2D zonotope is traversed at each segment end and the
 larger radial bound doubled. First-order relative rigid motions only, no
 datum simulator, material-condition coupling, nonlinear motion or yield.
+
+## Prioritized locators, material allowance, finite pose
+```sh
+cargo run -p tolerance-cli -- --brep examples/gdt.exchange.json --datum-321 examples/gdt.datum-321.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --position-sdt examples/assembly.material-sdt.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --finite-position examples/assembly.finite-position.json
+```
+Ordered 3-2-1 point contacts constrain 3, 5, then 6 rigid DOF; explicit
+observations, not an automatic physical datum simulator. The position SDT
+material policy uses an affine size law on the same bounded variables.
+Angular support partition computes the maximum position minus allowance,
+and separately checks size bounds. User confirms feature role and condition.
+The finite pose uses axis-angle rigid transforms on both cylinders and
+checks the specified segment, not a contact equilibrium or worst-case search.
+No standard compliance, trim span or process distribution is inferred.
