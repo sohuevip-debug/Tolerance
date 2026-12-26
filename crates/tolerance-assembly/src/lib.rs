@@ -7,6 +7,7 @@ pub mod axial;
 pub mod contact;
 pub mod fit;
 pub mod mobility;
+pub mod semantic;
 pub mod proposal;
 
 use std::collections::{HashMap, HashSet, VecDeque};

@@ -1,0 +1,18 @@
+{
+  "feature_schema": "tolerance.relation_features.v1",
+  "model_id": "synthetic-test-coefficients-not-trained",
+  "training_data_id": "synthetic-fixture-no-training",
+  "reference_length_mm": 10,
+  "weights": [
+    0,
+    0,
+    1,
+    1,
+    -1,
+    -1,
+    -1,
+    0
+  ],
+  "intercept": 0,
+  "abstain_below_score": 0.1
+}

@@ -71,3 +71,13 @@ Native extraction, material side inference and calibrated AI remain open.
 - CLI `--dof examples/assembly.mobility.json examples/assembly.trim.json examples/assembly.cylinders.json`
   after `--brep examples/assembly.exchange.json`. Synthetic tests, actual Drafton
   runtime/native regression pending; no AI inference claim.
+
+## Semantic feature and optional model inference increment
+Versioned eight-channel dimensionless features from finite relation geometry; optional
+external-model linear ranker in Rust with schema and normalization checks, raw scores
+and explicit abstention threshold. Neither trained weights nor calibrated probabilities
+are shipped; the example coefficients are synthetic test inputs only. Model output
+cannot auto-confirm mates, set tolerances or alter deterministic stack-up results.
+A production data corpus, feature/label curation, trained GNN, held-out evaluation and
+calibration remain open. Use `--semantic-features` or `--semantic-rank` with the two
+trim sidecars; reference length and model training-data identifier must be explicit.

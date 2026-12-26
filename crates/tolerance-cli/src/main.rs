@@ -2,7 +2,7 @@ use std::{env,fs};
 use tolerance_core::{analyze, Deviation, DimensionTerm, EvidenceSource, Stackup};
 
 fn usage() -> &'static str {
-    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json>] | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
+    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json>] | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
 }
 fn read_csv(path: &str, limits: Option<(f64,f64)>) -> Result<Stackup,String> {
     let data=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -35,7 +35,7 @@ fn example()->Stackup{
                    t("B",40.0,0.08,-1.0),t("C",29.5,0.05,-1.0)]}
 }
 fn brep_mode(args:&[String])->Result<(),String>{
-    use tolerance_assembly::{axial,relations,contact,proposal,radial,fit,mobility};
+    use tolerance_assembly::{axial,relations,contact,proposal,radial,fit,mobility,semantic};
     use tolerance_drafton_bridge::exchange::Exchange;
     let read=|p:&str|fs::read_to_string(p).map_err(|e|e.to_string());
     let raw:Exchange=serde_json::from_str(&read(&args[1])?).map_err(|e|e.to_string())?;
@@ -45,6 +45,19 @@ fn brep_mode(args:&[String])->Result<(),String>{
     if args.len()==2 {
         let report=relations::discover(&scene,relations::SearchOptions::default()).map_err(|e|e.to_string())?;
         println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+    } else if args.len()==6 && (args[2]=="--semantic-features" || args[2]=="--semantic-rank") {
+        let planes:contact::TrimInput=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+        let cylinders:fit::CylinderTrimInput=serde_json::from_str(&read(&args[4])?).map_err(|e|e.to_string())?;
+        if args[2]=="--semantic-features" {
+            let length=args[5].parse::<f64>().map_err(|e|e.to_string())?;
+            let batch=semantic::features(&scene,&planes,&cylinders,length)?;
+            println!("{}",serde_json::to_string_pretty(&batch).map_err(|e|e.to_string())?);
+        } else {
+            let model:semantic::LinearRanker=serde_json::from_str(&read(&args[5])?).map_err(|e|e.to_string())?;
+            let batch=semantic::features(&scene,&planes,&cylinders,model.reference_length_mm)?;
+            let report=semantic::rank(batch,&model)?;
+            println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+        }
     } else if args.len()==6 && args[2]=="--dof" {
         let s:mobility::MobilityScenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
         let planes:contact::TrimInput=serde_json::from_str(&read(&args[4])?).map_err(|e|e.to_string())?;
