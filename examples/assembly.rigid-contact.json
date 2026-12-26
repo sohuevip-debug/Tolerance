@@ -1,0 +1,132 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "reviewer": "Synthetic reviewer",
+  "source": "Synthetic reviewed rigid mates with initial tilt",
+  "parts": [
+    {
+      "occurrence_key": "A",
+      "pivot_mm": [
+        0,
+        0,
+        10
+      ],
+      "initial_translation_mm": [
+        0,
+        0,
+        0
+      ],
+      "initial_rotation_rad": [
+        0,
+        0,
+        0
+      ],
+      "translation_bounds_mm": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "rotation_bounds_rad": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    {
+      "occurrence_key": "B",
+      "pivot_mm": [
+        0,
+        0,
+        10
+      ],
+      "initial_translation_mm": [
+        0.5,
+        0,
+        0.25
+      ],
+      "initial_rotation_rad": [
+        0.05,
+        0.1,
+        0
+      ],
+      "translation_bounds_mm": [
+        [
+          -1,
+          -1,
+          -1
+        ],
+        [
+          1,
+          1,
+          1
+        ]
+      ],
+      "rotation_bounds_rad": [
+        [
+          -0.3,
+          -0.3,
+          -0.3
+        ],
+        [
+          0.3,
+          0.3,
+          0.3
+        ]
+      ]
+    }
+  ],
+  "mates": [
+    {
+      "kind": "planar",
+      "a": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "b": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "gap_limits_mm": [
+        0,
+        0.01
+      ],
+      "min_projected_overlap_mm2": 0.5
+    },
+    {
+      "kind": "cylinder",
+      "hole": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 3
+      },
+      "shaft": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 3
+      },
+      "hole_radius_delta_mm": 0,
+      "shaft_radius_delta_mm": 0,
+      "min_radial_clearance_mm": 0.02,
+      "min_axial_overlap_mm": 1
+    }
+  ],
+  "rotation_scale_mm": 10,
+  "residual_mm": 1e-8,
+  "parallel_tolerance_rad": 1e-8,
+  "max_iterations": 100
+}

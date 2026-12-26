@@ -26,13 +26,13 @@ fn validate(p:&Pose)->Result<(),String>{
         return Err("invalid explicit finite pose (rotation magnitude must be <= pi)".into())
     }Ok(())
 }
-fn rotate(v:V,r:V)->V{
+pub(crate) fn rotate(v:V,r:V)->V{
     let t=norm(r);
     let (a,b)=if t<1e-5{let q=t*t;(1.-q/6.+q*q/120.,0.5-q/24.+q*q/720.)}else{(t.sin()/t,(1.-t.cos())/(t*t))};
     let c=cross(r,v);let d=cross(r,c);
     std::array::from_fn(|i|v[i]+a*c[i]+b*d[i])
 }
-fn transform(v:V,p:&Pose)->V{
+pub(crate) fn transform(v:V,p:&Pose)->V{
     let q=rotate(sub(v,p.pivot_mm),p.rotation_vector_rad);
     std::array::from_fn(|i|q[i]+p.pivot_mm[i]+p.translation_mm[i])
 }

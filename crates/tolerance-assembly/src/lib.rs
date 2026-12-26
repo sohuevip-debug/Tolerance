@@ -18,6 +18,7 @@ pub mod gdt;
 pub mod datum_321;
 pub mod finite_position;
 pub mod translation_contact;
+pub mod rigid_contact;
 pub mod position_sdt;
 pub mod training;
 pub mod proposal;
