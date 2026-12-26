@@ -7,6 +7,8 @@ use cad_ir_consumer::{ConsumedScene,ConsumedModelRef};
 use crate::exact_geometry::ExactGeometryBundle;
 use serde_json::{json,Value};
 use std::collections::HashSet;
+#[path = "tolerance_trim.rs"]
+mod tolerance_trim;
 
 pub fn build_exchange(document_key:&str,doc:&Document,scene:&ConsumedScene,bundle:&ExactGeometryBundle)->Result<Value,String>{
     if document_key.trim().is_empty(){return Err("document revision key required".into())}
@@ -62,17 +64,24 @@ pub fn build_exchange(document_key:&str,doc:&Document,scene:&ConsumedScene,bundl
 /// supplies a revision identifier; use the source file digest/PLM revision in
 /// production. Refuse implicit overwrite of input or prior export.
 pub fn run_cli(args:&[std::ffi::OsString])->Result<(),String>{
-    if args.len()!=5 {return Err("usage: drafton --tolerance-export model.step output.json document-revision-key".into())}
+    if args.len()!=5 && args.len()!=6 {return Err("usage: drafton --tolerance-export model.step output.json document-revision-key [planar-trim.json]".into())}
     let path=std::path::Path::new(&args[2]);
     let output=std::path::Path::new(&args[3]);
     let revision=args[4].to_str().ok_or("revision key must be UTF-8")?;
     if revision.trim().is_empty(){return Err("document revision key required".into())}
     if output.exists(){return Err(format!("output already exists: {}",output.display()))}
+    let trim_output=args.get(5).map(std::path::Path::new);
+    if trim_output.is_some_and(|p|p.exists()||p==output){return Err("trim output must be a separate new file".into())}
     let doc=crate::step_ir_import::import_step(path)?;
     let scene=cad_ir_consumer::consume(&doc).map_err(|errors|format!("consume failed: {errors:#?}"))?;
     let bundle=ExactGeometryBundle::build(&doc,&scene.exact_geometries);
     let value=build_exchange(revision,&doc,&scene,&bundle)?;
+    let trim=if trim_output.is_some(){Some(tolerance_trim::build_planar_trim(revision,&doc,&scene,&bundle)?)}else{None};
     let file=std::fs::OpenOptions::new().write(true).create_new(true).open(output).map_err(|e|e.to_string())?;
     serde_json::to_writer_pretty(file,&value).map_err(|e|e.to_string())?;
+    if let (Some(path),Some(trim))=(trim_output,trim){
+        let file=std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e|e.to_string())?;
+        serde_json::to_writer_pretty(file,&trim).map_err(|e|e.to_string())?;
+    }
     Ok(())
 }
