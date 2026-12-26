@@ -271,3 +271,5 @@ mod tests {
         assert_eq!(r.predicted_yield, Some(1.0));
     }
 }
+
+pub mod contact_projection;
