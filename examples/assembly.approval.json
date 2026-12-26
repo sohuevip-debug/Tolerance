@@ -1,0 +1,79 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "catalog_id": "synthetic-demo-not-standard",
+  "catalog_revision": "1",
+  "reviewer": "synthetic fixture reviewer (not production approval)",
+  "direction": [
+    0,
+    0,
+    1
+  ],
+  "acceptance_limits_mm": [
+    29.7,
+    30.3
+  ],
+  "edges": [
+    {
+      "from": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 1
+      },
+      "to": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "nominal_mm": 10,
+      "confirmed": true,
+      "lower_deviation_mm": -0.05,
+      "upper_deviation_mm": 0.07,
+      "origin": {
+        "kind": "catalog",
+        "rule_id": "demo-0-10",
+        "source": "Synthetic regression only; not ISO/GB/ASME"
+      }
+    },
+    {
+      "from": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "to": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "nominal_mm": 0,
+      "confirmed": true,
+      "lower_deviation_mm": -0.02,
+      "upper_deviation_mm": 0.02,
+      "origin": {
+        "kind": "manual",
+        "source": "Synthetic explicit contact allowance"
+      }
+    },
+    {
+      "from": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "to": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 2
+      },
+      "nominal_mm": 20,
+      "confirmed": true,
+      "lower_deviation_mm": -0.1,
+      "upper_deviation_mm": 0.15,
+      "origin": {
+        "kind": "catalog",
+        "rule_id": "demo-10-30",
+        "source": "Synthetic regression only; not ISO/GB/ASME"
+      }
+    }
+  ]
+}
