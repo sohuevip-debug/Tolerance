@@ -50,7 +50,7 @@ impl Default for ContactPolicy {
 type P2=[f64;2];
 fn cross(a:[f64;3],b:[f64;3])->[f64;3]{[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
 fn normal(a:[f64;3])->Option<[f64;3]>{let n=norm(a);if !n.is_finite()||n<1e-14{None}else{Some(a.map(|x|x/n))}}
-fn basis(n:[f64;3])->Option<([f64;3],[f64;3])>{
+pub(crate) fn basis(n:[f64;3])->Option<([f64;3],[f64;3])>{
     let a=if n[0].abs()<0.8{[1.,0.,0.]}else{[0.,1.,0.]};
     let u=normal(cross(n,a))?;Some((u,cross(n,u)))
 }
@@ -59,11 +59,11 @@ fn signed_area(p:&[P2])->f64{
     if p.len()<3{return 0.}
     (1..p.len()-1).map(|i|orient(p[0],p[i],p[i+1])).sum::<f64>()*0.5
 }
-fn project(p:&[[f64;3]],origin:[f64;3],u:[f64;3],v:[f64;3])->Vec<P2>{
+pub(crate) fn project(p:&[[f64;3]],origin:[f64;3],u:[f64;3],v:[f64;3])->Vec<P2>{
     p.iter().map(|x|{let d=sub(*x,origin);[dot(d,u),dot(d,v)]}).collect()
 }
 /// Strict convexity, consistent winding, no duplicate or self-intersecting loop.
-fn checked_polygon(mut p:Vec<P2>)->Result<Vec<P2>,String>{
+pub(crate) fn checked_polygon(mut p:Vec<P2>)->Result<Vec<P2>,String>{
     if p.iter().flatten().any(|x| !x.is_finite()){return Err("nonfinite trim".into())}
     let area=signed_area(&p);
     if !area.is_finite()||area.abs()<=1e-14{return Err("degenerate trim".into())}
@@ -77,7 +77,7 @@ fn checked_polygon(mut p:Vec<P2>)->Result<Vec<P2>,String>{
     Ok(p)
 }
 /// Convex polygon clipping against all half-planes. No area from point/edge touch.
-fn overlap(mut p:Vec<P2>,q:&[P2])->Result<f64,String>{
+pub(crate) fn overlap(mut p:Vec<P2>,q:&[P2])->Result<f64,String>{
     for i in 0..q.len(){
         let a=q[i];let b=q[(i+1)%q.len()];
         if p.is_empty(){return Ok(0.)}

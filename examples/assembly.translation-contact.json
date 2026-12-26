@@ -1,0 +1,82 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "reviewer": "Synthetic reviewer",
+  "source": "Explicit synthetic ideal fit and gap constraints",
+  "parts": [
+    {
+      "occurrence_key": "A",
+      "preferred_mm": [
+        0,
+        0,
+        0
+      ],
+      "lower_mm": [
+        0,
+        0,
+        0
+      ],
+      "upper_mm": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "occurrence_key": "B",
+      "preferred_mm": [
+        0.5,
+        0,
+        0.25
+      ],
+      "lower_mm": [
+        -1,
+        -1,
+        -1
+      ],
+      "upper_mm": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "mates": [
+    {
+      "kind": "planar",
+      "a": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "b": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "gap_limits_mm": [
+        0,
+        0.01
+      ],
+      "min_projected_overlap_mm2": 0.5
+    },
+    {
+      "kind": "cylinder",
+      "hole": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 3
+      },
+      "shaft": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 3
+      },
+      "hole_radius_delta_mm": 0,
+      "shaft_radius_delta_mm": 0,
+      "min_radial_clearance_mm": 0.02,
+      "min_axial_overlap_mm": 1
+    }
+  ],
+  "residual_mm": 1e-8,
+  "max_iterations": 2000
+}
