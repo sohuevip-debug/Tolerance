@@ -67,6 +67,37 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
             });
         }
     }
+    if let Some(slabs)=e["slab_zones"].as_array().filter(|v|!v.is_empty()){
+        ui.separator();ui.heading("Planar orientation / form zones");
+        ui.small("Floating zone width over all finite convex trim vertices; fixed-normal form is not minimum-zone flatness.");
+        for (i,o) in slabs.iter().enumerate(){
+            let q=&content["planar_slabs"][i];let trace=&content["slab_traces"][i];
+            ui.group(|ui|{
+                ui.strong(format!("{} · {}",q["id"].as_str().unwrap_or("Planar slab"),q["zone"]["kind"].as_str().unwrap_or("unknown")));
+                ui.label(format!("Outer width: {} · limit: {} mm",interval(&o["outer_width_mm"]),o["width_limit_mm"]));
+                ui.label(format!("Largest witnessed width enclosure: {}",interval(&o["strongest_witness_width_mm"])));
+                if o["witnessed_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness exceeds zone");}
+                else if o["outer_bounds_within_limit"].as_bool()==Some(true){
+                    ui.colored_label(Color32::GREEN,if e["feasible_midpoints"].as_u64().unwrap_or(0)>0||e["fully_feasible_boxes"].as_u64().unwrap_or(0)>0{"Envelope in zone"}else{"Conditional inclusion"});
+                }else{ui.colored_label(Color32::YELLOW,"Zone verdict unresolved");}
+                ui.horizontal(|ui|{
+                    for (name,label) in [("target","Select target plane"),("reference","Select reference plane")]{
+                        if let Ok(key)=serde_json::from_value::<FaceKey>(q[name].clone()){
+                            if ui.button(label).clicked(){*selected=Some(key);navigate=true;}
+                        }
+                    }
+                });
+                ui.collapsing("Finite trim and witness",|ui|{
+                    ui.label(format!("Nominal required width: {} mm",trace["nominal_required_width_mm"]));
+                    ui.label(format!("Zone normal: {} · geometry error sum: {} mm (not included)",trace["zone_normal_world"],trace["geometry_error_sum_mm"]));
+                    if let Some(idx)=o["governing_pair_index"].as_u64().and_then(|v|usize::try_from(v).ok()){
+                        if let Some(pair)=trace["vertex_pairs"].get(idx){ui.label(format!("Governing native vertex indices (zero-based): {pair}"));}
+                    }
+                    if !o["strongest_witness"].is_null(){ui.small("Joint normalized vector and all vertex pair coefficients are included in the JSON report.");}
+                });
+            });
+        }
+    }
     ui.small("Witnesses and bounds apply to the linear model only. Outer bounds beyond limits do not prove a violation; absence of a witness does not prove infeasibility.");
     navigate
 }

@@ -322,6 +322,17 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["planar_slab_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft planar orientation / form candidates",|ui|{
+                    ui.small("Reference assignments and form variation require review. No nominal face implies real flatness.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit floating envelope with {}",candidate["id"].as_str().unwrap_or("planar candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["planar_slabs"]=serde_json::json!([candidate]);
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-planar-draft.json".into();
+                        }
+                    }
+                });
+            }
         }
         let list=["targets","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){

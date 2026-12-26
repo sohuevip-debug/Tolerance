@@ -46,12 +46,40 @@ pub struct AxisTrace{
     pub coefficients_mm_per_unit:[[Vec<f64>;2];2],
     pub geometry_error_sum_mm:f64,
 }
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum SlabKind{
+    Parallelism,
+    Perpendicularity{zone_normal_world:V},
+    Angularity{zone_normal_world:V,acute_plane_angle_rad:f64},
+    /// Fixed normal following the target itself. Not minimum-zone flatness.
+    FixedNormalForm,
+}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanarSlab{
+    pub id:String,pub target:FaceKey,pub reference:FaceKey,pub source:String,pub confirmed:bool,
+    pub width_limit_mm:f64,pub zone:SlabKind,
+    /// One list per native target vertex, in the original trim order.
+    /// Explicit projected height errors (mm per variable unit).
+    #[serde(default)]pub vertex_effects_mm_per_unit:Vec<Vec<Coupling>>,
+    /// If any vertex effects are present, the reviewer must confirm the
+    /// bounded piecewise-affine height field across the entire polygon.
+    #[serde(default)]pub affine_height_field_confirmed:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct SlabTrace{
+    pub id:String,pub vertices_mm:Vec<V>,pub zone_normal_world:V,
+    pub vertex_pairs:Vec<[usize;2]>,pub nominal_differences_mm:Vec<f64>,
+    pub pair_coefficients_mm_per_unit:Vec<Vec<f64>>,pub geometry_error_sum_mm:f64,
+    pub nominal_required_width_mm:f64,
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,
     pub body_bounds:Vec<BodyBounds>,pub bands:Vec<Band>,pub variables:Vec<Variable>,
-    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
 }
 #[derive(Debug,Serialize)]
 pub struct Report<'a>{
@@ -62,6 +90,7 @@ pub struct Report<'a>{
     pub constraint_coefficients:Vec<Vec<f64>>,pub normalized_band_intervals:Vec<be::Interval>,
     pub measurements:&'a [Measurement],pub measurement_coefficients:Vec<Vec<f64>>,
     pub axis_positions:&'a [AxisPosition],pub axis_traces:Vec<AxisTrace>,
+    pub planar_slabs:&'a [PlanarSlab],pub slab_traces:Vec<SlabTrace>,
     pub envelope:be::Report,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
@@ -76,7 +105,7 @@ fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:
     }Ok(())
 }
 pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario)->Result<Report<'a>,String>{
-    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty())||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
+    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty())||s.planar_slabs.len()>16||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
         return Err("missing reviewed bounded linear assembly model".into())
     }
@@ -197,14 +226,95 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
             zones.push(be::AxisZone{stations,diameter_limit_mm:q.diameter_limit_mm});
         }
     }
+    let mut slabs=Vec::new();let mut slab_traces=Vec::new();let mut pair_count=0usize;
+    for q in &s.planar_slabs{
+        if !q.confirmed||!evidence(&q.id)||!ids.insert(&q.id)||!evidence(&q.source)||!q.width_limit_mm.is_finite()||q.width_limit_mm<0.{
+            return Err("invalid reviewed planar slab check".into())
+        }
+        let t=faces.get(&q.target).ok_or("unknown slab target plane")?;
+        let r=faces.get(&q.reference).ok_or("unknown slab reference plane")?;
+        let (AnalyticSurface::Plane(tplane),AnalyticSurface::Plane(rplane))=(&t.surface,&r.surface) else{return Err("planar slab requires exact analytic planes".into())};
+        let form=matches!(&q.zone,SlabKind::FixedNormalForm);
+        if form!=(q.target==q.reference){return Err("fixed-normal form requires target as reference; orientation requires distinct planes".into())}
+        let normal=match &q.zone{
+            SlabKind::Parallelism=>rplane.normal,
+            SlabKind::Perpendicularity{zone_normal_world}=>{
+                if !finite(*zone_normal_world)||(norm(*zone_normal_world)-1.).abs()>1e-10||dot(*zone_normal_world,rplane.normal).abs()>1e-9{
+                    return Err("perpendicularity requires explicit unit zone normal transverse to datum normal".into())
+                }*zone_normal_world
+            }
+            SlabKind::Angularity{zone_normal_world,acute_plane_angle_rad}=>{
+                if !finite(*zone_normal_world)||(norm(*zone_normal_world)-1.).abs()>1e-10||!acute_plane_angle_rad.is_finite()||
+                    *acute_plane_angle_rad<=0.||*acute_plane_angle_rad>=std::f64::consts::FRAC_PI_2||
+                    (dot(*zone_normal_world,rplane.normal).abs()-acute_plane_angle_rad.cos()).abs()>1e-9{
+                    return Err("angularity requires reviewed acute angle and matching unit zone normal".into())
+                }*zone_normal_world
+            }
+            SlabKind::FixedNormalForm=>tplane.normal,
+        };
+        if !finite(normal)||(norm(normal)-1.).abs()>1e-10{return Err("invalid slab zone direction".into())}
+        let patch=trims.get(&q.target).ok_or("slab requires finite exact convex target trim")?;
+        let count=patch.vertices_mm.len();
+        if !(3..=64).contains(&count){return Err("unsupported slab polygon vertex count".into())}
+        pair_count=pair_count.saturating_add(count*(count-1)/2);
+        if pair_count>4096{return Err("planar slab pair budget exceeded; no trim vertices silently omitted".into())}
+        if !q.vertex_effects_mm_per_unit.is_empty()&&(!q.affine_height_field_confirmed||q.vertex_effects_mm_per_unit.len()!=count){
+            return Err("vertex form effects require reviewed complete affine height field and native vertex order".into())
+        }
+        if form&&q.vertex_effects_mm_per_unit.iter().all(Vec::is_empty){return Err("fixed-normal form requires explicit vertex variation; rigid geometry alone cannot infer flatness".into())}
+        let err=t.geometric_error_mm+if form{0.}else{r.geometric_error_mm};
+        if !err.is_finite()||err<0.{return Err("invalid slab geometry error".into())}
+        // Project the trim witnesses onto the nominal analytic target plane.
+        // The reconstruction error is tracked separately, not treated as form.
+        let mut vertices=Vec::new();let mut vertex_coefficients=Vec::new();
+        for (i,&p) in patch.vertices_mm.iter().enumerate(){
+            let h=dot(sub(p,tplane.point_mm),tplane.normal);
+            if !finite(p)||!h.is_finite()||h.abs()>t.geometric_error_mm.max(1e-9){return Err("slab vertex off support".into())}
+            let v:V=std::array::from_fn(|j|p[j]-h*tplane.normal[j]);
+            if !finite(v){return Err("projected slab vertex overflow".into())}
+            vertices.push(v);
+            let mut coefficients=vec![0.;s.variables.len()];
+            if let Some(effects)=q.vertex_effects_mm_per_unit.get(i){apply(effects,&mut coefficients,&vars,0,1.,&mut used)?;}
+            vertex_coefficients.push(coefficients);
+        }
+        let (u,v)=contact::basis(tplane.normal).ok_or("invalid slab support basis")?;
+        contact::checked_polygon(contact::project(&vertices,vertices[0],u,v))?;
+        // Common translations cancel in the floating slab. Relative angular
+        // coefficients include rotation of the reference zone normal.
+        for key in [&q.target,&q.reference]{
+            if !bodies.contains_key(key.occurrence_key.as_str())&&!s.mobility.fixed_occurrences.contains(&key.occurrence_key){
+                return Err("unmodeled slab occurrence".into())
+            }
+        }
+        let mut differences=Vec::new();let mut pairs=Vec::new();let mut nominal_width=0.0_f64;
+        for i in 0..count{for j in i+1..count{
+            let delta=sub(vertices[j],vertices[i]);let nominal=dot(delta,normal);
+            if !nominal.is_finite(){return Err("slab nominal width overflow".into())}
+            nominal_width=nominal_width.max(nominal.abs());
+            let mut coefficients=vec![0.;n];
+            let moment=mobility::cross(delta,normal);
+            for (key,sign) in [(&q.target,1.),(&q.reference,-1.)]{
+                if let Some(&body)=bodies.get(key.occurrence_key.as_str()){
+                    for k in 0..3{coefficients[6*body+3+k]+=sign*moment[k];}
+                }
+            }
+            for k in 0..s.variables.len(){coefficients[d+k]=vertex_coefficients[j][k]-vertex_coefficients[i][k];}
+            pairs.push([i,j]);differences.push(be::Affine{coefficients,nominal});
+        }}
+        slab_traces.push(SlabTrace{id:q.id.clone(),vertices_mm:vertices,zone_normal_world:normal,vertex_pairs:pairs,
+            nominal_differences_mm:differences.iter().map(|c|c.nominal).collect(),
+            pair_coefficients_mm_per_unit:differences.iter().map(|c|c.coefficients.clone()).collect(),
+            geometry_error_sum_mm:err,nominal_required_width_mm:nominal_width});
+        slabs.push(be::SlabZone{differences,width_limit_mm:q.width_limit_mm});
+    }
     if used.len()!=vars.len(){return Err("unused explicit error variable".into())}
-    let envelope=be::evaluate_with_zones(&domain,&rows,&probes,&zones,s.policy)?;
+    let envelope=be::evaluate_with_geometric_zones(&domain,&rows,&probes,&zones,&slabs,s.policy)?;
     Ok(Report{document_key:scene.document_key.clone(),reviewer:&s.reviewer,source:&s.source,constraints:system,
         body_bounds:&s.body_bounds,bands:&s.bands,variable_ids:s.variables.iter().map(|v|v.id.as_str()).collect(),
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,envelope,
+        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T, datum mobility or material-condition bonus. Direct station effects assume affine interpolation along the segment. Geometry error is reported, not incorporated into the bounds. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T, datum mobility or material-condition bonus. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }
