@@ -81,3 +81,19 @@ cannot auto-confirm mates, set tolerances or alter deterministic stack-up result
 A production data corpus, feature/label curation, trained GNN, held-out evaluation and
 calibration remain open. Use `--semantic-features` or `--semantic-rank` with the two
 trim sidecars; reference length and model training-data identifier must be explicit.
+
+## No-PMI rule suggestions, trainable baseline and native-export orchestration
+- P5: revisioned user-supplied mm catalog, exact process/material/grade context,
+  nonoverlapping (min,max] size ranges, asymmetric deviations with signed reversal,
+  source trace and abstention. Contact deviations are never inferred. No ISO/GB/ASME
+  table is shipped; synthetic examples are only regression inputs, no process sigma.
+- P6: deterministic Rust logistic-linear training baseline using labeled feature
+  batches and explicit document/family-disjoint holdout, per-split both-class gate,
+  train-only scaling and held-out confusion/precision/recall/F1. Score is not a
+  calibrated probability; candidate recall before the classifier is not measured.
+  Export the returned model object for --semantic-rank. Real labels and GNN pending.
+- P2/P3: --drafton-step invokes the staged headless adapter from an explicitly
+  supplied executable, writes new exchange/trim/report directory and validates
+  revision, exact-face contract, trim coverage and planar candidates. --inspect-export
+  also checks existing files. The native Drafton build and real STEP run are still
+  pending; cylindrical sidecar export is not implemented.

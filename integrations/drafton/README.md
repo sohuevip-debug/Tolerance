@@ -38,3 +38,11 @@ interior points and two offsets. Unsupported faces abstain. Cylindrical trim,
 holes/concave/curved planar boundaries and non-mm native parity are deferred.
 The adapter source is staged here and has **not** been compiled in Drafton or
 validated against a real STEP file. No changes were pushed to Drafton.
+
+## Tolerance orchestration
+After building the patched Drafton binary, run
+`tolerance --drafton-step <drafton-exe> <model.step> <new-output-dir> <revision-key>`.
+The directory must not exist; the runner keeps export files for diagnosis, verifies
+revision and checks the planar trim contract, then writes inspection.json. Existing
+exports can be checked by `tolerance --inspect-export exchange.json planar-trim.json`.
+An incomplete geometry/trim coverage report is not a successful full assembly analysis.

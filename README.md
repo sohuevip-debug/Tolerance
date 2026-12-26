@@ -49,3 +49,19 @@ The examples are synthetic; no production STEP assembly was ingested. A Drafton-
 adapter source module is staged in [integrations/drafton](integrations/drafton), not
 wired into or compiled with the Drafton executable. AI inference, finite trim-aware
 contact, GD&T and native integration acceptance tests remain future work.
+
+## No-PMI catalog and supervised baseline (experimental)
+```sh
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --suggest-tolerances examples/assembly.trim.json examples/assembly.target.json examples/catalog.synthetic.json examples/assembly.process-context.json
+cargo run -p tolerance-cli -- --semantic-train examples/semantic-training.synthetic.json
+cargo run -p tolerance-cli -- --inspect-export examples/assembly.exchange.json examples/assembly.trim.json
+tolerance --drafton-step /path/to/drafton model.step new-output-dir revision-key
+```
+Catalog matches exact declared process/material/grade and (min,max] dimension ranges.
+Suggestions are assumptions pending confirmation, not assigned PMI or process statistics.
+Training consumes labeled feature batches (labels in exact row order), family-disjoint
+train/test splits, and produces a compatible model object and held-out metrics.
+Save the report's `model` object separately for `--semantic-rank`. The example
+catalog, data and metrics are synthetic, not standard values or industrial accuracy.
+The executable wrapper requires a separately built Drafton with the staged adapter;
+it has not been validated against a real STEP assembly. No cylindrical native export yet.

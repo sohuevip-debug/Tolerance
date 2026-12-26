@@ -25,6 +25,9 @@ jobs:
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --dof examples/assembly.mobility.json examples/assembly.trim.json examples/assembly.cylinders.json
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --semantic-features examples/assembly.trim.json examples/assembly.cylinders.json 10
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --semantic-rank examples/assembly.trim.json examples/assembly.cylinders.json examples/assembly.semantic-test-model.json
+      - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --suggest-tolerances examples/assembly.trim.json examples/assembly.target.json examples/catalog.synthetic.json examples/assembly.process-context.json
+      - run: cargo run -p tolerance-cli -- --semantic-train examples/semantic-training.synthetic.json
+      - run: cargo run -p tolerance-cli -- --inspect-export examples/assembly.exchange.json examples/assembly.trim.json
       - run: cargo clippy --workspace --all-targets
       - run: cargo build --workspace --release
       - name: Upload Windows CLI
