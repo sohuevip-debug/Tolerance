@@ -1,0 +1,171 @@
+{
+  "document_key": "synthetic-gdt-1",
+  "reviewer": "Synthetic reviewer",
+  "datum": {
+    "primary": {
+      "face": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 1
+      },
+      "reverse_normal": true
+    },
+    "secondary": {
+      "face": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 4
+      },
+      "reverse_normal": false
+    },
+    "tertiary": {
+      "face": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 5
+      },
+      "reverse_normal": false
+    }
+  },
+  "checks": [
+    {
+      "id": "form",
+      "feature": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "tolerance_mm": 0.05,
+      "source": "Synthetic explicit tolerance",
+      "observations_source": "Synthetic observations, not measured production data",
+      "confirmed": true,
+      "zone": {
+        "kind": "fixed_normal_form",
+        "normal": [
+          0,
+          0,
+          1
+        ],
+        "points_mm": [
+          [
+            0,
+            0,
+            10
+          ],
+          [
+            1,
+            0,
+            10.02
+          ],
+          [
+            0,
+            1,
+            9.99
+          ]
+        ]
+      }
+    },
+    {
+      "id": "parallel",
+      "feature": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "tolerance_mm": 0.02,
+      "source": "Synthetic explicit tolerance",
+      "observations_source": "Synthetic observations, not measured production data",
+      "confirmed": true,
+      "zone": {
+        "kind": "parallel_slab",
+        "datum_axis": "z",
+        "points_mm": [
+          [
+            0,
+            0,
+            10
+          ],
+          [
+            1,
+            0,
+            10.02
+          ],
+          [
+            0,
+            1,
+            9.99
+          ]
+        ]
+      }
+    },
+    {
+      "id": "perpendicular",
+      "feature": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 4
+      },
+      "tolerance_mm": 0.05,
+      "source": "Synthetic explicit tolerance",
+      "observations_source": "Synthetic observations, not measured production data",
+      "confirmed": true,
+      "zone": {
+        "kind": "perpendicular_slab",
+        "datum_axis": "z",
+        "zone_normal_axis": "x",
+        "points_mm": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0.02,
+            1,
+            0
+          ],
+          [
+            -0.01,
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    {
+      "id": "axis-position",
+      "feature": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 3
+      },
+      "tolerance_mm": 0.1,
+      "source": "Synthetic explicit tolerance",
+      "observations_source": "Synthetic observations, not measured production data",
+      "confirmed": true,
+      "zone": {
+        "kind": "axis_position",
+        "observed_axis_endpoints_mm": [
+          [
+            0.06,
+            0,
+            0
+          ],
+          [
+            0.07,
+            0,
+            10
+          ]
+        ],
+        "bonus": {
+          "feature_type": "internal",
+          "condition": "maximum",
+          "lower_size_mm": 10,
+          "upper_size_mm": 10.2,
+          "observed_size_mm": 10.1,
+          "source": "Synthetic specified size limits and observed diameter"
+        }
+      }
+    }
+  ]
+}

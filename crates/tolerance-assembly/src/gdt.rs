@@ -1,0 +1,175 @@
+//! Explicit geometric-zone scenarios, not a complete GD&T standards interpreter.
+//! Geometry is nominal; inspection observations and tolerance values are external.
+use crate::relations::{dot,norm,sub};
+use crate::mobility::cross;
+use serde::{Deserialize,Serialize};
+use std::collections::{BTreeMap,BTreeSet};
+use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
+type V=[f64;3];
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Datum{
+    pub face:FaceKey,pub reverse_normal:bool,
+}
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatumSpec{
+    pub primary:Datum,pub secondary:Datum,pub tertiary:Datum,
+}
+#[derive(Debug,Serialize)]
+pub struct Frame{
+    pub origin_mm:V,pub x:V,pub y:V,pub z:V,
+}
+#[derive(Clone,Copy,Debug,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum Axis{X,Y,Z}
+#[derive(Clone,Copy,Debug,Deserialize,Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum MaterialCondition{Maximum,Minimum}
+#[derive(Clone,Copy,Debug,Deserialize,Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum FeatureType{Internal,External}
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bonus{
+    pub feature_type:FeatureType,pub condition:MaterialCondition,
+    pub lower_size_mm:f64,pub upper_size_mm:f64,pub observed_size_mm:f64,
+    pub source:String,
+}
+#[derive(Debug,Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum Zone{
+    /// Fixed-direction slab for sampled points; not optimization of minimum zone.
+    FixedNormalForm{normal:V,points_mm:Vec<V>},
+    /// Fixed orientation slab normal is one axis of the confirmed nominal frame.
+    ParallelSlab{datum_axis:Axis,points_mm:Vec<V>},
+    PerpendicularSlab{datum_axis:Axis,zone_normal_axis:Axis,points_mm:Vec<V>},
+    /// Diameter of cylinder about nominal target axis needed to contain an
+    /// explicitly observed LINE SEGMENT (not the actual entire manufactured axis).
+    AxisPosition{observed_axis_endpoints_mm:[V;2],bonus:Option<Bonus>},
+}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check{
+    pub id:String,pub feature:FaceKey,pub tolerance_mm:f64,pub source:String,
+    pub observations_source:String,pub confirmed:bool,pub zone:Zone,
+}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario{
+    pub document_key:String,pub reviewer:String,pub datum:DatumSpec,pub checks:Vec<Check>,
+}
+#[derive(Debug,Serialize)]
+pub struct CheckResult{
+    pub id:String,pub feature:FaceKey,pub zone:&'static str,pub deviation_mm:f64,
+    pub base_tolerance_mm:f64,pub bonus_mm:f64,pub effective_tolerance_mm:f64,
+    pub observed_zone_pass:bool,pub size_in_limits:Option<bool>,
+    pub source:String,pub observations_source:String,pub bonus_evidence:Option<Bonus>,
+}
+#[derive(Debug,Serialize)]
+pub struct Report{
+    pub document_key:String,pub reviewer:String,pub datum:DatumSpec,pub frame:Frame,pub results:Vec<CheckResult>,
+    pub status:&'static str,
+}
+fn unit(v:V)->Result<V,String>{let n=norm(v);if !n.is_finite()||n<1e-14{return Err("invalid direction".into())}Ok(v.map(|x|x/n))}
+fn finite(v:V)->bool{v.iter().all(|x|x.is_finite())}
+fn frame_axis(f:&Frame,a:Axis)->V{match a{Axis::X=>f.x,Axis::Y=>f.y,Axis::Z=>f.z}}
+fn slab(points:&[V],n:V)->Result<f64,String>{
+    if points.len()<3||points.len()>100_000||points.iter().any(|p|!finite(*p)){return Err("need 3..100000 finite observation points".into())}
+    let mut lo=f64::INFINITY;let mut hi=f64::NEG_INFINITY;
+    for p in points{let x=dot(sub(*p,points[0]),n);if !x.is_finite(){return Err("slab projection overflow".into())}lo=lo.min(x);hi=hi.max(x)}
+    Ok(hi-lo)
+}
+fn compute_bonus(b:&Bonus)->Result<(f64,bool),String>{
+    if b.source.trim().is_empty()||!b.lower_size_mm.is_finite()||!b.upper_size_mm.is_finite()||
+        !b.observed_size_mm.is_finite()||b.lower_size_mm<=0.||b.upper_size_mm<b.lower_size_mm||b.observed_size_mm<=0.{
+        return Err("invalid explicit size condition".into())
+    }
+    let within=b.observed_size_mm>=b.lower_size_mm&&b.observed_size_mm<=b.upper_size_mm;
+    let distance_from_lower=matches!((b.feature_type,b.condition),(FeatureType::Internal,MaterialCondition::Maximum)|(FeatureType::External,MaterialCondition::Minimum));
+    let bonus=if !within{0.}else if distance_from_lower{b.observed_size_mm-b.lower_size_mm}else{b.upper_size_mm-b.observed_size_mm};
+    Ok((bonus,within))
+}
+pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
+    if s.document_key!=scene.document_key||s.reviewer.trim().is_empty()||s.checks.is_empty()||s.checks.len()>1000{
+        return Err("stale or incomplete geometric zone scenario".into())
+    }
+    let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
+    let mut datum_keys=BTreeSet::new();
+    let plane=|d:&Datum|->Result<(V,V),String>{
+        let f=faces.get(&d.face).ok_or("unknown nominal datum face")?;
+        let AnalyticSurface::Plane(p)=&f.surface else{return Err("nominal datum must be planar".into())};
+        let n=unit(p.normal.map(|x|if d.reverse_normal{-x}else{x}))?;Ok((p.point_mm,n))
+    };
+    for d in [&s.datum.primary,&s.datum.secondary,&s.datum.tertiary]{
+        if d.face.occurrence_key!=s.datum.primary.face.occurrence_key||!datum_keys.insert(&d.face){return Err("three distinct datum planes on one occurrence required".into())}
+    }
+    let (pz,z)=plane(&s.datum.primary)?;let(px,x)=plane(&s.datum.secondary)?;let(py,y_hint)=plane(&s.datum.tertiary)?;
+    if dot(x,z).abs()>1e-10||dot(y_hint,x).abs()>1e-10||dot(y_hint,z).abs()>1e-10{return Err("nominal datum planes must be mutually orthogonal".into())}
+    let y=unit(cross(z,x))?;
+    if dot(y,y_hint)<1.-1e-10{return Err("datum signs must yield a right-handed frame".into())}
+    let x=unit(cross(y,z))?;
+    let origin_mm=std::array::from_fn(|j|dot(px,x)*x[j]+dot(py,y)*y[j]+dot(pz,z)*z[j]);
+    if !finite(origin_mm){return Err("datum origin overflow".into())}
+    let frame=Frame{origin_mm,x,y,z};
+    let mut seen=BTreeSet::new();let mut results=Vec::new();
+    for c in &s.checks{
+        if !c.confirmed||c.id.trim().is_empty()||!seen.insert(&c.id)||c.source.trim().is_empty()||
+            c.observations_source.trim().is_empty()||!c.tolerance_mm.is_finite()||c.tolerance_mm<0.{
+            return Err("unconfirmed or invalid geometric zone check".into())
+        }
+        let f=faces.get(&c.feature).ok_or("unknown target feature")?;
+        let (kind,value,bonus,size)=match &c.zone{
+            Zone::FixedNormalForm{normal,points_mm}=>{
+                if !matches!(&f.surface,AnalyticSurface::Plane(_)){return Err("form slab requires nominal plane".into())}
+                ("fixed_normal_sample_form_slab",slab(points_mm,unit(*normal)?)?,0.,None)
+            }
+            Zone::ParallelSlab{datum_axis,points_mm}=>{
+                let AnalyticSurface::Plane(p)=&f.surface else{return Err("parallel slab requires nominal plane".into())};
+                let n=frame_axis(&frame,*datum_axis);
+                if dot(p.normal,n).abs()<1.-1e-10{return Err("nominal plane is not parallel to datum plane".into())}
+                ("fixed_parallel_observation_slab",slab(points_mm,n)?,0.,None)
+            }
+            Zone::PerpendicularSlab{datum_axis,zone_normal_axis,points_mm}=>{
+                let AnalyticSurface::Plane(p)=&f.surface else{return Err("perpendicular slab requires nominal plane".into())};
+                let a=frame_axis(&frame,*datum_axis);let n=frame_axis(&frame,*zone_normal_axis);
+                if dot(a,n).abs()>1e-10||dot(p.normal,n).abs()<1.-1e-10{return Err("zone normal must be perpendicular to datum normal and parallel to nominal normal".into())}
+                ("fixed_perpendicular_observation_slab",slab(points_mm,n)?,0.,None)
+            }
+            Zone::AxisPosition{observed_axis_endpoints_mm:p,bonus}=>{
+                let AnalyticSurface::Cylinder(q)=&f.surface else{return Err("axis position requires nominal cylinder".into())};
+                let span=norm(sub(p[1],p[0]));
+                if p.iter().any(|v|!finite(*v))||!span.is_finite()||span<=1e-12{return Err("invalid observed axis segment".into())}
+                let d=2.*p.iter().map(|v|norm(cross(sub(*v,q.axis_point_mm),q.axis_direction))).fold(0.0_f64,f64::max);
+                let (b,size)=match bonus{Some(b)=>{let(x,y)=compute_bonus(b)?;(x,Some(y))},None=>(0.,None)};
+                ("nominal_axis_diameter_zone_observed_segment",d,b,size)
+            }
+        };
+        let effective=c.tolerance_mm+bonus;
+        if !effective.is_finite()||!value.is_finite(){return Err("geometric zone arithmetic overflow".into())}
+        results.push(CheckResult{id:c.id.clone(),feature:c.feature.clone(),zone:kind,deviation_mm:value,
+            base_tolerance_mm:c.tolerance_mm,bonus_mm:bonus,effective_tolerance_mm:effective,
+            observed_zone_pass:value<=effective&&size!=Some(false),size_in_limits:size,
+            source:c.source.clone(),observations_source:c.observations_source.clone(),
+            bonus_evidence:match &c.zone{Zone::AxisPosition{bonus,..}=>bonus.clone(),_=>None}});
+    }
+    Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),datum:s.datum.clone(),frame,results,
+        status:"explicit_nominal_frame_and_observed_zones_not_full_standard_conformance_or_whole_feature_certification"})
+}
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]fn material_condition_directions(){
+        for (ty,cond,expected) in [(FeatureType::Internal,MaterialCondition::Maximum,0.25),
+            (FeatureType::External,MaterialCondition::Maximum,0.75),
+            (FeatureType::Internal,MaterialCondition::Minimum,0.75),
+            (FeatureType::External,MaterialCondition::Minimum,0.25)]{
+            let b=Bonus{feature_type:ty,condition:cond,lower_size_mm:10.,upper_size_mm:11.,observed_size_mm:10.25,source:"explicit".into()};
+            assert_eq!(compute_bonus(&b).unwrap(),(expected,true));
+        }
+    }
+    #[test]fn size_outside_never_grants_extra_zone(){
+        let b=Bonus{feature_type:FeatureType::Internal,condition:MaterialCondition::Maximum,lower_size_mm:10.,upper_size_mm:11.,observed_size_mm:11.01,source:"explicit".into()};
+        assert_eq!(compute_bonus(&b).unwrap(),(0.,false));
+    }
+}
