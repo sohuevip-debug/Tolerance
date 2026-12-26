@@ -58,6 +58,7 @@ pub struct AxisPosition{
     #[serde(default)]pub direct_effects_mm_per_unit:[[Vec<Coupling>;2];2],
     #[serde(default)]pub material:Option<AxisMaterialPolicy>,
     #[serde(default)]pub virtual_gauge:Option<VirtualGaugePolicy>,
+    #[serde(default)]pub datum_frame_id:Option<String>,
 }
 #[derive(Debug,Serialize)]
 pub struct AxisTrace{
@@ -112,12 +113,39 @@ pub struct PatternTrace{
     pub lower_coefficients_mm_per_unit:Vec<[[Vec<f64>;2];2]>,
     pub group_index:usize,
 }
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Locator{
+    pub point_world_mm:V,pub residual_mm:be::Interval,
+    #[serde(default)]pub effects_mm_per_unit:Vec<Coupling>,
+}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum DatumStageModel{
+    PlanarLocators{locators:Vec<Locator>},
+    CylinderBoundary{condition:crate::gdt::MaterialCondition,boundary_diameter_mm:f64,
+        size_limits_mm:be::Interval,fixed_nominal_size_confirmed:bool,size_effects_mm_per_unit:Vec<Coupling>},
+}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatumStage{pub priority:usize,pub face:FaceKey,pub source:String,pub confirmed:bool,pub model:DatumStageModel}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatumFramePolicy{
+    pub id:String,pub datum_occurrence:String,pub source:String,pub confirmed:bool,
+    pub translation_at_reference_mm:[be::Interval;3],pub rotation_rad:[be::Interval;3],pub stages:Vec<DatumStage>,
+}
+#[derive(Debug,Serialize)]
+pub struct DatumFrameTrace{
+    pub id:String,pub frame_columns:[usize;6],pub stage_row_indices:Vec<Vec<usize>>,
+    pub stage_boundary_indices:Vec<Option<usize>>,pub cumulative_potential_rank:Vec<usize>,
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,
     pub body_bounds:Vec<BodyBounds>,pub bands:Vec<Band>,pub variables:Vec<Variable>,
-    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,#[serde(default)]pub datum_frames:Vec<DatumFramePolicy>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
 }
 #[derive(Debug,Serialize)]
 pub struct Report<'a>{
@@ -130,6 +158,7 @@ pub struct Report<'a>{
     pub axis_positions:&'a [AxisPosition],pub axis_traces:Vec<AxisTrace>,
     pub planar_slabs:&'a [PlanarSlab],pub slab_traces:Vec<SlabTrace>,
     pub composite_patterns:&'a [CompositePattern],pub pattern_traces:Vec<PatternTrace>,
+    pub datum_frames:&'a [DatumFramePolicy],pub datum_frame_traces:Vec<DatumFrameTrace>,
     pub envelope:be::Report,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
@@ -144,12 +173,12 @@ fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:
     }Ok(())
 }
 pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario)->Result<Report<'a>,String>{
-    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty())||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
+    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty()&&s.datum_frames.is_empty())||s.datum_frames.len()>4||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
         return Err("missing reviewed bounded linear assembly model".into())
     }
     let system=mobility::system(scene,planes,cylinders,&s.mobility)?;
-    let d=system.free_occurrences.len()*6;let base_n=d+s.variables.len();let n=base_n+3*s.composite_patterns.len();
+    let d=system.free_occurrences.len()*6;let base_n=d+s.variables.len();let datum_start=base_n+3*s.composite_patterns.len();let n=datum_start+6*s.datum_frames.len();
     if n>192||system.rows.len()>256{return Err("bounded assembly model exceeds 192 variables or 256 mate rows".into())}
     let len=system.reference_length_mm;
     let bodies:BTreeMap<_,_>=system.free_occurrences.iter().enumerate().map(|(i,k)|(k.as_str(),i)).collect();
@@ -176,6 +205,16 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
             p.shared_rotation_rad.0.abs().max(p.shared_rotation_rad.1.abs())>s.max_linear_rotation_rad{return Err("invalid reviewed common pattern pose domain".into())}
         domain.extend_from_slice(&p.shared_translation_uv_mm);domain.push(p.shared_rotation_rad);
     }
+    let mut frame_index=BTreeMap::new();
+    for (i,f) in s.datum_frames.iter().enumerate(){
+        if !f.confirmed||!evidence(&f.id)||!evidence(&f.source)||!evidence(&f.datum_occurrence)||f.stages.is_empty()||f.stages.len()>3||
+            frame_index.insert(f.id.as_str(),(datum_start+6*i,f.datum_occurrence.as_str())).is_some()||
+            f.translation_at_reference_mm.iter().chain(&f.rotation_rad).any(|&b|!interval(b))||
+            norm(f.rotation_rad.map(|v|v.0.abs().max(v.1.abs())))>s.max_linear_rotation_rad{
+            return Err("invalid reviewed ordered datum frame".into())
+        }
+        domain.extend(f.translation_at_reference_mm.map(|b|be::Interval(b.0/len,b.1/len)));domain.extend_from_slice(&f.rotation_rad);
+    }
     let bands:BTreeMap<_,_>=s.bands.iter().map(|b|(b.row_id.as_str(),b)).collect();
     if bands.len()!=s.bands.len()||bands.len()!=system.rows.len(){return Err("exactly one reviewed band per mate row required".into())}
     let mut rows=Vec::new();let mut used=BTreeSet::new();
@@ -192,6 +231,76 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
     let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     let trims:BTreeMap<_,_>=planes.planar_patches.iter().filter(|p|p.exact_single_convex_loop).map(|p|(&p.face,p)).collect();
     let mut ids=BTreeSet::new();let mut probes=Vec::new();
+    let mut datum_zones=Vec::new();let mut datum_frame_traces=Vec::new();
+    if !s.datum_frames.is_empty(){
+        let (validated,_)=crate::fit::validated_bands(scene,cylinders)?;
+        let by_key:BTreeMap<_,_>=validated.iter().map(|b|(&b.p.face,b)).collect();
+        for f in &s.datum_frames{
+            if !ids.insert(&f.id){return Err("duplicate datum frame id".into())}
+            let (column,_)=frame_index[f.id.as_str()];
+            let body=bodies.get(f.datum_occurrence.as_str()).copied();
+            if body.is_none()&&!s.mobility.fixed_occurrences.contains(&f.datum_occurrence){return Err("unmodeled datum occurrence".into())}
+            let relative_row=|p:V,dir:V|->Vec<f64>{
+                let mut row=vec![0.;n];let moment=mobility::cross(sub(p,system.reference_origin_mm),dir);
+                for j in 0..3{
+                    row[column+j]=-len*dir[j];row[column+3+j]=-moment[j];
+                    if let Some(b)=body{row[6*b+j]+=len*dir[j];row[6*b+3+j]+=moment[j];}
+                }row
+            };
+            let mut stage_rows=Vec::new();let mut stage_boundaries=Vec::new();let mut ranks=Vec::new();let mut potential=Vec::new();let mut seen=BTreeSet::new();
+            for (i,stage) in f.stages.iter().enumerate(){
+                if stage.priority!=i+1||!stage.confirmed||!evidence(&stage.source)||stage.face.occurrence_key!=f.datum_occurrence||!seen.insert(&stage.face){
+                    return Err("datum stages require ordered unique reviewed features on one occurrence".into())
+                }
+                let face=faces.get(&stage.face).ok_or("unknown datum feature")?;
+                let mut indices=Vec::new();let mut boundary=None;
+                match &stage.model{
+                    DatumStageModel::PlanarLocators{locators}=>{
+                        let AnalyticSurface::Plane(plane)=&face.surface else{return Err("planar locator requires exact plane".into())};
+                        let patch=trims.get(&stage.face).ok_or("datum plane lacks finite convex trim")?;
+                        if locators.is_empty()||locators.len()>3||patch.vertices_mm.len()<3{return Err("invalid datum locator count / trim".into())}
+                        let (u,v)=contact::basis(plane.normal).ok_or("invalid datum plane basis")?;
+                        let poly=contact::checked_polygon(contact::project(&patch.vertices_mm,patch.vertices_mm[0],u,v))?;
+                        for loc in locators{
+                            let p=loc.point_world_mm;let dir=plane.normal;
+                            if !finite(p)||!interval(loc.residual_mm)||dot(sub(p,plane.point_mm),dir).abs()>face.geometric_error_mm.max(1e-9){return Err("datum locator off support".into())}
+                            let xy=contact::project(&[p],patch.vertices_mm[0],u,v)[0];
+                            for j in 0..poly.len(){let a=poly[j];let b=poly[(j+1)%poly.len()];
+                                if (b[0]-a[0])*(xy[1]-a[1])-(b[1]-a[1])*(xy[0]-a[0])<0.{return Err("datum locator outside finite trim".into())}
+                            }
+                            let mut row=relative_row(p,dir);potential.push(row[column..column+6].to_vec());
+                            apply(&loc.effects_mm_per_unit,&mut row,&vars,d,1.,&mut used)?;
+                            indices.push(rows.len());rows.push(be::Constraint{coefficients:row,allowed:loc.residual_mm});
+                        }
+                    }
+                    DatumStageModel::CylinderBoundary{condition,boundary_diameter_mm,size_limits_mm,fixed_nominal_size_confirmed,size_effects_mm_per_unit}=>{
+                        let b=by_key.get(&stage.face).ok_or("datum cylinder requires full finite band")?;
+                        if !boundary_diameter_mm.is_finite()||*boundary_diameter_mm<=0.||!interval(*size_limits_mm)||size_limits_mm.0<=0.||
+                            (size_effects_mm_per_unit.is_empty()!=*fixed_nominal_size_confirmed){return Err("missing reviewed datum boundary diameter or size model".into())}
+                        let axis=b.c.axis_direction;let (u,v)=contact::basis(axis).ok_or("invalid datum cylinder basis")?;
+                        let dirs=[u,v];
+                        let stations=std::array::from_fn(|i|std::array::from_fn(|j|{
+                            let p=b.p.axis_endpoints_mm[i];let t=dot(sub(p,b.c.axis_point_mm),axis);
+                            let p=std::array::from_fn(|k|b.c.axis_point_mm[k]+t*axis[k]);
+                            let row=relative_row(p,dirs[j]);potential.push(row[column..column+6].to_vec());
+                            be::Affine{coefficients:row,nominal:0.}
+                        }));
+                        let mut size=vec![0.;n];apply(size_effects_mm_per_unit,&mut size,&vars,d,1.,&mut used)?;
+                        use crate::{fit::MaterialSide,gdt::MaterialCondition};
+                        let actual_contains_boundary=matches!((b.p.material_side,*condition),
+                            (MaterialSide::OutsideRadius,MaterialCondition::Maximum)|(MaterialSide::InsideRadius,MaterialCondition::Minimum));
+                        boundary=Some(datum_zones.len());
+                        datum_zones.push(be::AxisZone{stations,diameter_limit_mm:0.,material:Some(be::AxisMaterial{
+                            size:be::Affine{coefficients:size,nominal:2.*b.c.radius_mm},size_limits_mm:*size_limits_mm,bonus_from_lower:true}),
+                            gauge:Some(be::AxisGauge{diameter_mm:*boundary_diameter_mm,internal_target:actual_contains_boundary})});
+                    }
+                }
+                stage_rows.push(indices);stage_boundaries.push(boundary);ranks.push(mobility::rank(&potential)?);
+            }
+            datum_frame_traces.push(DatumFrameTrace{id:f.id.clone(),frame_columns:std::array::from_fn(|j|column+j),
+                stage_row_indices:stage_rows,stage_boundary_indices:stage_boundaries,cumulative_potential_rank:ranks});
+        }
+    }
     for q in &s.measurements{
         if !q.confirmed||!evidence(&q.id)||!ids.insert(&q.id)||!evidence(&q.source)||q.a==q.b||!interval(q.limits_mm)||
             !finite(q.direction_world)||(norm(q.direction_world)-1.).abs()>1e-10{return Err("invalid reviewed planar probe".into())}
@@ -230,6 +339,8 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
             }
             let target=by_key.get(&q.target).ok_or("axis position requires full finite target cylinder")?;
             let reference=by_key.get(&q.reference).ok_or("axis position requires full finite reference cylinder")?;
+            let frame=q.datum_frame_id.as_ref().map(|id|frame_index.get(id.as_str()).copied().ok_or("unknown axis datum frame")).transpose()?;
+            if frame.is_some_and(|(_,occ)|occ!=q.reference.occurrence_key.as_str()){return Err("axis nominal reference must be on the selected datum occurrence".into())}
             let error_sum=target.error+reference.error;if !error_sum.is_finite(){return Err("axis geometry error overflow".into())}
             let axis=reference.c.axis_direction;
             let (u,v)=contact::basis(axis).ok_or("invalid reference radial basis")?;
@@ -256,6 +367,10 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
                     // rotation acts at the target world point, including
                     // rotation of the datum transverse basis itself.
                     for (key,sign) in [(&q.target,1.),(&q.reference,-1.)]{
+                        if sign<0.{if let Some((column,_))=frame{
+                            let moment=mobility::cross(sub(p,system.reference_origin_mm),direction);
+                            for j in 0..3{c.coefficients[column+j]-=len*direction[j];c.coefficients[column+3+j]-=moment[j];}continue
+                        }}
                         if let Some(&body)=bodies.get(key.occurrence_key.as_str()){
                             let moment=mobility::cross(sub(p,system.reference_origin_mm),direction);
                             for j in 0..3{c.coefficients[6*body+j]+=sign*len*direction[j];c.coefficients[6*body+3+j]+=sign*moment[j];}
@@ -441,13 +556,15 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
                 common_basis_world:[u,v],rotation_axis_world:axis,gauge_column_indices:gauge,lower_coefficients_mm_per_unit:coefficients,group_index});
         }
     }
-    let envelope=be::evaluate_with_axis_groups(&domain,&rows,&probes,&zones,&slabs,&groups,s.policy)?;
+    let datum_offset=zones.len();let required:Vec<_>=(datum_offset..datum_offset+datum_zones.len()).collect();zones.extend(datum_zones);
+    for t in &mut datum_frame_traces{for index in t.stage_boundary_indices.iter_mut().flatten(){*index+=datum_offset;}}
+    let envelope=be::evaluate_with_boundaries(&domain,&rows,&probes,&zones,&slabs,&groups,&required,s.policy)?;
     Ok(Report{document_key:scene.document_key.clone(),reviewer:&s.reviewer,source:&s.source,constraints:system,
         body_bounds:&s.body_bounds,bands:&s.bands,variable_ids:s.variables.iter().map(|v|v.id.as_str()).collect(),
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,envelope,
+        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a composite plate gauge. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a composite plate gauge. Ordered datum stages are simultaneous ideal locator bands and radial containment constraints; reported rank is potential, not locked DOF or standards-priority seating. LMB is an inverse ideal containment model, not a physical LMB gauge. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }

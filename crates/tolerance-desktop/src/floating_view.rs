@@ -25,6 +25,27 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
         ui.colored_label(Color32::YELLOW,"Search budget exhausted: unvisited regions remain in the outer envelope.");
     }
     if let Some(limits)=content["limitations"].as_str(){ui.small(limits);}
+    if let Some(frames)=content["datum_frame_traces"].as_array().filter(|v|!v.is_empty()){
+        ui.separator();ui.heading("Ordered datum simulator frames");
+        ui.small("Potential locator rank is not fixed degrees of freedom. Material-boundary clearances are ideal radial constraints.");
+        ui.label(format!("Boundary-excluded boxes: {} · unresolved retained: {}",e["boundary_excluded_boxes"],e["boundary_unresolved_retained_boxes"]));
+        for (i,t) in frames.iter().enumerate(){
+            ui.group(|ui|{
+                ui.strong(t["id"].as_str().unwrap_or("Datum frame"));
+                let policy=&content["datum_frames"][i];
+                ui.label(format!("Datum occurrence: {} · cumulative potential rank: {}",policy["datum_occurrence"],t["cumulative_potential_rank"]));
+                if let Some(stages)=policy["stages"].as_array(){for (j,stage) in stages.iter().enumerate(){
+                    ui.horizontal_wrapped(|ui|{
+                        ui.label(format!("{} · {}",stage["priority"],stage["model"]["kind"]));
+                        if let Some(index)=t["stage_boundary_indices"][j].as_u64(){ui.label(format!("Radial boundary clearance: {}",interval(&e["axis_zones"][index as usize]["gauge"]["outer_radial_clearance_mm"])));}
+                        if let Ok(key)=serde_json::from_value::<FaceKey>(stage["face"].clone()){
+                            if ui.small_button("Select datum feature").clicked(){*selected=Some(key);navigate=true;}
+                        }
+                    });
+                }}
+            });
+        }
+    }
     if let Some(outputs)=e["outputs"].as_array(){
         egui::Grid::new("floating_envelope_outputs").striped(true).show(ui,|ui|{
             for label in ["Probe","Outer bounds","Reviewed limits","Witness enclosure","Outcome"]{ui.strong(label);}ui.end_row();
