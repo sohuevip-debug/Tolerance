@@ -38,7 +38,9 @@ pub fn inspect_full(exchange:&Path,trim:&Path,cylinders:Option<&Path>,expected_r
     Ok(result)
 }
 pub fn run(exe:&str,step:&str,dir:&str,revision:&str)->Result<(),String>{run_export(exe,step,dir,revision,false)}
-pub fn run_export(exe:&str,step:&str,dir:&str,revision:&str,full:bool)->Result<(),String>{
+pub fn run_export(exe:&str,step:&str,dir:&str,revision:&str,full:bool)->Result<(),String>{run_export_mode(exe,step,dir,revision,full,false)}
+pub fn run_export_display(exe:&str,step:&str,dir:&str,revision:&str)->Result<(),String>{run_export_mode(exe,step,dir,revision,true,true)}
+fn run_export_mode(exe:&str,step:&str,dir:&str,revision:&str,full:bool,display:bool)->Result<(),String>{
     if revision.trim().is_empty(){return Err("empty document revision".into())}
     let exe=fs::canonicalize(exe).map_err(|e|format!("Drafton executable: {e}"))?;
     let step=fs::canonicalize(step).map_err(|e|format!("STEP input: {e}"))?;
@@ -53,9 +55,17 @@ pub fn run_export(exe:&str,step:&str,dir:&str,revision:&str,full:bool)->Result<(
     let mut command=Command::new(exe);
     command.arg("--tolerance-export").arg(step).arg(&exchange).arg(revision).arg(&trim);
     if full{command.arg(&cyl);}
+    let mesh=dir.join("display-mesh.json");if display{command.arg(&mesh);}
     let status=command.status().map_err(|e|format!("Drafton could not start: {e}"))?;
     if !status.success(){return Err(format!("Drafton export failed: {status}; inspect {}",dir.display()))}
-    let report=inspect_full(&exchange,&trim,full.then_some(cyl.as_path()),Some(revision))?;
+    let mut report=inspect_full(&exchange,&trim,full.then_some(cyl.as_path()),Some(revision))?;
+    if display{
+        let raw:Exchange=serde_json::from_slice(&fs::read(&exchange).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        let scene=raw.validate().map_err(|e|format!("{e:?}"))?;
+        let display:tolerance_drafton_bridge::display::DisplayMesh=serde_json::from_slice(&fs::read(&mesh).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        display.validate(&scene)?;
+        report["display_mesh"]=json!({"triangles":display.triangle_count,"mapped_triangles":display.mapped_triangle_count,"display_only":true,"diagnostics":display.diagnostics});
+    }
     let report_path=dir.join("inspection.json");
     let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&report_path).map_err(|e|e.to_string())?;
     f.write_all(serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?.as_bytes()).map_err(|e|e.to_string())?;

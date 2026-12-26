@@ -1,5 +1,8 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
 mod viewport;
+mod shaded;
+mod review;
+mod charts;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -10,12 +13,12 @@ enum Finished{
     Geometry(Geometry,bool),Imported(GeometryFiles,Geometry),Report(Report),
 }
 struct Workbench{
-    project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,
+    project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,
     selected:Option<FaceKey>,job:Job,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
 }
-impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,selected:None,
+impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,selected:None,
     job:Job::Inspect,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
@@ -49,7 +52,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
     }
 }
 impl Workbench{
-    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.selected=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.invalidate_report()}
+    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.invalidate_report()}
     fn invalidate_report(&mut self){self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn start(&mut self,ctx:&egui::Context,f:impl FnOnce()->Result<Finished,String>+Send+'static){
         if self.worker.is_some(){return}
@@ -68,12 +71,12 @@ impl Workbench{
         self.worker=None;
         match result{
             Ok(Finished::Geometry(g,current))=>{
-                self.project.bind(&g);self.preview=Some(Preview::new(&g));self.selected=None;
+                self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);self.selected=None;
                 self.status=format!("Loaded {} analytic faces{}",g.scene.faces.len(),if g.coverage_warning{" · incomplete or unsupported trim coverage"}else{""});
                 self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();
             }
             Ok(Finished::Imported(files,g))=>{
-                self.project.geometry=files;self.invalidate_report();self.project.bind(&g);self.preview=Some(Preview::new(&g));
+                self.project.geometry=files;self.invalidate_report();self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
                 self.status=format!("Drafton export loaded: {} analytic faces",g.scene.faces.len());self.geometry=Some(g);self.selected=None;
             }
             Ok(Finished::Report(r))=>{
@@ -126,6 +129,9 @@ impl Workbench{
         if field(ui,"Exact exchange",&mut self.project.geometry.exchange,true){self.clear_geometry()}
         if field(ui,"Planar trim",&mut self.project.geometry.planes,true){self.clear_geometry()}
         if field(ui,"Cylindrical trim",&mut self.project.geometry.cylinders,true){self.clear_geometry()}
+        let mut mesh_path=self.project.geometry.display.clone().unwrap_or_default();
+        if field(ui,"Display mesh (optional)",&mut mesh_path,true){self.project.geometry.display=Some(mesh_path);self.shaded=None;}
+        if self.project.geometry.display.is_some()&&ui.small_button("Detach display mesh").clicked(){self.project.geometry.display=None;self.shaded=None;}
         if ui.button("Load verified geometry").clicked(){let ctx=ui.ctx().clone();self.load(&ctx)}
         ui.separator();
         ui.heading("Native bridge");
@@ -179,6 +185,8 @@ impl Workbench{
         for key in ["nominal_mm","worst_min_mm","worst_max_mm","nominal_radial_clearance_mm","worst_case_pass","worst_margin_mm","status"]{
             if let Some(v)=item.get(key){ui.label(format!("{key}: {v}"));}
         }
+        review::chain(ui,item,&mut self.selected);
+        charts::show(ui,item,content);
         let mut keys=Vec::new();let mut budget=10_000;face_keys(item,&mut keys,&mut budget);
         if !keys.is_empty(){
             ui.label("Related exact faces");
@@ -198,7 +206,10 @@ impl Workbench{
         });
         if !self.editor_title.is_empty(){
             ui.separator();ui.heading("Review template");ui.label("Enter explicit sources, limits and confirmations. Saving does not approve an analysis.");
-            egui::ScrollArea::vertical().max_height(300.).show(ui,|ui|{ui.add(egui::TextEdit::multiline(&mut self.editor).code_editor().desired_width(f32::INFINITY));});
+            if let Ok(mut value)=serde_json::from_str::<Value>(&self.editor){
+                if review::edit(ui,&mut value,&mut self.selected){self.editor=serde_json::to_string_pretty(&value).unwrap_or_default();}
+            }
+            ui.collapsing("Advanced JSON",|ui|{egui::ScrollArea::vertical().max_height(300.).show(ui,|ui|{ui.add(egui::TextEdit::multiline(&mut self.editor).code_editor().desired_width(f32::INFINITY));});});
             if ui.button("Save edited JSON").clicked(){
                 match serde_json::from_str::<Value>(&self.editor).map_err(|e|e.to_string()).and_then(|v|save_json(&self.editor_title,&v)){
                     Ok(Some(p))=>self.status=format!("Saved {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}
@@ -242,13 +253,16 @@ impl eframe::App for Workbench{
                 ui.selectable_value(&mut self.show_report,false,"Geometry");
                 ui.selectable_value(&mut self.show_report,true,"Report / review");
                 if !self.show_report{
-                    ui.separator();for v in View::ALL{ui.selectable_value(&mut self.view,v,v.label());}
+                    ui.separator();if self.shaded.is_some(){ui.checkbox(&mut self.show_shaded,"Shaded");}for v in View::ALL{ui.selectable_value(&mut self.view,v,v.label());}
                     ui.add(egui::Slider::new(&mut self.zoom,0.3..=4.).text("Zoom"));
                     if ui.small_button("Fit").clicked(){self.zoom=1.;}
                 }
             });
             ui.separator();
             if self.show_report{ui.add_enabled_ui(!busy,|ui|self.report_ui(ui));}
+            else if self.show_shaded&&self.shaded.is_some(){
+                if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected);}
+            }
             else if let Some(preview)=&self.preview{
                 if preview.truncated{ui.colored_label(Color32::YELLOW,"Preview segment budget reached.");}
                 preview.show(ui,self.view,self.zoom,&mut self.selected);

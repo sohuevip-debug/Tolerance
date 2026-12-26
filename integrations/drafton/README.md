@@ -72,3 +72,10 @@ single-solid rigid occurrences are considered. Reports identify missing
 geometry, failed booleans and truncated searches. This is not clearance distance,
 touch classification or a general collision-free guarantee. No tests or build
 were run for this delivery.
+
+### Optional display mesh sidecar
+`drafton --tolerance-export model.step exchange.json revision-key planar-trim.json cylinder-trim.json display-mesh.json`
+exports the existing consumed placed viewport triangles in mm, with a
+conservative mapping to already verified analytic topology IDs. Display only;
+unmapped triangles are not geometry evidence. Bounded export reports omissions.
+Integrated on the separate branch at 8eb4d13aa7c39da7838be77337d2c69c0733a9fe; not built or tested.

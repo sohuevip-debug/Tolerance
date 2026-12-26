@@ -79,3 +79,6 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial ex
 
 ## 独立桌面工作台（仅开发）
 新增 tolerance-workbench 与 tolerance-desktop，使用 Rust / egui / eframe / wgpu。包含版本化项目、Drafton STEP 导入、实例与拓扑树、有限修剪线框示意视口、13 类分析入口、后台执行、摘要绑定、结果关联高亮、审核模板编辑和 JSON 报告导出。尚无完整实体渲染或 Windows EXE，未编译测试。详见 [桌面工作台](docs/DESKTOP.md)。
+
+## 实体显示与图形化审核（开发中）
+复用 Drafton 已放置三角网格，新增独立显示契约与深度缓冲着色、拾取关联；提供轴向/径向公差审核表、尺寸链示意、最坏区间与功能裕量/过程统计图表。显示网格不参与公差分析。尚未接入完整 Drafton GPU 渲染器，未编译测试。

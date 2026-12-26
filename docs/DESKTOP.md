@@ -46,3 +46,29 @@ digests. Native STEP source and native geometry remain Drafton's responsibility.
   remain in the backend. Editing or saving JSON never grants approval.
 - Native desktop development only. No compilation, runtime verification, CI or
   Windows release executable in this batch. No proprietary UI copied.
+
+## Placed display mesh and graphical engineering review (development)
+- Drafton integration branch exports optional display-mesh.json in the same
+  canonical STEP import: already placed world-mm viewport triangles, budgets,
+  diagnostics and optional analytic TopologyId per triangle. Nonanalytic,
+  hybrid-source or ambiguous triangle IDs remain unbound. Native branch commit
+  8eb4d13aa7c39da7838be77337d2c69c0733a9fe. Drafton main unchanged.
+- New CLI --drafton-step-display; existing --drafton-step-full remains
+  compatible with previous Drafton executables. New desktop import uses the
+  updated branch. Existing projects may attach optional mesh JSON; mesh is
+  revision checked, validated against exact FaceKeys and excluded from solver
+  inputs. Display mesh has separate digest during load.
+- Desktop shaded preview uses bounded CPU depth-buffer rasterization in an egui
+  texture, with orthographic/isometric projections, triangle shading, visible
+  pixel picking and analytic face highlighting. It uses real Drafton triangles
+  but is not Drafton's full GPU renderer, does not implement HLR, and may report
+  incomplete raster/mesh coverage. Unbound faces can be displayed, not selected
+  as verified analysis faces. Original trim schematic remains available.
+- Ordered axial chain display and structured axial/radial approval editing,
+  with nominal values read-only, explicit limits/deviations/evidence/reviewer,
+  row confirmation cleared on deviation/evidence edits. Raw JSON remains
+  available. Save submits nothing; existing backend approval gates apply.
+- Worst-case interval / acceptance range visualization, interval-width share
+  (not statistical variance), mixed functional margins and joint process
+  record counts including unknown. No inferred probability curves.
+- No compilation, test, CI or Windows binary produced in this batch.

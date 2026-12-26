@@ -12,7 +12,7 @@ static NEXT:AtomicU64=AtomicU64::new(0);
 fn nonce()->String{format!("{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed))}
 #[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(deny_unknown_fields)]
-pub struct GeometryFiles{pub exchange:PathBuf,pub planes:PathBuf,pub cylinders:PathBuf}
+pub struct GeometryFiles{pub exchange:PathBuf,pub planes:PathBuf,pub cylinders:PathBuf,#[serde(default)] pub display:Option<PathBuf>}
 impl GeometryFiles{pub fn paths(&self)->[&Path;3]{[&self.exchange,&self.planes,&self.cylinders]}}
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +37,7 @@ fn read_json<T:serde::de::DeserializeOwned>(p:&Path,max:u64)->Result<T,String>{
 pub struct Geometry{
     pub scene:ValidatedScene,pub planes:TrimInput,pub cylinders:CylinderTrimInput,
     pub stamps:Vec<Stamp>,pub coverage_warning:bool,
+    pub display:Option<tolerance_drafton_bridge::display::DisplayMesh>,pub display_stamp:Option<Stamp>,
 }
 pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
     let before=files.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?;
@@ -51,7 +52,13 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
     if before!=after{return Err("geometry inputs changed while loading".into())}
     let warning=p.truncated||c.truncated||p.skipped_unsupported>0||c.skipped_unsupported>0||
         !scene.diagnostics.is_empty()||planes.planar_patches.len()+cylinders.cylinders.len()!=scene.faces.len();
-    Ok(Geometry{scene,planes,cylinders,stamps:after,coverage_warning:warning})
+    let (display,display_stamp)=if let Some(path)=&files.display{
+        let d_before=stamp(path)?;let d:tolerance_drafton_bridge::display::DisplayMesh=read_json(path,MAX_JSON)?;
+        d.validate(&scene)?;let d_after=stamp(path)?;
+        if d_before!=d_after{return Err("display input changed while loading".into())}
+        (Some(d),Some(d_after))
+    }else{(None,None)};
+    Ok(Geometry{scene,planes,cylinders,stamps:after,coverage_warning:warning,display,display_stamp})
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
@@ -175,11 +182,11 @@ pub fn run(project:&Project,job:Job)->Result<Report,String>{
 pub fn import_step(project:&Project,step:&Path,output_dir:&Path,revision:&str)->Result<(GeometryFiles,Geometry),String>{
     if revision.trim().is_empty()||output_dir.exists(){return Err("explicit revision and new output directory required".into())}
     let step_before=stamp(step)?;let drafton=stamp(&project.drafton)?;let cli=stamp(&project.cli)?;
-    let args:Vec<std::ffi::OsString>=vec!["--drafton-step-full".into(),drafton.path.as_os_str().into(),step_before.path.as_os_str().into(),output_dir.as_os_str().into(),revision.into()];
+    let args:Vec<std::ffi::OsString>=vec!["--drafton-step-display".into(),drafton.path.as_os_str().into(),step_before.path.as_os_str().into(),output_dir.as_os_str().into(),revision.into()];
     execute(&cli.path,&args)?;
     if stamp(step)?!=step_before||stamp(&project.drafton)?!=drafton||stamp(&project.cli)?!=cli{return Err("import source or executable modified during import".into())}
     let root=fs::canonicalize(output_dir).map_err(|e|e.to_string())?;
-    let files=GeometryFiles{exchange:root.join("exchange.json"),planes:root.join("planar-trim.json"),cylinders:root.join("cylinder-trim.json")};
+    let files=GeometryFiles{exchange:root.join("exchange.json"),planes:root.join("planar-trim.json"),cylinders:root.join("cylinder-trim.json"),display:Some(root.join("display-mesh.json"))};
     let g=load_geometry(&files)?;
     if g.scene.document_key!=revision{return Err("native export revision mismatch".into())}
     Ok((files,g))

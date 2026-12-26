@@ -6,6 +6,7 @@
 //! This library intentionally neither re-parses STEP nor reimplements OCCT.
 
 pub mod exchange;
+pub mod display;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GeometryWitness {
