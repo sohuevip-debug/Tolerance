@@ -65,3 +65,15 @@ Save the report's `model` object separately for `--semantic-rank`. The example
 catalog, data and metrics are synthetic, not standard values or industrial accuracy.
 The executable wrapper requires a separately built Drafton with the staged adapter;
 it has not been validated against a real STEP assembly. No cylindrical native export yet.
+
+## Approved tolerance stack and spatial scenario
+```sh
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --approved-stackup examples/assembly.trim.json examples/assembly.target.json examples/catalog.synthetic.json examples/assembly.process-context.json examples/assembly.approval.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --sdt examples/assembly.sdt.json
+```
+The first path requires explicit approval of every directed link, exact rule
+snapshot and functional limits. The second is a first-order, fixed-projection
+SDT scenario with explicit world-space pivots, twists, marginal and joint
+statistics under an explicit correlated Gaussian model. The example is synthetic.
+Neither workflow infers design PMI, contact compliance, measured process
+distributions, full 3D collision or production quality from nominal geometry.

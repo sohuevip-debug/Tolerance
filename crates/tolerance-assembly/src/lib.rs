@@ -9,6 +9,8 @@ pub mod fit;
 pub mod mobility;
 pub mod semantic;
 pub mod catalog;
+pub mod approval;
+pub mod spatial;
 pub mod training;
 pub mod proposal;
 

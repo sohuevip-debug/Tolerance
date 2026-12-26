@@ -97,3 +97,21 @@ trim sidecars; reference length and model training-data identifier must be expli
   revision, exact-face contract, trim coverage and planar candidates. --inspect-export
   also checks existing files. The native Drafton build and real STEP run are still
   pending; cylindrical sidecar export is not implemented.
+
+## Approved catalog scenario and first-order spatial propagation
+- P4/P5: recompute the nominal path from verified exchange and finite planar trim,
+  bind all directed edges to explicit review, catalog revision, source, nominal
+  value and exact signed deviation, require manual source for contact allowance.
+  --approved-stackup evaluates deterministic WC and acceptance; no process
+  distribution or native PMI inferred. The revision key must identify exact input.
+- P7: explicit scalar variables drive endpoint small-displacement twists,
+  projected fixed-direction measurements produce multi-output Jacobian and
+  interval bounds. Shared variables are combined before propagation.
+  Explicit Gaussian means/sigmas/correlation factor, PSD validation, covariance,
+  marginal acceptance and seeded joint Gaussian Monte Carlo with Wilson bounds.
+  Small-angle limit checks interval and six-sigma envelope; unbounded Gaussian
+  tails still lie outside any finite validity region. Measurements use confirmed
+  face references and support-surface membership, not finite trim membership.
+  The scenario supplies pivots and per-endpoint influence coefficients; no
+  automatic mate-constrained SDT/assembly solution, evolving axes or collision.
+  --sdt exercises synthetic 3D spatial geometry and two projected outputs.
