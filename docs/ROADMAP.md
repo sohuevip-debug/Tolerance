@@ -1,0 +1,30 @@
+# Implementation roadmap / 研发计划
+
+## Architectural constraints
+1. Drafton CAD-IR/OCCT is the one canonical input and exact-geometry source; no separate STEP importer.
+2. Distinguish product definition from occurrence; preserve world transform, original topology IDs, source precision and unit conversion.
+3. No Mesh-only or ambiguous topology will be used for exact tolerance claims.
+4. Explicit provenance for nominal geometry, design tolerance, standards assumptions, measured process distributions, and AI candidate inference.
+5. Rust first, native Windows x64; no runtime Python dependency; no duplicate geometry kernel.
+6. Verify AGPL vs Drafton PolyForm-NC before source-level integration/distribution.
+
+| Phase | Deliverables | Gate |
+|---|---|---|
+| P1 foundation | core stackups, interval arithmetic, statistics, graph, DTO, CLI | reference analytic tests and CI |
+| P2 exact input | Drafton-side cad-ir-consumer adapter, coordinate transforms, topology witness, unit normalization, plane/cylinder extraction | real B-Rep geometry reference checks |
+| P3 ARG | broad-phase search, precise contact/coaxial/planar constraints, confidence+DOF, reversible relations | positive/negative assembly fixtures |
+| P4 chains | datum selection, manual target picking, bounded K candidate paths, loop closure, 1D axial/radial | hand-authored reference chains |
+| P5 standards | licensed ISO/GB/ASME tables and validity ranges, process capability scenarios, explicit user confirmation | table crosschecks / no provenance downgrade |
+| P6 AI | optional GNN assembly semantics, feature/datum ranking, abstention and calibration | held-out assemblies and confidence calibration |
+| P7 2D/3D | Jacobian/SDT, covariance, non-linear contact, reproducible Monte Carlo and correlations | analytic+OTAF comparative tests |
+| P8 GD&T | datum reference frames, material conditions, feature tolerance zones, form deviation | standard and NIST reference cases |
+| P9 DFM+optimization | measured capability, sensitivity, yield-cost constraints, allocation | scenario/real inspection comparisons |
+| P10 UI | Drafton ribbon, tree+3D/2D linked highlighting, reports, optional PMI writeback | Windows Release and real assembly end-to-end |
+
+## First next integrations
+- Add Drafton-side conversion from `cad_ir_consumer::ConsumedExactGeometry` plus `ConsumedModelRef` and `world_transform`.
+- Use `occt_face_ids`, `occt_edge_ids`, `occt_vertex_ids`; reject ambiguous reverse mappings.
+- Gate on `GeometryCapabilities` from `src/exact_geometry.rs`; never reconstruct approximate CAD tolerances from display meshes.
+- Obtain world-space planes and cylinders through a narrow query trait from Drafton's existing OCCT service, not duplicate shape extraction.
+- Implement alignment-respecting contact search and functional-target candidate ranking; require confirmation of engineering function.
+- Run real STEP assembly regression with 100 / 1,000 / full-sample gates and report precision/recall, chain closure, runtime and memory.

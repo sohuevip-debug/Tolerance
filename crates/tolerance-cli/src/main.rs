@@ -1,0 +1,61 @@
+use std::{env,fs};
+use tolerance_core::{analyze, Deviation, DimensionTerm, EvidenceSource, Stackup};
+
+fn usage() -> &'static str {
+    "Usage: tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
+}
+fn read_csv(path: &str, limits: Option<(f64,f64)>) -> Result<Stackup,String> {
+    let data=fs::read_to_string(path).map_err(|e|e.to_string())?;
+    let mut terms=Vec::new();
+    for (i,line) in data.lines().enumerate() {
+        let trimmed=line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("id,") { continue; }
+        let fields:Vec<_>=trimmed.split(',').map(str::trim).collect();
+        if fields.len()!=5 && fields.len()!=6 { return Err(format!("line {}: expected 5 or 6 columns",i+1)); }
+        let f=|j:usize| -> Result<f64,String> {fields[j].parse::<f64>().map_err(|_|format!("line {}: invalid number at column {}",i+1,j+1))};
+        let sigma=if fields.len()==6 && !fields[5].is_empty() {Some(f(5)?)} else {None};
+        terms.push(DimensionTerm{
+            id:fields[0].to_string(),nominal_mm:f(1)?,
+            deviation:Deviation{lower_mm:f(2)?,upper_mm:f(3)?},
+            sensitivity:f(4)?, evidence:EvidenceSource::UserConfirmed,
+            independent_normal_sigma_mm:sigma,
+        });
+    }
+    Ok(Stackup{id:path.to_string(),terms,acceptance_limits_mm:limits})
+}
+fn example()->Stackup{
+    let t=|id:&str,n:f64,half:f64,sign:f64| DimensionTerm{
+        id:id.into(),nominal_mm:n,sensitivity:sign,
+        deviation:Deviation::symmetric(half).expect("valid built-in example"),
+        evidence:EvidenceSource::StandardAssumption,
+        independent_normal_sigma_mm:Some(half/3.0),
+    };
+    Stackup{id:"example-gap".into(),acceptance_limits_mm:Some((0.0,1.0)),
+        terms:vec![t("L",100.0,0.1,1.0),t("A",30.0,0.05,-1.0),
+                   t("B",40.0,0.08,-1.0),t("C",29.5,0.05,-1.0)]}
+}
+fn run()->Result<(),String>{
+    let args:Vec<String>=env::args().skip(1).collect();
+    let model=if args==["--example"] {example()} else if args.len()>=2 && args[0]=="--csv" {
+        let limits=if args.len()==5 && args[2]=="--limits" {
+            Some((args[3].parse::<f64>().map_err(|e|e.to_string())?,
+                  args[4].parse::<f64>().map_err(|e|e.to_string())?))
+        } else if args.len()==2 {None}
+        else {return Err(usage().into())};
+        read_csv(&args[1],limits)?
+    } else {return Err(usage().into())};
+    let result=analyze(&model).map_err(|e|format!("{e:?}"))?;
+    println!("Stackup: {}",model.id);
+    println!("Nominal [mm]: {:.6}",result.nominal_mm);
+    println!("Worst case [mm]: [{:.6}, {:.6}]",result.worst_min_mm,result.worst_max_mm);
+    match result.independent_normal_sigma_mm {
+        Some(s)=>println!("Independent normal sigma [mm]: {:.6}",s),
+        None=>println!("Statistics: not evaluated (missing process distribution)"),
+    }
+    if let Some(p)=result.predicted_yield {println!("Predicted yield under assumptions: {:.6}%",p*100.0);}
+    println!("Worst case within limits: {:?}",result.worst_case_pass);
+    Ok(())
+}
+fn main(){
+    if let Err(e)=run(){eprintln!("{e}");std::process::exit(2);}
+}

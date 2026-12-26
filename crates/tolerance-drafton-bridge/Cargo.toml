@@ -1,0 +1,6 @@
+[package]
+name = "tolerance-drafton-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Drafton cad-IR/OCCT exact geometry exchange contract"

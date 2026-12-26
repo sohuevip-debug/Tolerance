@@ -1,0 +1,9 @@
+[package]
+name = "tolerance-assembly"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Auditable engineering datum graph and automatic 1D stack-up paths"
+
+[dependencies]
+tolerance-core = { path = "../tolerance-core" }

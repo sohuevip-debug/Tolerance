@@ -1,0 +1,6 @@
+[package]
+name = "tolerance-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Auditable tolerance stack-up, deterministic intervals and statistical analysis"

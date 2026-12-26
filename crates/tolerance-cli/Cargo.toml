@@ -1,0 +1,13 @@
+[package]
+name = "tolerance-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless tolerance stackup analysis CLI"
+
+[dependencies]
+tolerance-core = { path = "../tolerance-core" }
+
+[[bin]]
+name = "tolerance"
+path = "src/main.rs"
