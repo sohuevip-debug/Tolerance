@@ -40,3 +40,6 @@
   explicit deviations and link confirmation, signed path closure and WC/RSS analysis.
 - Real STEP/native adapter gate, precision/recall corpus, automatic functional/datum inference,
   trim-aware contact, feature recognition, AI training/inference, standards and 3D/GD&T remain open.
+
+## Radial scenario increment
+Confirmed cross-occurrence coaxial hole/shaft radial stackup, explicit diameter deviations and sigma conversion, closure and negative tests. No automatic fit classification or trimmed contact claim.
