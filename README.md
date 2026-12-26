@@ -158,3 +158,19 @@ and separately checks size bounds. User confirms feature role and condition.
 The finite pose uses axis-angle rigid transforms on both cylinders and
 checks the specified segment, not a contact equilibrium or worst-case search.
 No standard compliance, trim span or process distribution is inferred.
+
+## Joint translation contacts
+```sh
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --translation-contact examples/assembly.translation-contact.json examples/assembly.trim.json examples/assembly.cylinders.json
+```
+Fixed nominal orientations; bounded translations on multiple occurrences.
+Cyclic Dykstra projections combine signed parallel-plane gap slabs,
+full-band parallel cylinder radial disks and finite axial-overlap slabs.
+Explicit radius deviations and minimum clearance are review inputs.
+Finite projected polygon overlap is rechecked at the resulting poses,
+not enforced during iteration. At least one fixed occurrence is required.
+Negative ideal radial budgets and insufficient band lengths are rejected.
+A nonconverged or unverified result is not a proof of global infeasibility.
+Reported gaps are nominal analytic values within solver residual; geometric
+error sums are diagnostic, not certified uncertainty intervals. No force,
+compliance, general angular motion, trim collision or full-solid verification.

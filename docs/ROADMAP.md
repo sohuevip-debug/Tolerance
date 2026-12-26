@@ -179,3 +179,13 @@ trim sidecars; reference length and model training-data identifier must be expli
 - P7: finite rigid axis-angle pose for both target and reference and exact
   axis segment radial extrema. Nonlinear contact/clearance solve and finite
   worst-case search pending.
+
+## Joint contact translation constraints
+- P7: convex projection for multi-occurrence bounded translations with fixed
+  orientations, explicit anchored part, parallel planar gap and cylindrical
+  fit constraints, explicit radius offsets, finite axial overlap constraints.
+  Verify finite planar trim overlap after solving, report signed nominal
+  clearances and residuals. No proof of infeasibility at iteration limit.
+- Remaining: general SE(3) contact solving, full-solid interference via the
+  native B-Rep kernel, real STEP regression, semantic auto-model generation,
+  desktop workspace.

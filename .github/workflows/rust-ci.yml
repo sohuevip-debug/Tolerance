@@ -43,6 +43,7 @@ jobs:
       - run: cargo run -p tolerance-cli -- --brep examples/gdt.exchange.json --datum-321 examples/gdt.datum-321.json
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --position-sdt examples/assembly.material-sdt.json
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --finite-position examples/assembly.finite-position.json
+      - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --translation-contact examples/assembly.translation-contact.json examples/assembly.trim.json examples/assembly.cylinders.json
       - run: cargo clippy --workspace --all-targets
       - run: cargo build --workspace --release
       - name: Upload Windows CLI
