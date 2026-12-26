@@ -5,10 +5,10 @@ use tolerance_drafton_bridge::{display::DisplayMesh,exchange::FaceKey};
 use std::collections::BTreeMap;
 use crate::viewport::View;
 type P=[f64;3];
-struct Triangle{p:[P;3],face:u32,magnitudes:Option<[f64;3]>}
+struct Triangle{p:[P;3],face:u32,occurrence:usize,magnitudes:Option<[f64;3]>}
 struct Legend{min:f64,max:f64,posed:usize,unknown:usize,verified:bool}
-struct Raster{size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>,texture:egui::TextureHandle,pick:Vec<u32>,limited:bool,center:[f64;2],scale:f64}
-pub struct Shaded{triangles:Vec<Triangle>,faces:Vec<FaceKey>,cache:Option<Raster>,pub diagnostics:usize,legend:Option<Legend>}
+struct Raster{size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>,pair:Option<[String;2]>,texture:egui::TextureHandle,pick:Vec<u32>,limited:bool,center:[f64;2],scale:f64}
+pub struct Shaded{triangles:Vec<Triangle>,faces:Vec<FaceKey>,occurrences:Vec<String>,cache:Option<Raster>,pub diagnostics:usize,legend:Option<Legend>}
 fn camera(v:View,p:P)->P{match v{
     View::XY=>[p[0],-p[1],p[2]],View::XZ=>[p[0],-p[2],-p[1]],View::YZ=>[p[1],-p[2],p[0]],
     View::Iso=>[(p[0]-p[1])/2f64.sqrt(),(p[0]+p[1]-2.*p[2])/6f64.sqrt(),(p[0]+p[1]+p[2])/3f64.sqrt()],
@@ -36,12 +36,12 @@ impl Shaded{
                 let (points,magnitudes)=if let Some(d)=posed{
                     (t.map(|i|d.vertices_mm[i]),Some(t.map(|i|d.magnitudes_mm[i])))
                 }else{(t.map(|i|part.vertices_mm[i]),None)};
-                triangles.push(Triangle{p:points,face,magnitudes});
+                triangles.push(Triangle{p:points,face,occurrence:i,magnitudes});
             }
         }
-        Self{triangles,faces,cache:None,diagnostics:mesh.diagnostics.len(),legend:field.map(|f|Legend{min:f.min_mm,max:f.max_mm,posed:f.posed_parts,unknown:f.unmodeled_parts,verified:f.verified})}
+        Self{triangles,faces,occurrences:mesh.parts.iter().map(|p|p.occurrence_key.clone()).collect(),cache:None,diagnostics:mesh.diagnostics.len(),legend:field.map(|f|Legend{min:f.min_mm,max:f.max_mm,posed:f.posed_parts,unknown:f.unmodeled_parts,verified:f.verified})}
     }
-    fn render(&self,ctx:&egui::Context,size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>)->Raster{
+    fn render(&self,ctx:&egui::Context,size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>,pair:Option<[String;2]>)->Raster{
         let [w,h]=size;let mut pixels=vec![Color32::from_rgb(15,23,35);w*h];let mut depth=vec![f64::NEG_INFINITY;w*h];let mut pick=vec![0;w*h];
         let selected_id=selected.as_ref().and_then(|k|self.faces.iter().position(|x|x==k)).map(|i|i as u32+1);
         let(mut lo,mut hi)=([f64::INFINITY;2],[f64::NEG_INFINITY;2]);
@@ -64,6 +64,10 @@ impl Shaded{
             let n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
             let len=n[0].hypot(n[1]).hypot(n[2]);if !len.is_finite()||len<=0.{continue}
             let light=(0.25*n[0]-0.4*n[1]+0.88*n[2]).abs()/len;let f=(0.26+0.74*light.clamp(0.,1.)) as f32;
+            let pair_color=pair.as_ref().and_then(|keys|self.occurrences.get(t.occurrence).and_then(|key|{
+                if key==&keys[0]{Some(Color32::from_rgb(239,84,75))}
+                else if key==&keys[1]{Some(Color32::from_rgb(248,190,65))}else{None}
+            }));
             let base=if selected_id==Some(t.face){[250.,177.,72.]}else if t.face==0{[139.,148.,160.]}else{[110.,163.,210.]};
             let color=Color32::from_rgb((base[0]*f) as u8,(base[1]*f) as u8,(base[2]*f) as u8);
             for y in y0..=y1{for x in x0..=x1{
@@ -72,7 +76,7 @@ impl Shaded{
                 let z=l0*q[0][2]+l1*q[1][2]+l2*q[2][2];let i=y*w+x;
                 if z>depth[i]{
                     depth[i]=z;pick[i]=t.face;
-                    pixels[i]=if let Some(legend)=&self.legend{
+                    pixels[i]=if let Some(c)=pair_color{c}else if let Some(legend)=&self.legend{
                         if selected_id==Some(t.face){Color32::from_rgb(250,177,72)}
                         else if let Some(m)=t.magnitudes{heat(l0*m[0]+l1*m[1]+l2*m[2],legend.max)}
                         else{Color32::from_rgb(115,119,130)}
@@ -81,9 +85,9 @@ impl Shaded{
             }}
         }}
         let texture=ctx.load_texture("tolerance-shaded",egui::ColorImage::new(size,pixels),egui::TextureOptions::LINEAR);
-        Raster{size,view,zoom,selected,texture,pick,limited,center,scale}
+        Raster{size,view,zoom,selected,pair,texture,pick,limited,center,scale}
     }
-    pub fn show(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>){
+    pub fn show(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>){
         if let Some(l)=&self.legend{
             ui.label(format!("Rigid-pose displacement (mm), sampled range {:.6} – {:.6} · {} posed mesh parts · {} unmodeled (gray)",l.min,l.max,l.posed,l.unknown));
             ui.horizontal_wrapped(|ui|{
@@ -95,8 +99,8 @@ impl Shaded{
         let (rect,response)=ui.allocate_exact_size(ui.available_size().max(Vec2::new(120.,120.)),egui::Sense::click());
         let ratio=(960./rect.width().max(1.)).min(720./rect.height().max(1.)).min(1.);
         let size=[(rect.width()*ratio).round().max(1.) as usize,(rect.height()*ratio).round().max(1.) as usize];
-        if self.cache.as_ref().map_or(true,|r|r.size!=size||r.view!=view||r.zoom!=zoom||r.selected.as_ref()!=selected.as_ref()){
-            self.cache=Some(self.render(ui.ctx(),size,view,zoom,selected.clone()));
+        if self.cache.as_ref().map_or(true,|r|r.size!=size||r.view!=view||r.zoom!=zoom||r.selected.as_ref()!=selected.as_ref()||r.pair.as_ref()!=pair){
+            self.cache=Some(self.render(ui.ctx(),size,view,zoom,selected.clone(),pair.cloned()));
         }
         let r=self.cache.as_ref().unwrap();let painter=ui.painter();
         painter.image(r.texture.id(),rect,Rect::from_min_max(Pos2::ZERO,Pos2::new(1.,1.)),Color32::WHITE);
@@ -106,6 +110,7 @@ impl Shaded{
             let id=r.pick[y*size[0]+x];*selected=id.checked_sub(1).and_then(|i|self.faces.get(i as usize)).cloned();ui.ctx().request_repaint();
         }}
         if let Some(a)=annotation{if r.scale.is_finite(){crate::annotation::draw(painter,rect,a,|p|{let q=camera(view,p);rect.center()+Vec2::new(((q[0]-r.center[0])*r.scale/size[0] as f64*rect.width() as f64) as f32,((q[1]-r.center[1])*r.scale/size[1] as f64*rect.height() as f64) as f32)});}}
+        if pair.is_some(){painter.text(rect.left_bottom()+Vec2::new(12.,-12.),egui::Align2::LEFT_BOTTOM,"Native pair occurrence highlight (not contact-face identification)",egui::FontId::proportional(12.),Color32::LIGHT_GRAY);}
         let label=if r.limited{"Partial shaded view: raster budget exceeded"}else if self.legend.is_some(){"Reported rigid pose · display-only displacement · unmodeled parts gray"}else{"Drafton display mesh · depth-buffer shading · unbound faces not selectable"};
         painter.text(rect.left_top()+Vec2::new(12.,12.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(12.),Color32::LIGHT_GRAY);
     }

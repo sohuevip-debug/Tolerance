@@ -77,31 +77,15 @@ pub fn prepare_interference(report:&Value,threshold:f64,max_pairs:u64)->Result<V
     if report["verified_nominal_feasible"].as_bool()!=Some(true){
         return Err("rigid report is not verified nominal-feasible".into())
     }
-    let request=json!({"document_key":report["document_key"],"volume_threshold_mm3":threshold,
+    let request=json!({"document_key":report["document_key"],"request_id":native_request_id(),"volume_threshold_mm3":threshold,
         "max_pairs":max_pairs,"parts":report["parts"]});
     validate_request(&request)?;
     Ok(request)
 }
-fn validate_request(r:&Value)->Result<&str,String>{
-    let key=r["document_key"].as_str().filter(|s|!s.trim().is_empty()).ok_or("missing revision")?;
-    let threshold=r["volume_threshold_mm3"].as_f64().ok_or("missing volume threshold")?;
-    let budget=r["max_pairs"].as_u64().ok_or("missing pair budget")?;
-    if !threshold.is_finite()||threshold<=0.||budget==0||budget>10_000{return Err("invalid interference policy".into())}
-    let mut keys=std::collections::BTreeSet::new();
-    for p in r["parts"].as_array().ok_or("missing parts array")?{
-        let k=p["occurrence_key"].as_str().filter(|s|!s.trim().is_empty()).ok_or("invalid pose occurrence")?;
-        if !keys.insert(k){return Err("duplicate pose occurrence".into())}
-        for name in ["pivot_mm","translation_mm","rotation_vector_rad"]{
-            let a=p["pose"][name].as_array().ok_or("missing pose vector")?;
-            if a.len()!=3||a.iter().any(|n|!n.as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=1e12)){
-                return Err("invalid pose vector".into())
-            }
-            if name=="rotation_vector_rad"&&a.iter().map(|n|n.as_f64().unwrap().powi(2)).sum::<f64>().sqrt()>std::f64::consts::PI{
-                return Err("rotation magnitude exceeds pi".into())
-            }
-        }
-    }
-    Ok(key)
+fn validate_request(r:&Value)->Result<&str,String>{tolerance_drafton_bridge::interference::validate_request(r)}
+fn native_request_id()->String{
+    let clock=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d|d.as_nanos()).unwrap_or(0);
+    format!("cli-native-{}-{clock}",std::process::id())
 }
 pub fn run_interference(exe:&str,step:&str,dir:&str,request:&str)->Result<(),String>{
     let exe=fs::canonicalize(exe).map_err(|e|e.to_string())?;
@@ -109,7 +93,9 @@ pub fn run_interference(exe:&str,step:&str,dir:&str,request:&str)->Result<(),Str
     if !exe.is_file()||!step.is_file()||!step.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("step")||s.eq_ignore_ascii_case("stp")){
         return Err("expected Drafton executable and STEP file".into())
     }
-    let data:Value=serde_json::from_slice(&fs::read(request).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    let mut data:Value=serde_json::from_slice(&fs::read(request).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    validate_request(&data)?;
+    if data.get("request_id").is_none(){data["request_id"]=json!(native_request_id());}
     let revision=validate_request(&data)?;
     fs::create_dir(dir).map_err(|e|format!("output must be a new directory: {e}"))?;
     let dir=fs::canonicalize(dir).map_err(|e|e.to_string())?;
@@ -124,6 +110,8 @@ pub fn run_interference(exe:&str,step:&str,dir:&str,request:&str)->Result<(),Str
         report["pairs"].as_array().map_or(true,|p|p.len() as u64>data["max_pairs"].as_u64().unwrap()){
         return Err("inconsistent native interference report contract".into())
     }
+    if report["contract_revision"].as_u64()==Some(2){tolerance_drafton_bridge::interference::validate_report(&data,&report)?;}
+    else{eprintln!("Legacy native result lacks strict pose/coverage echo; not eligible for traced desktop evidence.");}
     println!("{}",out.display());
     if report["complete_eligible_pair_coverage"].as_bool()!=Some(true){
         return Err("native interference report has incomplete eligible pair coverage; see output".into())

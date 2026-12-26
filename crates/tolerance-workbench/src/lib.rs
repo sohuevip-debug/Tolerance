@@ -105,15 +105,33 @@ impl Job{
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Report{pub job:Job,pub document_key:String,pub inputs:Vec<Stamp>,pub executable:Stamp,pub payload:Value}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NativeOrigin{
+    pub document_key:String,pub source_step:Stamp,pub drafton_executable:Stamp,pub import_cli:Stamp,pub exchange_inputs:Vec<Stamp>,
+}
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(rename_all="snake_case")]
+pub enum NativeScope{Nominal,VerifiedRigid,RepresentativeRigidOnly}
+impl NativeScope{pub const ALL:[Self;3]=[Self::Nominal,Self::VerifiedRigid,Self::RepresentativeRigidOnly];
+    pub fn label(self)->&'static str{match self{Self::Nominal=>"Nominal solids",Self::VerifiedRigid=>"Verified assembly pose",Self::RepresentativeRigidOnly=>"Representative process pose (rigid only)"}}
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeCheck{
+    pub origin:NativeOrigin,pub scope:NativeScope,pub analysis_sha256:Option<String>,
+    pub request:Value,pub native_report:Value,pub summary:tolerance_drafton_bridge::interference::Summary,
+}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project{
     pub schema_version:u32,pub title:String,pub geometry:GeometryFiles,pub document_key:Option<String>,
     pub geometry_stamps:Vec<Stamp>,pub cli:PathBuf,pub drafton:PathBuf,
     pub jobs:BTreeMap<Job,Vec<PathBuf>>,pub report:Option<Report>,
+    #[serde(default)]pub native_origin:Option<NativeOrigin>,#[serde(default)]pub native_check:Option<NativeCheck>,
 }
 impl Default for Project{fn default()->Self{Self{schema_version:1,title:"Untitled analysis".into(),geometry:GeometryFiles::default(),document_key:None,
-    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None}}}
+    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None,native_origin:None,native_check:None}}}
 impl Project{
     pub fn open(path:&Path)->Result<Self,String>{
         let p:Self=read_json(path,MAX_JSON)?;
@@ -123,11 +141,11 @@ impl Project{
     }
     pub fn save(&self,path:&Path)->Result<(),String>{write_json(path,self)}
     pub fn bind(&mut self,g:&Geometry){
-        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None}
+        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None;self.native_origin=None;self.native_check=None}
         self.document_key=Some(g.scene.document_key.clone());self.geometry_stamps=g.stamps.clone();
     }
     pub fn args_mut(&mut self,j:Job)->&mut Vec<PathBuf>{self.jobs.entry(j).or_insert_with(||vec![PathBuf::new();j.roles().len()])}
-    pub fn invalidate(&mut self){self.report=None;}
+    pub fn invalidate(&mut self){self.report=None;self.native_check=None;}
     pub fn report_current(&self)->Result<bool,String>{
         let Some(r)=&self.report else{return Ok(false)};
         if self.document_key.as_ref()!=Some(&r.document_key){return Ok(false)}
@@ -183,6 +201,9 @@ pub fn run(project:&Project,job:Job)->Result<Report,String>{
     Ok(Report{job,document_key:key.clone(),inputs:stamps,executable:exe,payload})
 }
 pub fn import_step(project:&Project,step:&Path,output_dir:&Path,revision:&str)->Result<(GeometryFiles,Geometry),String>{
+    let (files,g,_)=import_step_traced(project,step,output_dir,revision)?;Ok((files,g))
+}
+pub fn import_step_traced(project:&Project,step:&Path,output_dir:&Path,revision:&str)->Result<(GeometryFiles,Geometry,NativeOrigin),String>{
     if revision.trim().is_empty()||output_dir.exists(){return Err("explicit revision and new output directory required".into())}
     let step_before=stamp(step)?;let drafton=stamp(&project.drafton)?;let cli=stamp(&project.cli)?;
     let args:Vec<std::ffi::OsString>=vec!["--drafton-step-display".into(),drafton.path.as_os_str().into(),step_before.path.as_os_str().into(),output_dir.as_os_str().into(),revision.into()];
@@ -191,8 +212,10 @@ pub fn import_step(project:&Project,step:&Path,output_dir:&Path,revision:&str)->
     let root=fs::canonicalize(output_dir).map_err(|e|e.to_string())?;
     let files=GeometryFiles{exchange:root.join("exchange.json"),planes:root.join("planar-trim.json"),cylinders:root.join("cylinder-trim.json"),display:Some(root.join("display-mesh.json"))};
     let g=load_geometry(&files)?;
+    if stamp(step)?!=step_before||stamp(&project.drafton)?!=drafton||stamp(&project.cli)?!=cli{return Err("import source or executable modified during geometry loading".into())}
     if g.scene.document_key!=revision{return Err("native export revision mismatch".into())}
-    Ok((files,g))
+    let origin=NativeOrigin{document_key:revision.into(),source_step:step_before,drafton_executable:drafton,import_cli:cli,exchange_inputs:g.stamps.clone()};
+    Ok((files,g,origin))
 }
 
 pub use tolerance_assembly::selected_target::{Annotation, Draft as SelectedDraft};
@@ -249,4 +272,79 @@ pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,Strin
     }
     if posed_parts==0||!min_mm.is_finite(){return Err("no posed mesh vertices available".into())}
     Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:payload["verified_nominal_feasible"].as_bool()==Some(true)})
+}
+
+/// Stable fingerprint of the reviewed analysis envelope (including inputs).
+fn report_hash(r:&Report)->Result<String,String>{
+    let bytes=serde_json::to_vec(r).map_err(|e|e.to_string())?;
+    Ok(format!("{:x}",Sha256::digest(bytes)))
+}
+fn verified_origin(project:&Project)->Result<&NativeOrigin,String>{
+    let origin=project.native_origin.as_ref().ok_or("reimport STEP through this workbench to establish source provenance")?;
+    if project.document_key.as_ref()!=Some(&origin.document_key)||origin.exchange_inputs!=project.geometry_stamps||
+        project.geometry.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?!=origin.exchange_inputs||
+        stamp(&origin.source_step.path)?!=origin.source_step||stamp(&project.drafton)?!=origin.drafton_executable{
+        return Err("native source, export or Drafton identity changed; reimport required".into())
+    }Ok(origin)
+}
+fn scope_parts(project:&Project,scope:NativeScope)->Result<(Value,Option<String>),String>{
+    if scope==NativeScope::Nominal{return Ok((serde_json::json!([]),None))}
+    let r=project.report.as_ref().ok_or("run a verified rigid analysis first")?;
+    if !project.report_current()?{return Err("analysis inputs changed; rerun before native validation".into())}
+    let payload=match (scope,r.job){
+        (NativeScope::VerifiedRigid,Job::RigidContact)=>&r.payload,
+        (NativeScope::RepresentativeRigidOnly,Job::RigidQuality)=>r.payload["worst_measured_margin_pose"].get("rigid_report").ok_or("no verified representative sample pose")?,
+        _=>return Err("native scope requires the matching rigid analysis report".into()),
+    };
+    if payload["verified_nominal_feasible"].as_bool()!=Some(true)||payload["document_key"].as_str()!=Some(r.document_key.as_str())||
+        payload["parts"].as_array().is_none_or(|p|p.is_empty()){
+        return Err("selected rigid pose is not verified or has stale revision".into())
+    }
+    Ok((payload["parts"].clone(),Some(report_hash(r)?)))
+}
+pub fn run_native_check(project:&Project,scope:NativeScope,threshold:f64,budget:u64)->Result<NativeCheck,String>{
+    use tolerance_drafton_bridge::interference;
+    let origin=verified_origin(project)?.clone();let(parts,analysis_sha256)=scope_parts(project,scope)?;
+    let request=interference::request(&origin.document_key,&format!("native-{}-{}",nonce(),&origin.source_step.sha256[..16]),parts,threshold,budget)?;
+    let dir=std::env::temp_dir().join(format!("tolerance-native-check-{}",nonce()));
+    fs::create_dir(&dir).map_err(|e|e.to_string())?;let dir=CaptureDir(dir);
+    let req=dir.0.join("request.json");let out=dir.0.join("native.json");
+    write_json(&req,&request)?;
+    let args=vec!["--tolerance-interference".into(),origin.source_step.path.as_os_str().into(),
+        origin.document_key.clone().into(),req.as_os_str().into(),out.as_os_str().into()];
+    execute(&origin.drafton_executable.path,&args)?;
+    let native_report:Value=read_json(&out,MAX_REPORT)?;
+    let summary=interference::validate_report(&request,&native_report)?;
+    if verified_origin(project)?!=&origin||scope_parts(project,scope)?.1!=analysis_sha256||
+        read_json::<Value>(&req,MAX_REPORT)?!=request{return Err("native inputs changed during evaluation".into())}
+    Ok(NativeCheck{origin,scope,analysis_sha256,request,native_report,summary})
+}
+impl Project{
+    pub fn native_check_current(&self)->Result<bool,String>{
+        let Some(c)=&self.native_check else{return Ok(false)};
+        let origin=verified_origin(self)?;
+        let (parts,digest)=scope_parts(self,c.scope)?;
+        if origin!=&c.origin||digest!=c.analysis_sha256||parts!=c.request["parts"]||c.request["document_key"].as_str()!=Some(origin.document_key.as_str()){
+            return Ok(false)
+        }
+        Ok(tolerance_drafton_bridge::interference::validate_report(&c.request,&c.native_report)?==c.summary)
+    }
+}
+/// Current sources only: stale native checks are not attached as evidence.
+pub fn engineering_bundle(project:&Project)->Result<Value,String>{
+    let current_analysis=if project.report.is_some()&&project.report_current().unwrap_or(false){project.report.as_ref()}else{None};
+    let native_current=project.native_check_current().unwrap_or(false);
+    let native=if native_current{project.native_check.as_ref()}else{None};
+    if current_analysis.is_none()&&native.is_none(){return Err("no current analysis or native check to report".into())}
+    let status=match native{
+        Some(c) if c.summary.above_threshold_pairs>0=>"native_interference_detected_in_selected_snapshot",
+        Some(c) if c.summary.complete_eligible_pair_coverage=>"native_eligible_pair_threshold_screen_complete",
+        Some(_)=>"native_coverage_incomplete",
+        None=>"no_current_native_interference_evidence",
+    };
+    Ok(serde_json::json!({"schema_version":1,"title":project.title,"document_key":project.document_key,"geometry_inputs":project.geometry_stamps,
+        "analysis":current_analysis,"analysis_sha256":current_analysis.map(report_hash).transpose()?,"native_check":native,
+        "native_check_stale_omitted":project.native_check.is_some()&&!native_current,
+        "analysis_stale_omitted":project.report.is_some()&&current_analysis.is_none(),"status":status,
+        "limitations":"Separate analysis and native evidence. Native result is solid-common volume for eligible nominal solids under selected rigid pose; does not apply local manufacturing offsets, detect contact or certify all production outcomes. No automatic engineering approval."}))
 }

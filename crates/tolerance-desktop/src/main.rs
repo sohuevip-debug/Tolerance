@@ -9,6 +9,7 @@ mod constraint_view;
 mod pattern_view;
 mod quality_view;
 mod optimization_view;
+mod native_view;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -16,7 +17,7 @@ use tolerance_workbench::{self as wb,Geometry,GeometryFiles,Job,Project,Report};
 use tolerance_drafton_bridge::exchange::{FaceKey,AnalyticSurface};
 use viewport::{Preview,View};
 enum Finished{
-    Geometry(Geometry,bool),Imported(GeometryFiles,Geometry),Report(Report),Selection(wb::SelectedDraft),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,
@@ -25,11 +26,12 @@ struct Workbench{
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
     report_section:usize,network_state:network::State,
+    show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,selected:None,
     job:Job::Inspect,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
-    report_section:0,network_state:network::State::default()}}}
+    report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
 fn field(ui:&mut egui::Ui,label:&str,path:&mut PathBuf,json:bool)->bool{
     ui.label(label);
@@ -61,8 +63,8 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
     }
 }
 impl Workbench{
-    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.invalidate_report()}
-    fn invalidate_report(&mut self){self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
+    fn invalidate_report(&mut self){self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;
         if !self.report_current{return}
@@ -80,8 +82,8 @@ impl Workbench{
         self.worker=Some(rx);self.status="Working in background…".into();
     }
     fn load(&mut self,ctx:&egui::Context){
-        let p=self.project.clone();self.report_current=false;
-        self.start(ctx,move||{let g=wb::load_geometry(&p.geometry)?;let current=p.report_current().unwrap_or(false);Ok(Finished::Geometry(g,current))});
+        let p=self.project.clone();self.report_current=false;self.native_current=false;self.native_pair=None;
+        self.start(ctx,move||{let g=wb::load_geometry(&p.geometry)?;let current=p.report_current().unwrap_or(false);let native=p.native_check_current().unwrap_or(false);Ok(Finished::Geometry(g,current,native))});
     }
     fn poll(&mut self,ctx:&egui::Context){
         let Some(rx)=&self.worker else{return};
@@ -89,21 +91,23 @@ impl Workbench{
             Err(TryRecvError::Disconnected)=>Err("background worker disconnected".into())};
         self.worker=None;
         match result{
-            Ok(Finished::Geometry(g,current))=>{
+            Ok(Finished::Geometry(g,current,native))=>{
                 self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);self.selected=None;
                 self.status=format!("Loaded {} analytic faces{}",g.scene.faces.len(),if g.coverage_warning{" · incomplete or unsupported trim coverage"}else{""});
-                self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();self.refresh_pose_preview();
+                self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();self.native_current=native&&self.project.native_check.is_some();self.refresh_pose_preview();
             }
-            Ok(Finished::Imported(files,g))=>{
-                self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
+            Ok(Finished::Imported(files,g,origin))=>{
+                self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.project.native_origin=Some(origin);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
                 self.status=format!("Drafton export loaded: {} analytic faces",g.scene.faces.len());self.geometry=Some(g);self.selected=None;
             }
             Ok(Finished::Report(r))=>{
                 self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.report=Some(r);
+                if self.project.native_check.as_ref().is_some_and(|c|c.scope!=wb::NativeScope::Nominal){self.native_current=false;self.native_pair=None;}self.show_native=false;
                 self.report_current=true;self.refresh_pose_preview();self.report_item=0;self.report_section=0;self.network_state=network::State::default();self.editor.clear();self.editor_title.clear();self.show_report=true;
             }
+            Ok(Finished::Native(c))=>{self.status=format!("Native check: {}",c.summary.status);self.project.native_check=Some(c);self.native_current=true;self.native_pair=None;self.native_index=0;self.show_native=true;self.show_report=false;},
             Ok(Finished::Selection(d))=>{self.status=if d.path.is_some(){"Nominal dimension and candidate path created; not approved.".into()}else{format!("Nominal annotation only: {}",d.path_error.as_deref().unwrap_or("no path"))};self.dimension=Some(d);self.show_report=false;}
-            Err(e)=>{self.status=e;self.report_current=false;}
+            Err(e)=>{self.status=e;self.report_current=false;self.native_current=false;self.native_pair=None;}
         }
     }
     fn save_project(&mut self,as_new:bool){
@@ -117,7 +121,7 @@ impl Workbench{
         let clock=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_millis()).unwrap_or(0);
         let dir=parent.join(format!("tolerance-export-{clock}"));
         let p=self.project.clone();let rev=self.revision.clone();
-        self.start(ctx,move||{let(files,g)=wb::import_step(&p,&step,&dir,&rev)?;Ok(Finished::Imported(files,g))});
+        self.start(ctx,move||{let(files,g,origin)=wb::import_step_traced(&p,&step,&dir,&rev)?;Ok(Finished::Imported(files,g,origin))});
     }
     fn tree(&mut self,ui:&mut egui::Ui){
         ui.heading("Assembly");
@@ -199,9 +203,29 @@ impl Workbench{
         ui.separator();
         ui.heading("Native bridge");
         if field(ui,"Tolerance CLI",&mut self.project.cli,false){self.invalidate_report()}
-        field(ui,"Drafton executable",&mut self.project.drafton,false);
+        if field(ui,"Drafton executable",&mut self.project.drafton,false){self.native_current=false;self.native_pair=None;}
         ui.label("Document revision key");ui.text_edit_singleline(&mut self.revision);
         if ui.button("Import STEP via Drafton").clicked(){let ctx=ui.ctx().clone();self.begin_import(&ctx)}
+        ui.separator();
+        ui.heading("Native solid interference");
+        if let Some(origin)=&self.project.native_origin{ui.small(format!("Traced source: {}",origin.source_step.path.display()));}
+        else{ui.small("Import STEP through Drafton here to bind source bytes. Attached exchange files alone are insufficient.");}
+        egui::ComboBox::from_id_salt("native_scope").selected_text(self.native_scope.label()).show_ui(ui,|ui|{
+            for scope in wb::NativeScope::ALL{ui.selectable_value(&mut self.native_scope,scope,scope.label());}
+        });
+        ui.label("Explicit common-volume threshold (mm³)");ui.text_edit_singleline(&mut self.native_threshold);
+        ui.add(egui::DragValue::new(&mut self.native_budget).range(1..=10000).prefix("Pair budget "));
+        if ui.add_enabled(self.geometry.is_some()&&self.project.native_origin.is_some(),egui::Button::new("Run native interference check")).clicked(){
+            match self.native_threshold.parse::<f64>(){
+                Ok(threshold) if threshold.is_finite()&&threshold>0.=>{
+                    let p=self.project.clone();let scope=self.native_scope;let budget=self.native_budget;let ctx=ui.ctx().clone();
+                    self.native_current=false;self.native_pair=None;
+                    self.start(&ctx,move||wb::run_native_check(&p,scope,threshold,budget).map(Finished::Native));
+                }
+                _=>self.status="Enter explicit positive volume threshold in mm³.".into(),
+            }
+        }
+        if self.project.native_check.is_some()&&ui.button("Open native evidence").clicked(){self.show_native=true;self.show_report=false;}
         ui.separator();
         self.target_tools(ui);
         ui.separator();
@@ -228,7 +252,25 @@ impl Workbench{
             }
         }
     }
+    fn export_engineering_bundle(&mut self){
+        match wb::engineering_bundle(&self.project).and_then(|v|save_json("engineering-evidence.json",&v)){
+            Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e,
+        }
+    }
+    fn native_ui(&mut self,ui:&mut egui::Ui){
+        if !self.native_current{ui.colored_label(Color32::YELLOW,"No current native evidence. Reload project or run check.");return}
+        if let Some(c)=&self.project.native_check{
+            let pair=native_view::show(ui,c,&mut self.native_index,&mut self.native_only_findings);
+            if let Some(pair)=pair{
+                self.native_pair=Some(pair);self.show_native=false;self.show_report=false;self.selected=None;
+                self.show_pose=c.scope!=wb::NativeScope::Nominal&&self.pose_shaded.is_some()&&self.report_current;
+                if !self.show_pose&&c.scope!=wb::NativeScope::Nominal{self.status="Pose view unavailable; pair highlighted on nominal geometry only.".into();}
+            }
+        }
+        if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
+    }
     fn report_ui(&mut self,ui:&mut egui::Ui){
+        if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
         let Some(r)=&self.project.report else{ui.label("No analysis report.");return};
         if !self.report_current{ui.colored_label(Color32::YELLOW,"Report freshness not established. Reload geometry or rerun analysis.");return}
         let content=&r.payload;
@@ -353,28 +395,31 @@ impl eframe::App for Workbench{
         });
         egui::CentralPanel::default().show(ui,|ui|{
             ui.horizontal(|ui|{
-                ui.selectable_value(&mut self.show_report,false,"Geometry");
-                ui.selectable_value(&mut self.show_report,true,"Report / review");
-                if !self.show_report{
-                    ui.separator();if self.shaded.is_some(){ui.checkbox(&mut self.show_shaded,"Shaded");}if self.report_current&&self.pose_shaded.is_some(){ui.checkbox(&mut self.show_pose,"Rigid displacement");}for v in View::ALL{ui.selectable_value(&mut self.view,v,v.label());}
+                if ui.selectable_label(!self.show_report&&!self.show_native,"Geometry").clicked(){self.show_report=false;self.show_native=false;}
+                if ui.selectable_label(self.show_report&&!self.show_native,"Report / review").clicked(){self.show_report=true;self.show_native=false;}
+                if ui.selectable_label(self.show_native,"Native interference").clicked(){self.show_native=true;self.show_report=false;}
+                if !self.show_report&&!self.show_native{
+                    ui.separator();if self.shaded.is_some(){ui.checkbox(&mut self.show_shaded,"Shaded");}if self.report_current&&self.pose_shaded.is_some(){if ui.checkbox(&mut self.show_pose,"Rigid displacement").changed(){self.native_pair=None;}}
+                    if self.native_pair.is_some()&&ui.small_button("Clear native pair highlight").clicked(){self.native_pair=None;}for v in View::ALL{ui.selectable_value(&mut self.view,v,v.label());}
                     ui.add(egui::Slider::new(&mut self.zoom,0.3..=4.).text("Zoom"));
                     if ui.small_button("Fit").clicked(){self.zoom=1.;}
                 }
             });
             ui.separator();
-            if self.show_report{ui.add_enabled_ui(!busy,|ui|self.report_ui(ui));}
+            if self.show_native{ui.add_enabled_ui(!busy,|ui|self.native_ui(ui));}
+            else if self.show_report{ui.add_enabled_ui(!busy,|ui|self.report_ui(ui));}
             else if self.show_pose&&self.report_current&&self.pose_shaded.is_some(){
                 if self.project.report.as_ref().is_some_and(|r|r.job==Job::RigidQuality){
                     ui.small("Representative measured sample: rigid occurrence motion only; local manufactured face offsets are not applied to display triangles.");
                 }
-                if let Some(pose)=self.pose_shaded.as_mut(){pose.show(ui,self.view,self.zoom,&mut self.selected,None);}
+                if let Some(pose)=self.pose_shaded.as_mut(){pose.show(ui,self.view,self.zoom,&mut self.selected,None,self.native_pair.as_ref());}
             }
             else if self.show_shaded&&self.shaded.is_some(){
-                if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation));}
+                if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref());}
             }
             else if let Some(preview)=&self.preview{
                 if preview.truncated{ui.colored_label(Color32::YELLOW,"Preview segment budget reached.");}
-                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation));
+                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref());
             }else{ui.centered_and_justified(|ui|{ui.label("Attach the three Drafton exchange files or import STEP to begin.");});}
         });
     }

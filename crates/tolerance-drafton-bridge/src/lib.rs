@@ -7,6 +7,7 @@
 
 pub mod exchange;
 pub mod display;
+pub mod interference;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GeometryWitness {

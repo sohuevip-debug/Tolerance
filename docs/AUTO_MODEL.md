@@ -72,3 +72,12 @@
 - Nonlinear process quality now accumulates sample covariance of input vectors on measured subset. Only with complete measurement coverage and all verified central-difference gradients, report local linearized variance beta^T Sigma beta and signed allocations beta_i*(Sigma beta)_i (half each covariance cross term), optional signed shares. Negative shares indicate compensation in the local approximation, not negative physical variance. Suppress near-zero variance shares; observed sample variance is separate, not asserted equal to propagated variance. Not exact nonlinear Sobol/Shapley or causal attribution.
 - Desktop: Optimize Nonlinear Process Options job, selectable Pareto plot with interval bars (not statistical confidence), baseline/selected/recommended option detail, paired outcome counts, and export of reviewed-option proposal requiring engineering confirmation. Unified rigid draft adds incomplete optimization template with no default approval or cost assumptions. Quality view exposes signed covariance terms and shares.
 - Source development only; no compilation, testing, CI execution, real-model accuracy validation or binary packaging performed.
+
+
+### 原生实体干涉验证与工程证据闭环
+
+- Drafton 原生集成分支 `tolerance-native-integration` 对应提交 `b7a97e20fb03f1eea6008560a5b63d20357620c3`；主分支未修改。需使用包含该版本原生接口的 Drafton 可执行文件，并通过工作台重新导入原 STEP，建立源文件、Drafton/CLI 可执行文件及交换数据 SHA-256 溯源链。
+- 保持原生接口 schema v1，新增 contract_revision=2：请求标识、零件姿态与配对预算回显、有效实例及所属实体、预计跨实体配对数量。严格校验覆盖范围，禁止将遗漏、错误或超预算配对等价为无干涉；即使覆盖不完整也保留已发现的干涉。
+- 支持名义姿态、已验证刚体姿态、仅供代表性诊断的刚体姿态三种范围。刚体姿态验证只针对明确覆盖的实例；不等同于完整形变 B-Rep 或全概率工况干涉验证。阈值需显式输入。
+- 桌面工作台提供独立 Native check 入口、覆盖统计、干涉配对列表与整实例高亮（不是求交面的精确高亮）；可导出带输入溯源与当前分析结果的工程证据 JSON，过期结果不作为现行证据。
+- 本次仅开发，不执行编译、测试或回归；尚未进行工程验收。所有自动推断及计算证据仍需工程人员批准。

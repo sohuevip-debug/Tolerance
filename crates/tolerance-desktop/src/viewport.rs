@@ -42,7 +42,7 @@ impl Preview{
         }
         Self{segments,truncated}
     }
-    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>){
+    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>){
         let size=ui.available_size().max(Vec2::new(100.,100.));
         let (rect,response)=ui.allocate_exact_size(size,egui::Sense::click());
         let painter=ui.painter().with_clip_rect(rect);
@@ -59,7 +59,7 @@ impl Preview{
             let a=map(s.a);let b=map(s.b);
             if !a.x.is_finite()||!a.y.is_finite()||!b.x.is_finite()||!b.y.is_finite(){continue}
             let active=selected.as_ref()==Some(&s.key);
-            let color=if active{Color32::from_rgb(249,177,72)}else if s.axis{Color32::from_rgb(82,185,161)}else{Color32::from_rgb(123,164,209)};
+            let color=if pair.is_some_and(|p|p[0]==s.key.occurrence_key){Color32::from_rgb(239,84,75)}else if pair.is_some_and(|p|p[1]==s.key.occurrence_key){Color32::from_rgb(248,190,65)}else if active{Color32::from_rgb(249,177,72)}else if s.axis{Color32::from_rgb(82,185,161)}else{Color32::from_rgb(123,164,209)};
             painter.line_segment([a,b],Stroke::new(if active{2.8}else{1.},color));
             if let Some(p)=click{
                 let ab=b-a;let l=ab.length_sq();let t=if l>0.{((p-a).dot(ab)/l).clamp(0.,1.)}else{0.};
