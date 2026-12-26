@@ -9,13 +9,13 @@ use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Deserialize,Serialize)]
 #[serde(rename_all="snake_case")]
 pub enum MateKind{IdealPlanar,IdealCylindrical}
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmedMate{
     pub a:FaceKey,pub b:FaceKey,pub kind:MateKind,
     pub confirmed_ideal_bilateral:bool,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MobilityScenario{
     pub document_key:String,

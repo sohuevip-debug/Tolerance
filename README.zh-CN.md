@@ -62,3 +62,10 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial ex
 - 共享轴向尺寸变量、反向符号处理、跨功能目标最坏情况区间及联合公差分配建议。
 - 新命令：`--discover-targets`、`--shared-stackup`、`--optimize-shared`。详见 [模型草稿说明](docs/MODEL_DRAFT.md)。
 本批未编译、未运行测试。
+
+## 孔轴和空间公差模型（仅开发）
+- 有限孔轴配合识别、语义排序与独立孔径/轴径公差目录。
+- 径向尺寸链审核计算、正负间隙分类、轴线位置度草稿。
+- 精确有限平面交叠测量点、约束独立坐标和相关约束通道自动建模。
+- 新命令：`--draft-radial`、`--approved-radial`、`--draft-spatial`。详见 [接口说明](docs/RADIAL_SPATIAL_DRAFT.md)。
+本批未编译、未测试，工程语义、GD&T 和制造分布仍须审核或显式提供。

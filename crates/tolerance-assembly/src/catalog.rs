@@ -89,14 +89,22 @@ impl Catalog {
         Ok(())
     }
 }
-pub fn suggest(proposal:&Proposal,catalog:&Catalog,context:&Context)->Result<SuggestionReport,String>{
+/// Validate context independently for all consumers, then match dimensions.
+pub(crate) fn contexts<'a>(document_key:&str,catalog:&Catalog,context:&'a Context)->Result<BTreeMap<&'a str,&'a OccurrenceContext>,String>{
     catalog.validate()?;
-    if context.document_key!=proposal.document_key{return Err("catalog context document mismatch".into())}
+    if context.document_key!=document_key{return Err("catalog context document mismatch".into())}
     let mut by_occ=BTreeMap::new();
     for c in &context.occurrences{
         if ![&c.occurrence_key,&c.process,&c.material,&c.grade].iter().all(|s|nonempty(s))||
             by_occ.insert(c.occurrence_key.as_str(),c).is_some(){return Err("invalid or duplicate process context".into())}
     }
+    Ok(by_occ)
+}
+pub(crate) fn lookup<'a>(catalog:&'a Catalog,c:&OccurrenceContext,d:f64)->Option<&'a Rule>{
+    catalog.rules.iter().find(|r|r.process==c.process&&r.material==c.material&&r.grade==c.grade&&d>r.min_mm&&d<=r.max_mm)
+}
+pub fn suggest(proposal:&Proposal,catalog:&Catalog,context:&Context)->Result<SuggestionReport,String>{
+    let by_occ=contexts(&proposal.document_key,catalog,context)?;
     let mut edges=Vec::new();
     for e in &proposal.edges{
         let mut result=SuggestedEdge{from:e.from.clone(),to:e.to.clone(),nominal_mm:e.nominal_mm,
@@ -107,7 +115,7 @@ pub fn suggest(proposal:&Proposal,catalog:&Catalog,context:&Context)->Result<Sug
             if let Some(c)=by_occ.get(e.from.occurrence_key.as_str()){
                 result.status="no_applicable_rule";
                 let d=e.nominal_mm.abs();
-                if let Some(r)=catalog.rules.iter().find(|r|r.process==c.process&&r.material==c.material&&r.grade==c.grade&&d>r.min_mm&&d<=r.max_mm){
+                if let Some(r)=lookup(catalog,c,d){
                     let (lower,upper)=if e.nominal_mm<0.{(-r.upper_mm,-r.lower_mm)}else{(r.lower_mm,r.upper_mm)};
                     result.status="catalog_assumption_pending_confirmation";
                     result.rule_id=Some(r.id.clone());result.source=Some(r.source.clone());

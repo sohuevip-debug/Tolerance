@@ -77,10 +77,10 @@ pub(crate) fn checked_polygon(mut p:Vec<P2>)->Result<Vec<P2>,String>{
     Ok(p)
 }
 /// Convex polygon clipping against all half-planes. No area from point/edge touch.
-pub(crate) fn overlap(mut p:Vec<P2>,q:&[P2])->Result<f64,String>{
+pub(crate) fn intersection(mut p:Vec<P2>,q:&[P2])->Result<Vec<P2>,String>{
     for i in 0..q.len(){
         let a=q[i];let b=q[(i+1)%q.len()];
-        if p.is_empty(){return Ok(0.)}
+        if p.is_empty(){return Ok(p)}
         let prev=std::mem::take(&mut p);
         let mut s=*prev.last().unwrap();
         let mut ds=orient(a,b,s);
@@ -97,6 +97,10 @@ pub(crate) fn overlap(mut p:Vec<P2>,q:&[P2])->Result<f64,String>{
             s=e;ds=de;
         }
     }
+    Ok(p)
+}
+pub(crate) fn overlap(p:Vec<P2>,q:&[P2])->Result<f64,String>{
+    let p=intersection(p,q)?;
     let a=signed_area(&p).abs();
     if !a.is_finite(){return Err("area overflow".into())}Ok(a)
 }
