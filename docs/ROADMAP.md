@@ -158,3 +158,14 @@ trim sidecars; reference length and model training-data identifier must be expli
   Not a calibrated manufacturing cost model. Gaussian predictions invalidated.
 - Pending: GD&T/SDT geometric error mapping, free-axis form/flatness, a real
   native Drafton STEP regression corpus and original desktop workspace.
+
+## Three-dimensional form and axis-position propagation
+- P8: sampled minimum slab across all normal charts, bounded 4D center/slope
+  search for inclined cylindrical axes, numerical error intervals, point-cell
+  budget and inconclusive results. Full unrestricted free-axis search and
+  whole-surface conformance remain outside scope.
+- P8/P7 coupling: explicit confirmed exact nominal cylinder target/reference,
+  explicit target stations, relative endpoint SDT, 2D shared-variable
+  zonotope radial extrema and worst-case diameter. No automatic datum
+  priority, finite trim verification, standard position interpretation or
+  joint radial process probability.

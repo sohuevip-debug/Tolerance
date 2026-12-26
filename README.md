@@ -125,3 +125,21 @@ per-variable limits and all SDT worst-case output limits, reports a numerical
 primal/dual gap, and re-verifies the resulting scenario. Existing Gaussian data
 is discarded because a tolerance decision is not a process distribution.
 No cost or yield is inferred from nominal geometry.
+
+## Three-dimensional form and axis-position SDT
+```sh
+cargo run -p tolerance-cli -- --form examples/form.flatness.json
+cargo run -p tolerance-cli -- --form examples/form.cylindricity.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --position-sdt examples/assembly.position-sdt.json
+```
+Flatness searches all unoriented normals via three charts. Cylindrical
+form searches axis anchor and slopes jointly in a user-confirmed finite
+world-aligned domain relative to origin; slope components are limited to
+[-1,1]. Reorient the observation coordinate system for near-horizontal axes.
+Both are finite-point numerical minimum-zone intervals, not whole-surface
+measurement or unrestricted cylindricity certification.
+Position SDT binds exact analytic nominal cylinder IDs to an explicitly
+specified segment along the target axis; no trimmed length is inferred.
+The shared-variable 2D zonotope is traversed at each segment end and the
+larger radial bound doubled. First-order relative rigid motions only, no
+datum simulator, material-condition coupling, nonlinear motion or yield.
