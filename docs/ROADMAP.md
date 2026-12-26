@@ -28,3 +28,15 @@
 - Obtain world-space planes and cylinders through a narrow query trait from Drafton's existing OCCT service, not duplicate shape extraction.
 - Implement alignment-respecting contact search and functional-target candidate ranking; require confirmation of engineering function.
 - Run real STEP assembly regression with 100 / 1,000 / full-sample gates and report precision/recall, chain closure, runtime and memory.
+
+## Second implementation batch: exact exchange and first ARG / axial workflow
+
+- P2: versioned JSON exchange v1; definition/occurrence separation, column-major rigid placement,
+  millimetre conversion, reverse-map ambiguity and unknown units checks. Drafton source adapter
+  staged under integrations/drafton, not integrated or compiled with Drafton yet.
+- P3: bounded deterministic analytic support-plane and coaxial-cylinder candidate search.
+  No finite trimmed-face overlap, material-side, contact, or mating DOF claims yet.
+- P4: user-confirmed axial graph, nominal dimension extraction along common world direction,
+  explicit deviations and link confirmation, signed path closure and WC/RSS analysis.
+- Real STEP/native adapter gate, precision/recall corpus, automatic functional/datum inference,
+  trim-aware contact, feature recognition, AI training/inference, standards and 3D/GD&T remain open.

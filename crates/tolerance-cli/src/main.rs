@@ -2,7 +2,7 @@ use std::{env,fs};
 use tolerance_core::{analyze, Deviation, DimensionTerm, EvidenceSource, Stackup};
 
 fn usage() -> &'static str {
-    "Usage: tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
+    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json>] | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
 }
 fn read_csv(path: &str, limits: Option<(f64,f64)>) -> Result<Stackup,String> {
     let data=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -34,8 +34,37 @@ fn example()->Stackup{
         terms:vec![t("L",100.0,0.1,1.0),t("A",30.0,0.05,-1.0),
                    t("B",40.0,0.08,-1.0),t("C",29.5,0.05,-1.0)]}
 }
+fn brep_mode(args:&[String])->Result<(),String>{
+    use tolerance_assembly::{axial,relations};
+    use tolerance_drafton_bridge::exchange::Exchange;
+    let read=|p:&str|fs::read_to_string(p).map_err(|e|e.to_string());
+    let raw:Exchange=serde_json::from_str(&read(&args[1])?).map_err(|e|e.to_string())?;
+    let scene=raw.validate().map_err(|e|format!("{e:?}"))?;
+    if scene.faces.is_empty(){return Err(format!("no verified analytic faces: {:?}",scene.diagnostics))}
+    eprintln!("Verified analytic faces: {}; diagnostics: {:?}",scene.faces.len(),scene.diagnostics);
+    if args.len()==2 {
+        let report=relations::discover(&scene,relations::SearchOptions::default()).map_err(|e|e.to_string())?;
+        println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+    } else if args.len()==4 && args[2]=="--axial" {
+        let scenario:axial::AxialScenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+        let result=axial::evaluate(&scene,&scenario)?;
+        for (candidate,r) in result.chains {
+            println!("Chain: {:?}",candidate.edge_ids);
+            println!("Nominal [mm]: {:.6}",r.nominal_mm);
+            println!("Worst case [mm]: [{:.6}, {:.6}]",r.worst_min_mm,r.worst_max_mm);
+            match r.independent_normal_sigma_mm {
+                Some(s)=>println!("Independent normal sigma [mm]: {:.6}",s),
+                None=>println!("Statistics: not evaluated (missing process distribution)"),
+            }
+            if let Some(y)=r.predicted_yield {println!("Predicted yield under assumptions: {:.6}%",100.*y);}
+            println!("Worst case within limits: {:?}",r.worst_case_pass);
+        }
+    } else {return Err(usage().into())}
+    Ok(())
+}
 fn run()->Result<(),String>{
     let args:Vec<String>=env::args().skip(1).collect();
+    if args.len()>=2 && args[0]=="--brep" {return brep_mode(&args);}
     let model=if args==["--example"] {example()} else if args.len()>=2 && args[0]=="--csv" {
         let limits=if args.len()==5 && args[2]=="--limits" {
             Some((args[3].parse::<f64>().map_err(|e|e.to_string())?,

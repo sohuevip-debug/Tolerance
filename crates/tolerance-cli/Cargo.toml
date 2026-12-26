@@ -8,6 +8,10 @@ description = "Headless tolerance stackup analysis CLI"
 [dependencies]
 tolerance-core = { path = "../tolerance-core" }
 
+tolerance-assembly = { path = "../tolerance-assembly" }
+tolerance-drafton-bridge = { path = "../tolerance-drafton-bridge" }
+serde_json = "1"
+
 [[bin]]
 name = "tolerance"
 path = "src/main.rs"

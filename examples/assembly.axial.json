@@ -1,0 +1,75 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "start": {
+    "occurrence_key": "A",
+    "geometry_id": 1,
+    "topology_id": 1
+  },
+  "end": {
+    "occurrence_key": "B",
+    "geometry_id": 2,
+    "topology_id": 2
+  },
+  "direction": [
+    0,
+    0,
+    1
+  ],
+  "edges": [
+    {
+      "id": "A-thickness",
+      "from": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 1
+      },
+      "to": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "confirmed_assembly_link": false,
+      "lower_deviation_mm": -0.1,
+      "upper_deviation_mm": 0.1,
+      "independent_normal_sigma_mm": null
+    },
+    {
+      "id": "confirmed-A-B-contact",
+      "from": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "to": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "confirmed_assembly_link": true,
+      "lower_deviation_mm": 0,
+      "upper_deviation_mm": 0,
+      "independent_normal_sigma_mm": null
+    },
+    {
+      "id": "B-thickness",
+      "from": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "to": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 2
+      },
+      "confirmed_assembly_link": false,
+      "lower_deviation_mm": -0.2,
+      "upper_deviation_mm": 0.2,
+      "independent_normal_sigma_mm": null
+    }
+  ],
+  "acceptance_limits_mm": [
+    29.5,
+    30.5
+  ]
+}

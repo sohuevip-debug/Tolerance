@@ -16,6 +16,8 @@ jobs:
       - run: cargo fmt --all
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --all-targets
+      - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json
+      - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --axial examples/assembly.axial.json
       - run: cargo clippy --workspace --all-targets
       - run: cargo build --workspace --release
       - name: Upload Windows CLI

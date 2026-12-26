@@ -32,3 +32,20 @@ Drafton currently has a desktop binary crate, not a reusable root library; its `
 
 ## License
 AGPL-3.0-only (existing repository license). Drafton's own license is PolyForm-Noncommercial-1.0.0: before any source linking or distribution, perform a license-compatibility review. The initial bridge is kept decoupled rather than claiming that a potentially incompatible static link is already permitted.
+
+## Batch 2: B-Rep exchange and candidate assembly relations
+
+Versioned JSON accepts local analytic faces and rigid column-major occurrence placements;
+rejects unknown units and ambiguous identities. Bounded support-surface relation scan
+produces hypotheses, not verified finite contact. Confirmed axial dimensional links
+with explicit deviations produce auditable signed stack-ups and functional limit checks.
+
+```sh
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --axial examples/assembly.axial.json
+```
+
+The examples are synthetic; no production STEP assembly was ingested. A Drafton-side
+adapter source module is staged in [integrations/drafton](integrations/drafton), not
+wired into or compiled with the Drafton executable. AI inference, finite trim-aware
+contact, GD&T and native integration acceptance tests remain future work.

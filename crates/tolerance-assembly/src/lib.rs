@@ -2,6 +2,9 @@
 //! Edges are provided by verified geometry/adapters or user input, never guessed.
 //! This is NOT yet automatic arbitrary STEP assembly relation recognition.
 
+pub mod relations;
+pub mod axial;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};
 
@@ -33,6 +36,7 @@ pub enum GraphError {
     InvalidEdge,
     DuplicateEdge,
     InvalidSearch,
+    SearchBudgetExceeded,
 }
 
 #[derive(Default)]
@@ -83,7 +87,10 @@ impl DatumGraph {
         let mut queue = VecDeque::new();
         queue.push_back((start.to_owned(), vec![start.to_owned()], Vec::<(usize, f64)>::new()));
         let mut result = Vec::new();
+        let mut expansions = 0usize;
         while let Some((here, visited, path)) = queue.pop_front() {
+            expansions += 1;
+            if expansions > 100_000 { return Err(GraphError::SearchBudgetExceeded); }
             if result.len() >= max_candidates { break; }
             if path.len() >= max_depth { continue; }
             for (index, e) in self.edges.iter().enumerate() {
@@ -116,6 +123,7 @@ impl DatumGraph {
                 } else {
                     let mut path_nodes = visited.clone();
                     path_nodes.push(next.clone());
+                    if queue.len() >= 100_000 { return Err(GraphError::SearchBudgetExceeded); }
                     queue.push_back((next.clone(), path_nodes, new_path));
                 }
             }

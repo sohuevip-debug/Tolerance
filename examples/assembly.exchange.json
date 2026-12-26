@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "document_key": "synthetic-assembly-1",
+  "producer": "synthetic-test-fixture (not a real STEP extraction)",
+  "occurrences": [
+    {
+      "occurrence_key": "A",
+      "geometry_id": 1,
+      "scale_to_mm": 1,
+      "world_from_local": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "exact_solid": true,
+      "complete_topology": true,
+      "faces": [
+        {
+          "topology_id": 1,
+          "occt_tshape_id": 101,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "plane",
+            "point": [
+              0,
+              0,
+              0
+            ],
+            "normal": [
+              0,
+              0,
+              -1
+            ]
+          }
+        },
+        {
+          "topology_id": 2,
+          "occt_tshape_id": 102,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "plane",
+            "point": [
+              0,
+              0,
+              10
+            ],
+            "normal": [
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "topology_id": 3,
+          "occt_tshape_id": 103,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "cylinder",
+            "axis_point": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "radius": 5
+          }
+        }
+      ]
+    },
+    {
+      "occurrence_key": "B",
+      "geometry_id": 2,
+      "scale_to_mm": 1,
+      "world_from_local": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        10,
+        1
+      ],
+      "exact_solid": true,
+      "complete_topology": true,
+      "faces": [
+        {
+          "topology_id": 1,
+          "occt_tshape_id": 201,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "plane",
+            "point": [
+              0,
+              0,
+              0
+            ],
+            "normal": [
+              0,
+              0,
+              -1
+            ]
+          }
+        },
+        {
+          "topology_id": 2,
+          "occt_tshape_id": 202,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "plane",
+            "point": [
+              0,
+              0,
+              20
+            ],
+            "normal": [
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "topology_id": 3,
+          "occt_tshape_id": 203,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "cylinder",
+            "axis_point": [
+              0,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "radius": 4.9
+          }
+        },
+        {
+          "topology_id": 4,
+          "occt_tshape_id": 204,
+          "geometry_tolerance": 1e-7,
+          "surface": {
+            "kind": "cylinder",
+            "axis_point": [
+              100,
+              0,
+              0
+            ],
+            "axis": [
+              0,
+              0,
+              1
+            ],
+            "radius": 2
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

@@ -5,7 +5,9 @@
 //! apply occurrence world transforms, verify mm units, and map source face IDs.
 //! This library intentionally neither re-parses STEP nor reimplements OCCT.
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+pub mod exchange;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GeometryWitness {
     pub occurrence_key: String,
     pub geometry_id: u64,
@@ -47,6 +49,7 @@ pub enum GeometryError {
     InvalidGeometry,
     NotParallel,
     NotCoaxial,
+    InvalidTransform,
 }
 
 fn check(c: ExactCapability) -> Result<(), GeometryError> {

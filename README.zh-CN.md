@@ -2,7 +2,7 @@
 
 目标是独立开发对标 EZtol 的尺寸链计算器，并逐步实现无 PMI STEP 的自动公差分析。项目以 Drafton 的 CAD-IR / OCCT 精确 B-Rep、装配实例与稳定拓扑 ID 为几何基础，不另写 CAD 格式解析器或网格近似公差求解器。
 
-**当前状态：第一批基础代码，不是已实现的全自动工业公差系统。**
+**当前状态：基础计算器 + 精确几何交换 / ARG 候选 / 确认式轴向链；不是全自动工业公差系统。**
 
 ## 第一批实现
 - 不对称正负偏差、增减环、最坏情况上/下界与功能限值判断。
@@ -20,8 +20,21 @@ cargo run -p tolerance-cli -- --example
 cargo run -p tolerance-cli -- --csv examples/axial_gap.csv --limits 0 1
 ```
 
+## 第二批实现
+
+- 版本化 JSON：CAD-IR 实例与局部解析面、世界刚体矩阵、单位、拓扑映射；拒绝单位不明、剪切和歧义映射。
+- 有界 ARG 候选搜索：平行面、近共面、同轴圆柱。仅支持曲面证据，不视为实体接触或确定孔轴。
+- 工程师确认几何链与每条偏差后，沿共同轴自动提取名义尺寸、枚举带符号路径并计算闭合和偏差。
+- Drafton 侧源适配模块已提供在 integrations/drafton（尚未集成编译）。
+- 合成数据端到端示例，不是实际 STEP 导入验证。
+
+```bash
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --axial examples/assembly.axial.json
+```
+
 ## 尚未完成
-未直接读取 STEP，未真正绑定 Drafton 运行时，未实现自动寻找装配关系、AI 工程语义推理、标准公差数据库、自动功能基准、二维/三维求解、GD&T、真实制造质量预测、公差成本优化。完整计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
+未直接读取 STEP，未真正绑定 Drafton 运行时，未实现有限修剪面接触与装配约束验证、AI 工程语义推理、标准公差数据库、自动功能基准、二维/三维求解、GD&T、真实制造质量预测、公差成本优化。完整计划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 **原则：名义几何 ≠ 公差，AI 推荐 ≠ 原始设计标注，统计假设 ≠ 实测质量。**
 
