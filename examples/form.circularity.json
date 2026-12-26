@@ -1,0 +1,52 @@
+{
+  "observation_source": "Synthetic cross-section observations",
+  "limit_mm": 0.05,
+  "geometry": {
+    "kind": "circularity",
+    "points_mm": [
+      [
+        10,
+        0,
+        0
+      ],
+      [
+        -10,
+        0,
+        0
+      ],
+      [
+        0,
+        10,
+        0
+      ],
+      [
+        0,
+        -10,
+        0
+      ]
+    ],
+    "frame_origin_mm": [
+      0,
+      0,
+      0
+    ],
+    "axis_direction": [
+      0,
+      0,
+      1
+    ],
+    "section_tolerance_mm": 0.001,
+    "center_box_mm": [
+      [
+        -0.2,
+        -0.2
+      ],
+      [
+        0.2,
+        0.2
+      ]
+    ],
+    "error_mm": 0.00001,
+    "max_cells": 10000
+  }
+}
