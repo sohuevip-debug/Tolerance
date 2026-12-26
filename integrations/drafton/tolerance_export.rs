@@ -57,3 +57,22 @@ pub fn build_exchange(document_key:&str,doc:&Document,scene:&ConsumedScene,bundl
     Ok(json!({"schema_version":1,"document_key":document_key,"producer":"Drafton canonical CAD-IR + verified exact bundle",
         "occurrences":rows,"diagnostics":diagnostics}))
 }
+
+/// Headless entry point for the existing canonical STEP import path. The caller
+/// supplies a revision identifier; use the source file digest/PLM revision in
+/// production. Refuse implicit overwrite of input or prior export.
+pub fn run_cli(args:&[std::ffi::OsString])->Result<(),String>{
+    if args.len()!=5 {return Err("usage: drafton --tolerance-export model.step output.json document-revision-key".into())}
+    let path=std::path::Path::new(&args[2]);
+    let output=std::path::Path::new(&args[3]);
+    let revision=args[4].to_str().ok_or("revision key must be UTF-8")?;
+    if revision.trim().is_empty(){return Err("document revision key required".into())}
+    if output.exists(){return Err(format!("output already exists: {}",output.display()))}
+    let doc=crate::step_ir_import::import_step(path)?;
+    let scene=cad_ir_consumer::consume(&doc).map_err(|errors|format!("consume failed: {errors:#?}"))?;
+    let bundle=ExactGeometryBundle::build(&doc,&scene.exact_geometries);
+    let value=build_exchange(revision,&doc,&scene,&bundle)?;
+    let file=std::fs::OpenOptions::new().write(true).create_new(true).open(output).map_err(|e|e.to_string())?;
+    serde_json::to_writer_pretty(file,&value).map_err(|e|e.to_string())?;
+    Ok(())
+}

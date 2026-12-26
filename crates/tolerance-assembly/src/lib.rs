@@ -84,6 +84,11 @@ impl DatumGraph {
             max_depth == 0 || max_candidates == 0 || max_depth > 128 || max_candidates > 1000 {
             return Err(GraphError::InvalidSearch);
         }
+        let mut adjacency: HashMap<&str, Vec<(usize, &str, f64)>> = HashMap::new();
+        for (index, edge) in self.edges.iter().enumerate() {
+            adjacency.entry(&edge.from).or_default().push((index, &edge.to, 1.0));
+            adjacency.entry(&edge.to).or_default().push((index, &edge.from, -1.0));
+        }
         let mut queue = VecDeque::new();
         queue.push_back((start.to_owned(), vec![start.to_owned()], Vec::<(usize, f64)>::new()));
         let mut result = Vec::new();
@@ -93,11 +98,9 @@ impl DatumGraph {
             if expansions > 100_000 { return Err(GraphError::SearchBudgetExceeded); }
             if result.len() >= max_candidates { break; }
             if path.len() >= max_depth { continue; }
-            for (index, e) in self.edges.iter().enumerate() {
-                let (next, sign) = if e.from == here { (&e.to, 1.0) }
-                    else if e.to == here { (&e.from, -1.0) }
-                    else { continue };
-                if visited.iter().any(|n| n == next) { continue; }
+            let Some(neighbors) = adjacency.get(here.as_str()) else { continue };
+            for &(index, next, sign) in neighbors {
+                if visited.iter().any(|n| n.as_str() == next) { continue; }
                 let mut new_path = path.clone();
                 new_path.push((index, sign));
                 if next == end {
@@ -122,9 +125,9 @@ impl DatumGraph {
                     if result.len() >= max_candidates { break; }
                 } else {
                     let mut path_nodes = visited.clone();
-                    path_nodes.push(next.clone());
+                    path_nodes.push(next.to_owned());
                     if queue.len() >= 100_000 { return Err(GraphError::SearchBudgetExceeded); }
-                    queue.push_back((next.clone(), path_nodes, new_path));
+                    queue.push_back((next.to_owned(), path_nodes, new_path));
                 }
             }
         }
@@ -133,10 +136,24 @@ impl DatumGraph {
 
     /// Checks whether all edges exist and a path forms a simple connected chain.
     pub fn validate_candidate(&self, candidate: &ChainCandidate) -> bool {
-        let unique: HashSet<_> = candidate.edge_ids.iter().collect();
-        candidate.edge_ids.len() == candidate.stackup.terms.len() &&
-        unique.len() == candidate.edge_ids.len() &&
-        candidate.edge_ids.iter().all(|id| self.edges.iter().any(|e| &e.id == id))
+        if candidate.edge_ids.is_empty() || candidate.edge_ids.len() != candidate.stackup.terms.len() { return false; }
+        let mut visited = HashSet::new();
+        let mut last: Option<&str> = None;
+        for (id, term) in candidate.edge_ids.iter().zip(&candidate.stackup.terms) {
+            let Some(edge) = self.edges.iter().find(|e| &e.id == id) else { return false; };
+            if term.id != edge.id || term.nominal_mm != edge.nominal_mm || term.deviation != edge.deviation ||
+                term.evidence != edge.evidence || term.independent_normal_sigma_mm != edge.independent_normal_sigma_mm {
+                return false;
+            }
+            let (from,to) = if term.sensitivity == 1.0 { (edge.from.as_str(), edge.to.as_str()) }
+                else if term.sensitivity == -1.0 { (edge.to.as_str(), edge.from.as_str()) } else { return false; };
+            if let Some(previous) = last {
+                if previous != from { return false; }
+            } else { visited.insert(from); }
+            if !visited.insert(to) { return false; }
+            last = Some(to);
+        }
+        true
     }
 }
 
@@ -174,6 +191,19 @@ mod tests {
         assert_eq!(r.len(),2);
         assert_eq!(r[0].edge_ids,vec!["ac"]);
         assert!(r.iter().all(|c|g.validate_candidate(c)));
+    }
+    #[test]
+    fn candidate_tampering_rejected() {
+        let mut g=DatumGraph::new();
+        for d in ["a","b","c"] {g.insert_datum(datum(d)).unwrap();}
+        g.insert_edge(edge("ab","a","b",1.0)).unwrap();
+        g.insert_edge(edge("bc","b","c",2.0)).unwrap();
+        let mut c=g.chains("a","c",3,1).unwrap().remove(0);
+        c.stackup.terms[0].sensitivity=-1.0;
+        assert!(!g.validate_candidate(&c));
+        c.stackup.terms[0].sensitivity=1.0;
+        c.stackup.terms[1].nominal_mm=200.0;
+        assert!(!g.validate_candidate(&c));
     }
     #[test]
     fn missing_datum_rejected() {

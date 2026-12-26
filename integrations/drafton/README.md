@@ -5,11 +5,14 @@ It is intentionally kept outside the Tolerance Cargo workspace. It is **not yet 
 Drafton's executable or verified against its native build**. No Drafton repository files changed.
 Before linking/distributing sources confirm the AGPL / PolyForm-NC licensing boundary.
 
-1. Add `tolerance_export.rs` to Drafton `src/` and declare `mod tolerance_export;`.
-2. At the existing post-import entrypoint where the retained Document, ConsumedScene and
-   ExactGeometryBundle are available, call `build_exchange(document_revision_key, &document,
-   &scene, &bundle)` with the same document revision, then write using
-   `serde_json::to_writer_pretty`. Do not load a second STEP copy.
+1. From a local Drafton checkout, copy the adapter to `src/tolerance_export.rs` and
+   review/apply `main.patch` with `git apply --check` then `git apply`. The patch is
+   based on the current headless main entrypoint and adds no external dependencies.
+2. Build Drafton with its normal native dependency workflow. Run
+   `drafton --tolerance-export model.step output.json document-revision-key`.
+   It uses Drafton's existing STEP importer, consumer and exact bundle. The output
+   must be a new file. In a GUI integration, call `build_exchange` with the already
+   loaded document and scene instead, without a second STEP load.
 3. Run Tolerance with `--brep exported.json`. For an axial target, create a scenario with
    confirmed dimensional links and explicit deviations. See examples.
 4. Verify an inch-based transformed assembly, repeated definitions, unsupported surfaces,

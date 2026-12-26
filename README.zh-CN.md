@@ -39,7 +39,7 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --axial exa
 **原则：名义几何 ≠ 公差，AI 推荐 ≠ 原始设计标注，统计假设 ≠ 实测质量。**
 
 ## Drafton 依赖方式
-对接 Drafton `cad-ir-consumer::ConsumedScene`、`ConsumedExactGeometry` 与 `src/exact_geometry.rs` 中的精确实体能力。目前 Drafton 主 crate 是桌面二进制程序，并非可直接链接的库；因此本次先建立解耦、版本化的桥接数据结构，下阶段实现 Drafton 侧数据转换。禁止公差项目独立重新解析 STEP。
+对接 Drafton `cad-ir-consumer::ConsumedScene`、`ConsumedExactGeometry` 与 `src/exact_geometry.rs` 中的精确实体能力。目前 Drafton 主 crate 是桌面二进制程序，并非可直接链接的库；因此采用解耦、版本化的桥接数据与 Drafton 侧导出源模块；接线补丁待在 Drafton 原生环境审查、应用、编译与真实 STEP 回归。禁止公差项目独立重新解析 STEP。
 
 ## 许可证
 仓库现有 AGPL-3.0；Drafton 使用 PolyForm-Noncommercial-1.0.0。直接静态链接和分发前须专项核查许可证兼容性，本批未声称已完成许可证审查。

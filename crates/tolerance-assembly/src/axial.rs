@@ -68,6 +68,7 @@ pub fn evaluate(scene:&ValidatedScene,s:&AxialScenario)->Result<AxialResult,Stri
     let mut chains=vec![];
     // Candidate paths are bounded, not an exhaustive graph proof.
     for mut candidate in graph.chains(start_id,end_id,128,32).map_err(|e|format!("{e:?}"))? {
+        if !graph.validate_candidate(&candidate) {return Err("candidate witness mismatch".into())}
         candidate.stackup.acceptance_limits_mm=s.acceptance_limits_mm;
         let result=analyze(&candidate.stackup).map_err(|e|format!("{e:?}"))?;
         if (result.nominal_mm-target).abs()>1e-8*(1.+target.abs()) {return Err("nominal path closure failed".into())}
