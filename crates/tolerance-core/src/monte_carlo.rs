@@ -34,9 +34,9 @@ pub struct MonteCarloResult {
     pub yield_wilson_95: Option<(f64, f64)>,
 }
 
-struct Rng { state: u64 }
+pub(crate) struct Rng { state: u64 }
 impl Rng {
-    fn new(seed: u64) -> Self { Self { state: seed } }
+    pub(crate) fn new(seed: u64) -> Self { Self { state: seed } }
     /// SplitMix64 to make deterministic scientific regression examples possible.
     fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9e3779b97f4a7c15);
@@ -49,7 +49,7 @@ impl Rng {
     fn unit_open(&mut self) -> f64 {
         ((self.next_u64() >> 11) as f64 + 0.5) / 9_007_199_254_740_992.0
     }
-    fn standard_normal(&mut self) -> f64 {
+    pub(crate) fn standard_normal(&mut self) -> f64 {
         (-2.0 * self.unit_open().ln()).sqrt() *
             (std::f64::consts::TAU * self.unit_open()).cos()
     }
