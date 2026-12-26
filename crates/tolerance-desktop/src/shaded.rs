@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::viewport::View;
 type P=[f64;3];
 struct Triangle{p:[P;3],face:u32}
-struct Raster{size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>,texture:egui::TextureHandle,pick:Vec<u32>,limited:bool}
+struct Raster{size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>,texture:egui::TextureHandle,pick:Vec<u32>,limited:bool,center:[f64;2],scale:f64}
 pub struct Shaded{triangles:Vec<Triangle>,faces:Vec<FaceKey>,cache:Option<Raster>,pub diagnostics:usize}
 fn camera(v:View,p:P)->P{match v{
     View::XY=>[p[0],-p[1],p[2]],View::XZ=>[p[0],-p[2],-p[1]],View::YZ=>[p[1],-p[2],p[0]],
@@ -60,9 +60,9 @@ impl Shaded{
             }}
         }}
         let texture=ctx.load_texture("tolerance-shaded",egui::ColorImage::new(size,pixels),egui::TextureOptions::LINEAR);
-        Raster{size,view,zoom,selected,texture,pick,limited}
+        Raster{size,view,zoom,selected,texture,pick,limited,center,scale}
     }
-    pub fn show(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>){
+    pub fn show(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>){
         let (rect,response)=ui.allocate_exact_size(ui.available_size().max(Vec2::new(120.,120.)),egui::Sense::click());
         let ratio=(960./rect.width().max(1.)).min(720./rect.height().max(1.)).min(1.);
         let size=[(rect.width()*ratio).round().max(1.) as usize,(rect.height()*ratio).round().max(1.) as usize];
@@ -76,6 +76,7 @@ impl Shaded{
             let y=((p.y-rect.top())/rect.height()*size[1] as f32).clamp(0.,(size[1]-1) as f32) as usize;
             let id=r.pick[y*size[0]+x];*selected=id.checked_sub(1).and_then(|i|self.faces.get(i as usize)).cloned();ui.ctx().request_repaint();
         }}
+        if let Some(a)=annotation{if r.scale.is_finite(){crate::annotation::draw(painter,rect,a,|p|{let q=camera(view,p);rect.center()+Vec2::new(((q[0]-r.center[0])*r.scale/size[0] as f64*rect.width() as f64) as f32,((q[1]-r.center[1])*r.scale/size[1] as f64*rect.height() as f64) as f32)});}}
         let label=if r.limited{"Partial shaded view: raster budget exceeded"}else{"Drafton display mesh · depth-buffer shading · unbound faces not selectable"};
         painter.text(rect.left_top()+Vec2::new(12.,12.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(12.),Color32::LIGHT_GRAY);
     }

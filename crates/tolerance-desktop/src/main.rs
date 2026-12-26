@@ -3,6 +3,8 @@ mod viewport;
 mod shaded;
 mod review;
 mod charts;
+mod annotation;
+mod network;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -10,17 +12,20 @@ use tolerance_workbench::{self as wb,Geometry,GeometryFiles,Job,Project,Report};
 use tolerance_drafton_bridge::exchange::{FaceKey,AnalyticSurface};
 use viewport::{Preview,View};
 enum Finished{
-    Geometry(Geometry,bool),Imported(GeometryFiles,Geometry),Report(Report),
+    Geometry(Geometry,bool),Imported(GeometryFiles,Geometry),Report(Report),Selection(wb::SelectedDraft),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,
     selected:Option<FaceKey>,job:Job,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
+    start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
+    report_section:usize,network_state:network::State,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,selected:None,
     job:Job::Inspect,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
-    revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false}}}
+    revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
+    report_section:0,network_state:network::State::default()}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
 fn field(ui:&mut egui::Ui,label:&str,path:&mut PathBuf,json:bool)->bool{
     ui.label(label);
@@ -52,7 +57,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
     }
 }
 impl Workbench{
-    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.invalidate_report()}
+    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.invalidate_report()}
     fn invalidate_report(&mut self){self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn start(&mut self,ctx:&egui::Context,f:impl FnOnce()->Result<Finished,String>+Send+'static){
         if self.worker.is_some(){return}
@@ -71,18 +76,19 @@ impl Workbench{
         self.worker=None;
         match result{
             Ok(Finished::Geometry(g,current))=>{
-                self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);self.selected=None;
+                self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);self.selected=None;
                 self.status=format!("Loaded {} analytic faces{}",g.scene.faces.len(),if g.coverage_warning{" · incomplete or unsupported trim coverage"}else{""});
                 self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();
             }
             Ok(Finished::Imported(files,g))=>{
-                self.project.geometry=files;self.invalidate_report();self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
+                self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
                 self.status=format!("Drafton export loaded: {} analytic faces",g.scene.faces.len());self.geometry=Some(g);self.selected=None;
             }
             Ok(Finished::Report(r))=>{
                 self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.report=Some(r);
-                self.report_current=true;self.report_item=0;self.editor.clear();self.show_report=true;
+                self.report_current=true;self.report_item=0;self.report_section=0;self.network_state=network::State::default();self.editor.clear();self.editor_title.clear();self.show_report=true;
             }
+            Ok(Finished::Selection(d))=>{self.status=if d.path.is_some(){"Nominal dimension and candidate path created; not approved.".into()}else{format!("Nominal annotation only: {}",d.path_error.as_deref().unwrap_or("no path"))};self.dimension=Some(d);self.show_report=false;}
             Err(e)=>{self.status=e;self.report_current=false;}
         }
     }
@@ -124,6 +130,49 @@ impl Workbench{
             }
         });
     }
+    fn target_tools(&mut self,ui:&mut egui::Ui){
+        ui.heading("Select dimension faces");
+        let plane_selected=self.geometry.as_ref().zip(self.selected.as_ref()).is_some_and(|(g,k)|g.scene.faces.iter().any(|f|&f.key==k&&matches!(&f.surface,AnalyticSurface::Plane(_))));
+        ui.horizontal(|ui|{
+            if ui.add_enabled(plane_selected,egui::Button::new("Set start")).clicked(){self.start_face=self.selected.clone();self.dimension=None;}
+            if ui.add_enabled(plane_selected,egui::Button::new("Set end")).clicked(){self.end_face=self.selected.clone();self.dimension=None;}
+            if ui.small_button("Clear").clicked(){self.start_face=None;self.end_face=None;self.dimension=None;}
+        });
+        for (label,k) in [("Start",&self.start_face),("End",&self.end_face)]{
+            if let Some(k)=k{if ui.selectable_label(self.selected.as_ref()==Some(k),format!("{label}: {} #{}",k.occurrence_key,k.topology_id)).clicked(){self.selected=Some(k.clone())}}else{ui.label(format!("{label}: not selected"));}
+        }
+        if ui.checkbox(&mut self.reverse_dimension,"Reverse direction").changed(){self.dimension=None;}
+        ui.label("Functional target source / intent");if ui.text_edit_singleline(&mut self.target_source).changed(){self.dimension=None;}
+        if ui.add_enabled(self.start_face.is_some()&&self.end_face.is_some()&&!self.target_source.trim().is_empty(),egui::Button::new("Create nominal chain")).clicked(){
+            let a=self.start_face.clone().unwrap();let b=self.end_face.clone().unwrap();let reverse=self.reverse_dimension;let source=self.target_source.clone();let p=self.project.clone();let ctx=ui.ctx().clone();self.dimension=None;
+            self.start(&ctx,move||wb::selected_target(&p,&a,&b,reverse,&source).map(Finished::Selection));
+        }
+        if let Some(d)=&self.dimension{
+            ui.label(format!("Nominal: {:+.6} mm",d.annotation.nominal_mm));
+            if d.annotation.support_only{ui.small("Support-only dimension witness; no finite overlap certified.");}
+            if let Some(path)=&d.path{ui.label(format!("{} nominal chain edges",path.edges.len()));}else{ui.small(d.path_error.as_deref().unwrap_or("No path"));}
+            if ui.button("Export target JSON").clicked(){match serde_json::to_value(&d.target).map_err(|e|e.to_string()).and_then(|v|save_json("target.json",&v)){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
+            if ui.button("Save AI axial request").clicked(){match save_json("selected-target-request.json",&d.draft_request){
+                Ok(Some(p))=>{self.job=Job::DraftAxial;self.project.args_mut(self.job)[0]=p;self.status="Selected target request attached. Choose model, catalog and context.".into();self.project.report=None;self.report_current=false;},
+                Ok(None)=>{},Err(e)=>self.status=e}}
+        }
+        if let Some(key)=&self.project.document_key{
+            if ui.button("Create unified AI request").clicked(){
+                // These are explicit search budgets, not manufacturing tolerances or functional limits.
+                let targets=self.dimension.as_ref().and_then(|d|d.draft_request["targets"].as_array()).cloned().unwrap_or_default();
+                let request=serde_json::json!({"document_key":key,"network":{"max_edges":20000,"max_cycles":128,"max_cycle_length":128},
+                    "gap_policy":{"document_key":key,"min_gap_mm":0.001,"max_gap_mm":100.0,"min_overlap_mm2":0.01,
+                    "max_pair_checks":200000,"max_path_checks":32,"max_targets":20},
+                    "radial":{"document_key":key,"max_targets":50},"explicit_targets":targets});
+                self.editor=serde_json::to_string_pretty(&request).unwrap_or_default();self.editor_title="auto-model-request.json".into();
+                match save_json("auto-model-request.json",&request){
+                    Ok(Some(p))=>{self.job=Job::AutoModel;self.project.args_mut(self.job)[0]=p;self.status="AI request attached (search budgets only). Review JSON and attach ranked model and catalogs.".into();self.project.report=None;self.report_current=false;},
+                    Ok(None)=>{},Err(e)=>self.status=e
+                }
+            }
+            ui.small("Unified request defaults are editable search bounds, not tolerance requirements.");
+        }
+    }
     fn inspector(&mut self,ui:&mut egui::Ui){
         ui.heading("Geometry");
         if field(ui,"Exact exchange",&mut self.project.geometry.exchange,true){self.clear_geometry()}
@@ -139,6 +188,8 @@ impl Workbench{
         field(ui,"Drafton executable",&mut self.project.drafton,false);
         ui.label("Document revision key");ui.text_edit_singleline(&mut self.revision);
         if ui.button("Import STEP via Drafton").clicked(){let ctx=ui.ctx().clone();self.begin_import(&ctx)}
+        ui.separator();
+        self.target_tools(ui);
         ui.separator();
         ui.heading("Analysis");
         egui::ComboBox::from_id_salt("analysis_job").selected_text(self.job.label()).show_ui(ui,|ui|{
@@ -176,6 +227,14 @@ impl Workbench{
             }
             if ui.button("Export raw JSON").clicked(){match self.project.report_current().and_then(|ok|if ok{save_json("analysis.json",content)}else{Err("report inputs changed; rerun analysis".into())}){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
         });
+        let content=if r.job==Job::AutoModel{
+            let old=self.report_section;
+            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
+            if old!=self.report_section{self.report_item=0;self.editor.clear();self.editor_title.clear();}
+            let section=["network","axial","radial","functional_gaps"][self.report_section.min(3)];
+            if self.report_section==0&&network::show(ui,&content[section],&mut self.network_state,&mut self.selected){self.show_report=false;}
+            &content[section]
+        }else{content};
         let list=["targets","candidates","edges","pairs","outputs","fit_bindings"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
@@ -195,7 +254,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }
@@ -261,11 +320,11 @@ impl eframe::App for Workbench{
             ui.separator();
             if self.show_report{ui.add_enabled_ui(!busy,|ui|self.report_ui(ui));}
             else if self.show_shaded&&self.shaded.is_some(){
-                if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected);}
+                if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation));}
             }
             else if let Some(preview)=&self.preview{
                 if preview.truncated{ui.colored_label(Color32::YELLOW,"Preview segment budget reached.");}
-                preview.show(ui,self.view,self.zoom,&mut self.selected);
+                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation));
             }else{ui.centered_and_justified(|ui|{ui.label("Attach the three Drafton exchange files or import STEP to begin.");});}
         });
     }

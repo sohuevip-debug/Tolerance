@@ -62,16 +62,17 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
+pub enum Job{AutoModel,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
 impl Job{
-    pub const ALL:[Self;13]=[Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
+    pub const ALL:[Self;14]=[Self::AutoModel,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
     pub fn label(self)->&'static str{match self{
-        Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
+        Self::AutoModel=>"AI unified model generation",Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
         Self::Discover=>"Discover functional gaps",Self::DraftAxial=>"AI axial model draft",Self::ApprovedAxial=>"Approved axial analysis",
         Self::DraftRadial=>"AI radial model draft",Self::ApprovedRadial=>"Approved radial analysis",Self::DraftSpatial=>"Spatial model draft",
         Self::Shared=>"Shared stack-ups",Self::OptimizeShared=>"Optimize shared stack-ups",Self::JointFit=>"Joint fit & quality",Self::OptimizeJointFit=>"Optimize joint fit",
     }}
     pub fn roles(self)->&'static [&'static str]{match self{
+        Self::AutoModel=>&["Automatic model request","Semantic model","Axial catalog","Diameter catalogs","Process context"],
         Self::Inspect|Self::Contacts|Self::Fits=>&[],
         Self::Discover=>&["Semantic model","Target policy"],
         Self::DraftAxial|Self::DraftRadial=>&["Request","Semantic model","Catalog","Process context"],
@@ -87,7 +88,7 @@ impl Job{
         if extra.len()!=self.roles().len()||extra.iter().any(|p|p.as_os_str().is_empty()){return Err("missing required job files".into())}
         if self==Self::Inspect{return Ok([OsString::from("--inspect-export"),g.exchange.as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
         let (flag,planar,cyl)=match self{
-            Self::Inspect=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
+            Self::AutoModel=>("--auto-model",true,true),Self::Inspect=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
             Self::Discover=>("--discover-targets",true,true),Self::DraftAxial=>("--draft-model",true,true),
             Self::ApprovedAxial=>("--approved-stackup",true,false),Self::DraftRadial=>("--draft-radial",true,true),
             Self::ApprovedRadial=>("--approved-radial",false,true),Self::DraftSpatial=>("--draft-spatial",true,true),
@@ -190,4 +191,13 @@ pub fn import_step(project:&Project,step:&Path,output_dir:&Path,revision:&str)->
     let g=load_geometry(&files)?;
     if g.scene.document_key!=revision{return Err("native export revision mismatch".into())}
     Ok((files,g))
+}
+
+pub use tolerance_assembly::selected_target::{Annotation, Draft as SelectedDraft};
+pub fn selected_target(project:&Project,start:&tolerance_drafton_bridge::exchange::FaceKey,end:&tolerance_drafton_bridge::exchange::FaceKey,reverse:bool,source:&str)->Result<SelectedDraft,String>{
+    let g=load_geometry(&project.geometry)?;
+    if project.document_key.as_ref()!=Some(&g.scene.document_key)||project.geometry_stamps!=g.stamps{return Err("geometry changed; reload before creating target".into())}
+    let draft=tolerance_assembly::selected_target::build(&g.scene,&g.planes,start,end,reverse,source)?;
+    if project.geometry.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?!=g.stamps{return Err("geometry changed during target creation".into())}
+    Ok(draft)
 }

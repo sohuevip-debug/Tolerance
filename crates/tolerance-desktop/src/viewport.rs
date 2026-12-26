@@ -42,7 +42,7 @@ impl Preview{
         }
         Self{segments,truncated}
     }
-    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>){
+    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>){
         let size=ui.available_size().max(Vec2::new(100.,100.));
         let (rect,response)=ui.allocate_exact_size(size,egui::Sense::click());
         let painter=ui.painter().with_clip_rect(rect);
@@ -68,6 +68,7 @@ impl Preview{
             }
         }
         if click.is_some(){*selected=best.map(|(_,key)|key.clone())}
+        if let Some(a)=annotation{crate::annotation::draw(&painter,rect,a,map);}
         painter.text(Pos2::new(rect.left()+12.,rect.top()+12.),egui::Align2::LEFT_TOP,
             "Finite trim schematic · no solid visibility / collision rendering",egui::FontId::proportional(12.),Color32::LIGHT_GRAY);
     }

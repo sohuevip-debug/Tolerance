@@ -20,6 +20,10 @@ pub struct FunctionalTarget{
     pub acceptance_limits_mm:Option<[f64;2]>,
 }
 pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,request:&Request,model:&LinearRanker,rules:&Catalog,ctx:&Context)->Result<Value,String>{
+    let ranked=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
+    build_ranked(scene,planes,request,&ranked,rules,ctx)
+}
+pub(crate) fn build_ranked(scene:&ValidatedScene,planes:&TrimInput,request:&Request,ranked:&semantic::RankReport,rules:&Catalog,ctx:&Context)->Result<Value,String>{
     if request.document_key!=scene.document_key||ctx.document_key!=scene.document_key||request.targets.is_empty()||request.targets.len()>100{
         return Err("invalid draft revision or target count".into())
     }
@@ -31,12 +35,12 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
             return Err("invalid functional target metadata or limits".into())
         }
     }
-    let ranked=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
+    if ranked.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
     let links:BTreeMap<_,_>=ranked.candidates.iter().filter(|r|r.candidate.relation_kind=="finite_planar_contact")
         .map(|r|{let a=&r.candidate.a;let b=&r.candidate.b;((a.min(b),a.max(b)),r)}).collect();
     let mut outputs=Vec::new();
     for t in &request.targets{
-        let path=match proposal::ranked(scene,planes,&t.target,&ranked){
+        let path=match proposal::ranked(scene,planes,&t.target,ranked){
             Ok(p)=>p,Err(e)=>{outputs.push(json!({"id":t.id,"source":t.source,"target":t.target,"status":"unresolved_path","reason":e}));continue}
         };
         let suggestions=catalog::suggest(&path,rules,ctx)?;
