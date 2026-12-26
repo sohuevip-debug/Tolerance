@@ -1,0 +1,54 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "reviewer": "Synthetic reviewer",
+  "source": "Synthetic explicit pose",
+  "target": {
+    "occurrence_key": "B",
+    "geometry_id": 2,
+    "topology_id": 3
+  },
+  "reference": {
+    "occurrence_key": "A",
+    "geometry_id": 1,
+    "topology_id": 3
+  },
+  "stations_mm": [
+    0,
+    10
+  ],
+  "target_pose": {
+    "pivot_mm": [
+      0,
+      0,
+      0
+    ],
+    "translation_mm": [
+      0,
+      0,
+      0
+    ],
+    "rotation_vector_rad": [
+      0,
+      0.2,
+      0
+    ]
+  },
+  "reference_pose": {
+    "pivot_mm": [
+      0,
+      0,
+      0
+    ],
+    "translation_mm": [
+      0,
+      0,
+      0
+    ],
+    "rotation_vector_rad": [
+      0,
+      0,
+      0
+    ]
+  },
+  "diameter_limit_mm": 8
+}

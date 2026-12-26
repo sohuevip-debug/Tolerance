@@ -15,6 +15,8 @@ pub mod spatial_allocation;
 pub mod mate_sdt;
 pub mod datum_candidates;
 pub mod gdt;
+pub mod datum_321;
+pub mod finite_position;
 pub mod position_sdt;
 pub mod training;
 pub mod proposal;
