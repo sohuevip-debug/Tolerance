@@ -284,7 +284,7 @@ impl Workbench{
             }
             if ui.button("Export raw JSON").clicked(){match self.project.report_current().and_then(|ok|if ok{save_json("analysis.json",content)}else{Err("report inputs changed; rerun analysis".into())}){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
         });
-        if r.job==Job::FloatingEnvelope{floating_view::show(ui,content);}
+        if r.job==Job::FloatingEnvelope&&floating_view::show(ui,content,&mut self.selected){self.show_report=false;}
         if r.job==Job::RigidContact{
             let verified=content["verified_nominal_feasible"].as_bool()==Some(true);
             ui.label(format!("Analytic mate verification: {}",if verified{"verified in reviewed local model"}else{"unverified candidate"}));
@@ -310,6 +310,19 @@ impl Workbench{
             &content[section]
         }else{content};
         if r.job==Job::ConstraintAudit&&constraint_view::show(ui,content,&mut self.selected){self.show_report=false;}
+        if r.job==Job::ConstraintAudit{
+            if let Some(candidates)=content["axis_position_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft axis-position candidates",|ui|{
+                    ui.small("Both datum assignments are unconfirmed. Choose and review one; no tolerance is inferred.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit floating envelope with {}",candidate["id"].as_str().unwrap_or("axis candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["axis_positions"]=serde_json::json!([candidate]);
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-axis-draft.json".into();
+                        }
+                    }
+                });
+            }
+        }
         let list=["targets","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);

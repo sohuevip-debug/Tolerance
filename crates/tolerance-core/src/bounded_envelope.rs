@@ -38,6 +38,19 @@ fn projection(row:&[f64],bounds:&[Interval],offset:f64)->Interval{
 pub struct Constraint{pub coefficients:Vec<f64>,pub allowed:Interval}
 #[derive(Clone,Debug)]
 pub struct Probe{pub coefficients:Vec<f64>,pub nominal:f64,pub limits:Interval}
+#[derive(Clone,Debug)]
+pub struct Affine{pub coefficients:Vec<f64>,pub nominal:f64}
+/// Two stations, each with two perpendicular radial components. The
+/// maximum station norm bounds the full affine axis segment.
+#[derive(Clone,Debug)]
+pub struct AxisZone{pub stations:[[Affine;2];2],pub diameter_limit_mm:f64}
+#[derive(Debug,Serialize)]
+pub struct ZoneOutput{
+    pub diameter_limit_mm:f64,pub outer_diameter_mm:Option<Interval>,
+    pub strongest_witness_diameter_mm:Option<Interval>,
+    pub strongest_witness:Option<Vec<f64>>,
+    pub outer_bounds_within_limit:Option<bool>,pub witnessed_violation:bool,
+}
 #[derive(Clone,Copy,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy{pub max_nodes:usize,pub max_depth:usize,pub contraction_passes:usize,pub relative_box_width:f64}
@@ -52,7 +65,7 @@ pub struct Output{
 pub struct Report{
     pub visited_nodes:usize,pub discarded_infeasible_boxes:usize,pub retained_boxes:usize,
     pub fully_feasible_boxes:usize,pub feasible_midpoints:usize,pub budget_exhausted:bool,
-    pub first_witness:Option<Vec<f64>>,pub status:&'static str,pub outputs:Vec<Output>,
+    pub first_witness:Option<Vec<f64>>,pub status:&'static str,pub outputs:Vec<Output>,pub axis_zones:Vec<ZoneOutput>,
 }
 fn record_witness(q:&Probe,o:&mut Output,values:&[f64])->Result<(),String>{
     let points:Vec<_>=values.iter().map(|&x|Interval(x,x)).collect();
@@ -62,6 +75,31 @@ fn record_witness(q:&Probe,o:&mut Output,values:&[f64])->Result<(),String>{
     if o.witnessed_values_mm.map_or(true,|old|v.1>old.1){o.observed_max_witness=Some(values.to_vec());}
     o.witnessed_values_mm=Some(o.witnessed_values_mm.map_or(v,|old|old.hull(v)));
     if v.intersect(q.limits).is_none(){o.witnessed_violation=true}
+    Ok(())
+}
+fn squared(v:Interval)->Interval{
+    let low=if v.0<=0.&&v.1>=0.{0.}else{v.0.abs().min(v.1.abs())};
+    let high=v.0.abs().max(v.1.abs());
+    Interval(down(low*low).max(0.),up(high*high))
+}
+fn diameter(q:&AxisZone,b:&[Interval])->Result<Interval,String>{
+    let mut d=Interval(0.,0.);
+    for station in &q.stations{
+        let radial=station.each_ref().map(|c|projection(&c.coefficients,b,c.nominal));
+        if radial.iter().any(|x|!x.valid()){return Err("axis zone projection overflow".into())}
+        let sum=add(squared(radial[0]),squared(radial[1]));
+        let r=Interval(down(2.*down(sum.0.max(0.).sqrt())).max(0.),up(2.*up(sum.1.sqrt())));
+        if !r.valid(){return Err("axis zone diameter overflow".into())}
+        d=Interval(d.0.max(r.0),d.1.max(r.1));
+    }Ok(d)
+}
+fn zone_witness(q:&AxisZone,o:&mut ZoneOutput,values:&[f64])->Result<(),String>{
+    let points:Vec<_>=values.iter().map(|&x|Interval(x,x)).collect();
+    let v=diameter(q,&points)?;
+    if o.strongest_witness_diameter_mm.map_or(true,|old|v.0>old.0){
+        o.strongest_witness_diameter_mm=Some(v);o.strongest_witness=Some(values.to_vec());
+    }
+    if v.0>q.diameter_limit_mm{o.witnessed_violation=true}
     Ok(())
 }
 /// Interval contraction of A*x in [lo,hi]. Prefix/suffix sums use the old
@@ -90,30 +128,37 @@ fn contract(box_:&mut [Interval],rows:&[Constraint],passes:usize)->Result<bool,S
     Ok(true)
 }
 pub fn evaluate(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],p:Policy)->Result<Report,String>{
-    let n=bounds.len();let m=rows.len();let k=probes.len();
-    if n>192||m>256||k==0||k>64||p.max_nodes==0||p.max_nodes>8192||p.max_depth==0||p.max_depth>64||
+    evaluate_with_zones(bounds,rows,probes,&[],p)
+}
+pub fn evaluate_with_zones(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],p:Policy)->Result<Report,String>{
+    let n=bounds.len();let m=rows.len();let k=probes.len();let z=zones.len();
+    if n>192||m>256||k+z==0||k+4*z>64||z>16||p.max_nodes==0||p.max_nodes>8192||p.max_depth==0||p.max_depth>64||
         p.contraction_passes==0||p.contraction_passes>8||!p.relative_box_width.is_finite()||
         p.relative_box_width<=0.||p.relative_box_width>1.||
-        p.max_nodes.saturating_mul(n.max(1)).saturating_mul(m.max(1)).saturating_mul(p.contraction_passes)>30_000_000{
+        p.max_nodes.saturating_mul(n.max(1)).saturating_mul(m.max(1).saturating_mul(p.contraction_passes).saturating_add(3*k+40*z))>30_000_000{
         return Err("invalid envelope search policy or arithmetic budget exceeded".into())
     }
     let input_interval=|v:Interval|v.valid()&&v.0.abs().max(v.1.abs())<=1e12;
     let coefficients=|v:&[f64]|v.len()==n&&v.iter().all(|x|x.is_finite()&&x.abs()<=1e12);
     if bounds.iter().any(|&b|!input_interval(b))||rows.iter().any(|r|!input_interval(r.allowed)||!coefficients(&r.coefficients))||
-        probes.iter().any(|q|!input_interval(q.limits)||!q.nominal.is_finite()||q.nominal.abs()>1e12||!coefficients(&q.coefficients)){
+        probes.iter().any(|q|!input_interval(q.limits)||!q.nominal.is_finite()||q.nominal.abs()>1e12||!coefficients(&q.coefficients))||
+        zones.iter().any(|q|!q.diameter_limit_mm.is_finite()||q.diameter_limit_mm<0.||q.diameter_limit_mm>1e12||q.stations.iter().flatten().any(|c|!c.nominal.is_finite()||c.nominal.abs()>1e12||!coefficients(&c.coefficients))){
         return Err("invalid bounded linear model".into())
     }
     let original_width:Vec<_>=bounds.iter().map(|x|x.width()).collect();
     let mut pending=vec![(bounds.to_vec(),0usize)];
     let mut report=Report{visited_nodes:0,discarded_infeasible_boxes:0,retained_boxes:0,fully_feasible_boxes:0,
         feasible_midpoints:0,budget_exhausted:false,first_witness:None,status:"unresolved",outputs:probes.iter().map(|q|Output{
-            nominal_mm:q.nominal,outer_bounds_mm:None,witnessed_values_mm:None,observed_min_witness:None,observed_max_witness:None,limits_mm:q.limits,outer_bounds_within_limits:None,witnessed_violation:false}).collect()};
+            nominal_mm:q.nominal,outer_bounds_mm:None,witnessed_values_mm:None,observed_min_witness:None,observed_max_witness:None,limits_mm:q.limits,outer_bounds_within_limits:None,witnessed_violation:false}).collect(),axis_zones:zones.iter().map(|q|ZoneOutput{diameter_limit_mm:q.diameter_limit_mm,outer_diameter_mm:None,strongest_witness_diameter_mm:None,strongest_witness:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect()};
     let retain=|b:&[Interval],r:&mut Report|->Result<(),String>{
         r.retained_boxes+=1;
         for (q,o) in probes.iter().zip(&mut r.outputs){
             let v=projection(&q.coefficients,b,q.nominal);
             if !v.valid(){return Err("projection overflow".into())}
             o.outer_bounds_mm=Some(o.outer_bounds_mm.map_or(v,|old|old.hull(v)));
+        }
+        for (q,o) in zones.iter().zip(&mut r.axis_zones){
+            let v=diameter(q,b)?;o.outer_diameter_mm=Some(o.outer_diameter_mm.map_or(v,|old|old.hull(v)));
         }Ok(())
     };
     while let Some((mut b,depth))=pending.pop(){
@@ -131,6 +176,7 @@ pub fn evaluate(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],p:Policy)-
             report.feasible_midpoints+=1;
             if report.first_witness.is_none(){report.first_witness=Some(values.clone());}
             for (q,o) in probes.iter().zip(&mut report.outputs){record_witness(q,o,&values)?;}
+            for (q,o) in zones.iter().zip(&mut report.axis_zones){zone_witness(q,o,&values)?;}
         }
         if full{
             report.fully_feasible_boxes+=1;
@@ -140,6 +186,16 @@ pub fn evaluate(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],p:Policy)-
                 let low:Vec<_>=q.coefficients.iter().zip(&b).map(|(c,v)|if *c>=0.{v.0}else{v.1}).collect();
                 let high:Vec<_>=q.coefficients.iter().zip(&b).map(|(c,v)|if *c>=0.{v.1}else{v.0}).collect();
                 record_witness(q,o,&low)?;record_witness(q,o,&high)?;
+            }
+            // Every corner used here is jointly feasible. Never assemble
+            // a synthetic radial vector from unrelated scalar extrema.
+            for (q,o) in zones.iter().zip(&mut report.axis_zones){
+                for c in q.stations.iter().flatten(){
+                    for sign in [-1.,1.]{
+                        let v:Vec<_>=c.coefficients.iter().zip(&b).map(|(a,x)|if sign*a>=0.{x.1}else{x.0}).collect();
+                        zone_witness(q,o,&v)?;
+                    }
+                }
             }
             retain(&b,&mut report)?;continue
         }
@@ -151,6 +207,7 @@ pub fn evaluate(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],p:Policy)-
             pending.push((right,depth+1));pending.push((b,depth+1));}
     }
     for o in &mut report.outputs{o.outer_bounds_within_limits=o.outer_bounds_mm.map(|b|o.limits_mm.contains(b));}
+    for o in &mut report.axis_zones{o.outer_bounds_within_limit=o.outer_diameter_mm.map(|b|b.1<=o.diameter_limit_mm);}
     report.status=if report.retained_boxes==0{"infeasible_in_reviewed_linear_model"}
         else if report.feasible_midpoints>0||report.fully_feasible_boxes>0{"feasible_witness_found_outer_bounds_conservative"}
         else{"feasibility_unresolved_outer_bounds_conservative"};

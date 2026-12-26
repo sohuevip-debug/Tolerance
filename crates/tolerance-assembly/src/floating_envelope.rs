@@ -28,12 +28,30 @@ pub struct Measurement{
     pub direction_world:V,pub limits_mm:be::Interval,pub source:String,pub confirmed:bool,
     pub direct_effects_mm_per_unit:Vec<Coupling>,
 }
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AxisPosition{
+    pub id:String,pub target:FaceKey,pub reference:FaceKey,pub source:String,pub confirmed:bool,
+    pub diameter_limit_mm:f64,
+    /// Explicitly confirm use of the infinite analytic reference axis as datum.
+    pub reference_axis_extension_confirmed:bool,
+    /// Optional direct effects per target endpoint and transverse basis component.
+    /// Endpoint order follows the validated native trim, not arbitrary CAD order.
+    #[serde(default)]pub direct_effects_mm_per_unit:[[Vec<Coupling>;2];2],
+}
+#[derive(Debug,Serialize)]
+pub struct AxisTrace{
+    pub id:String,pub target_endpoints_mm:[V;2],pub reference_axis_points_mm:[V;2],
+    pub radial_basis_world:[V;2],pub nominal_radial_mm:[[f64;2];2],
+    pub coefficients_mm_per_unit:[[Vec<f64>;2];2],
+    pub geometry_error_sum_mm:f64,
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,
     pub body_bounds:Vec<BodyBounds>,pub bands:Vec<Band>,pub variables:Vec<Variable>,
-    pub measurements:Vec<Measurement>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
 }
 #[derive(Debug,Serialize)]
 pub struct Report<'a>{
@@ -43,6 +61,7 @@ pub struct Report<'a>{
     pub variable_sources:Vec<&'a str>,pub normalized_domain:Vec<be::Interval>,
     pub constraint_coefficients:Vec<Vec<f64>>,pub normalized_band_intervals:Vec<be::Interval>,
     pub measurements:&'a [Measurement],pub measurement_coefficients:Vec<Vec<f64>>,
+    pub axis_positions:&'a [AxisPosition],pub axis_traces:Vec<AxisTrace>,
     pub envelope:be::Report,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
@@ -57,7 +76,7 @@ fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:
     }Ok(())
 }
 pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario)->Result<Report<'a>,String>{
-    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||s.measurements.is_empty()||s.measurements.len()>64||
+    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty())||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
         return Err("missing reviewed bounded linear assembly model".into())
     }
@@ -126,14 +145,66 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         apply(&q.direct_effects_mm_per_unit,&mut row,&vars,d,1.,&mut used)?;
         probes.push(be::Probe{coefficients:row,nominal:dot(sub(q.point_b_mm,q.point_a_mm),q.direction_world),limits:q.limits_mm});
     }
+    let mut zones=Vec::new();let mut axis_traces=Vec::new();
+    if !s.axis_positions.is_empty(){
+        let (validated,_)=crate::fit::validated_bands(scene,cylinders)?;
+        let by_key:BTreeMap<_,_>=validated.iter().map(|b|(&b.p.face,b)).collect();
+        for q in &s.axis_positions{
+            if !q.confirmed||!q.reference_axis_extension_confirmed||!evidence(&q.id)||!ids.insert(&q.id)||!evidence(&q.source)||
+                q.target==q.reference||!q.diameter_limit_mm.is_finite()||q.diameter_limit_mm<0.{
+                return Err("invalid reviewed axis position check".into())
+            }
+            let target=by_key.get(&q.target).ok_or("axis position requires full finite target cylinder")?;
+            let reference=by_key.get(&q.reference).ok_or("axis position requires full finite reference cylinder")?;
+            let error_sum=target.error+reference.error;if !error_sum.is_finite(){return Err("axis geometry error overflow".into())}
+            let axis=reference.c.axis_direction;
+            let (u,v)=contact::basis(axis).ok_or("invalid reference radial basis")?;
+            let directions=[u,v];
+            // Use exact analytic axis at the two trim stations, rather than
+            // treating slightly off-axis exported trim witnesses as the axis.
+            let endpoints=target.p.axis_endpoints_mm.map(|p|{
+                let t=dot(sub(p,target.c.axis_point_mm),target.c.axis_direction);
+                std::array::from_fn(|j|target.c.axis_point_mm[j]+t*target.c.axis_direction[j])
+            });
+            let reference_points=endpoints.map(|p|{
+                let t=dot(sub(p,reference.c.axis_point_mm),axis);
+                std::array::from_fn(|j|reference.c.axis_point_mm[j]+t*axis[j])
+            });
+            if endpoints.iter().chain(&reference_points).any(|&p|!finite(p)){return Err("axis endpoint overflow".into())}
+            let mut stations:[[be::Affine;2];2]=std::array::from_fn(|_|std::array::from_fn(|_|be::Affine{coefficients:vec![0.;n],nominal:0.}));
+            for i in 0..2{
+                let p=endpoints[i];
+                for (k,direction) in directions.iter().copied().enumerate(){
+                    let c=&mut stations[i][k];
+                    c.nominal=dot(sub(p,reference_points[i]),direction);
+                    // Derivative in the rotating reference frame:
+                    // d/dt (R_ref^T (p_target - p_ref)). The reference
+                    // rotation acts at the target world point, including
+                    // rotation of the datum transverse basis itself.
+                    for (key,sign) in [(&q.target,1.),(&q.reference,-1.)]{
+                        if let Some(&body)=bodies.get(key.occurrence_key.as_str()){
+                            let moment=mobility::cross(sub(p,system.reference_origin_mm),direction);
+                            for j in 0..3{c.coefficients[6*body+j]+=sign*len*direction[j];c.coefficients[6*body+3+j]+=sign*moment[j];}
+                        }else if !s.mobility.fixed_occurrences.contains(&key.occurrence_key){return Err("unmodeled axis occurrence".into())}
+                    }
+                    apply(&q.direct_effects_mm_per_unit[i][k],&mut c.coefficients,&vars,d,1.,&mut used)?;
+                }
+            }
+            axis_traces.push(AxisTrace{id:q.id.clone(),target_endpoints_mm:endpoints,reference_axis_points_mm:reference_points,
+                radial_basis_world:directions,nominal_radial_mm:std::array::from_fn(|i|std::array::from_fn(|j|stations[i][j].nominal)),
+                coefficients_mm_per_unit:std::array::from_fn(|i|std::array::from_fn(|j|stations[i][j].coefficients.clone())),
+                geometry_error_sum_mm:error_sum});
+            zones.push(be::AxisZone{stations,diameter_limit_mm:q.diameter_limit_mm});
+        }
+    }
     if used.len()!=vars.len(){return Err("unused explicit error variable".into())}
-    let envelope=be::evaluate(&domain,&rows,&probes,s.policy)?;
+    let envelope=be::evaluate_with_zones(&domain,&rows,&probes,&zones,s.policy)?;
     Ok(Report{document_key:scene.document_key.clone(),reviewer:&s.reviewer,source:&s.source,constraints:system,
         body_bounds:&s.body_bounds,bands:&s.bands,variable_ids:s.variables.iter().map(|v|v.id.as_str()).collect(),
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),envelope,
+        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T, datum mobility or material-condition bonus. Direct station effects assume affine interpolation along the segment. Geometry error is reported, not incorporated into the bounds. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }
