@@ -42,7 +42,7 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
     if let Some(zones)=e["axis_zones"].as_array().filter(|v|!v.is_empty()){
         ui.separator();ui.heading("Axis position diameter");
         ui.small("Finite analytic target segment relative to rotating reference axis. Each violating witness uses a single joint input vector.");
-        for (i,o) in zones.iter().enumerate(){
+        for (i,o) in zones.iter().take(content["axis_positions"].as_array().map_or(0,Vec::len)).enumerate(){
             let q=&content["axis_positions"][i];
             ui.group(|ui|{
                 ui.strong(q["id"].as_str().unwrap_or("Axis position"));
@@ -81,6 +81,40 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
                     ui.label(format!("Exported geometry error sum: {} mm (not included in zone)",content["axis_traces"][i]["geometry_error_sum_mm"]));
                     if !o["strongest_witness"].is_null(){ui.small("Complete joint normalized vector is preserved in the engineering report.");}
                 });
+            });
+        }
+    }
+    if let Some(patterns)=content["pattern_traces"].as_array().filter(|v|!v.is_empty()){
+        ui.separator();ui.heading("Composite pattern / common zone pose");
+        ui.small("One shared planar pose for all lower zones. Existence in this reviewed domain is not universal manufacturing-state compliance.");
+        for t in patterns{
+            let Some(gi)=t["group_index"].as_u64().and_then(|x|usize::try_from(x).ok())else{continue};
+            let g=&e["axis_groups"][gi];
+            ui.group(|ui|{
+                ui.strong(t["id"].as_str().unwrap_or("Pattern"));
+                let (label,color)=match g["status"].as_str().unwrap_or("unknown"){
+                    "no_joint_configuration_in_reviewed_domain"=>("No joint configuration",Color32::RED),
+                    "joint_configuration_witness_found"=>("Joint configuration witness found",Color32::GREEN),
+                    "all_retained_configurations_conditionally_included"=>("All retained configurations conditionally included",Color32::GREEN),
+                    "assembly_infeasible_in_linear_model"=>("Assembly mate model infeasible",Color32::RED),
+                    _=>("Joint configuration unresolved",Color32::YELLOW),
+                };
+                ui.colored_label(color,label);
+                ui.label(format!("Maximum joint excess: {} · excluded {} · included {} · unresolved {}",interval(&g["outer_max_excess_mm"]),g["excluded_boxes"],g["included_boxes"],g["unresolved_boxes"]));
+                if let Some(w)=g["joint_pass_witness"].as_array(){
+                    let pose:Vec<_>=t["gauge_column_indices"].as_array().into_iter().flatten().filter_map(|x|x.as_u64().and_then(|i|w.get(i as usize))).collect();
+                    ui.label(format!("Shared witness [u mm, v mm, rotation rad]: {}",serde_json::json!(pose)));
+                }
+                if let (Some(upper),Some(lower))=(t["upper_axis_indices"].as_array(),t["lower_axis_indices"].as_array()){
+                    for (a,b) in upper.iter().zip(lower){
+                        let (Some(ai),Some(bi))=(a.as_u64(),b.as_u64())else{continue};
+                        let q=&content["axis_positions"][ai as usize];let z=&e["axis_zones"][bi as usize];
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(format!("{} · lower diameter {} / base {} mm",q["id"],interval(&z["outer_diameter_mm"]),z["diameter_limit_mm"]));
+                            if let Ok(key)=serde_json::from_value::<FaceKey>(q["target"].clone()){if ui.small_button("Select hole").clicked(){*selected=Some(key);navigate=true;}}
+                        });
+                    }
+                }
             });
         }
     }

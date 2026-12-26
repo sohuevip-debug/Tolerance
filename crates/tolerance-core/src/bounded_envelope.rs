@@ -73,6 +73,17 @@ pub struct ZoneOutput{
     pub strongest_witness:Option<Vec<f64>>,
     pub outer_bounds_within_limit:Option<bool>,pub witnessed_violation:bool,pub material:Option<MaterialOutput>,
 }
+/// All referenced axis zones must pass on the same joint vector.
+#[derive(Clone,Debug)]
+pub struct AxisGroup{pub axis_indices:Vec<usize>}
+#[derive(Debug,Serialize)]
+pub struct GroupOutput{
+    pub axis_indices:Vec<usize>,pub outer_max_excess_mm:Option<Interval>,
+    pub excluded_boxes:usize,pub included_boxes:usize,pub unresolved_boxes:usize,
+    pub joint_pass_witness:Option<Vec<f64>>,pub joint_pass_witness_excess_mm:Option<Interval>,
+    pub joint_fail_witness:Option<Vec<f64>>,pub joint_fail_witness_excess_mm:Option<Interval>,
+    pub status:&'static str,
+}
 #[derive(Clone,Copy,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy{pub max_nodes:usize,pub max_depth:usize,pub contraction_passes:usize,pub relative_box_width:f64}
@@ -87,7 +98,7 @@ pub struct Output{
 pub struct Report{
     pub visited_nodes:usize,pub discarded_infeasible_boxes:usize,pub retained_boxes:usize,
     pub fully_feasible_boxes:usize,pub feasible_midpoints:usize,pub budget_exhausted:bool,
-    pub first_witness:Option<Vec<f64>>,pub status:&'static str,pub outputs:Vec<Output>,pub axis_zones:Vec<ZoneOutput>,pub slab_zones:Vec<SlabOutput>,
+    pub first_witness:Option<Vec<f64>>,pub status:&'static str,pub outputs:Vec<Output>,pub axis_zones:Vec<ZoneOutput>,pub slab_zones:Vec<SlabOutput>,pub axis_groups:Vec<GroupOutput>,
 }
 fn record_witness(q:&Probe,o:&mut Output,values:&[f64])->Result<(),String>{
     let points:Vec<_>=values.iter().map(|&x|Interval(x,x)).collect();
@@ -180,6 +191,30 @@ fn slab_witness(q:&SlabZone,o:&mut SlabOutput,values:&[f64])->Result<(),String>{
     if v.0>q.width_limit_mm{o.witnessed_violation=true}
     Ok(())
 }
+fn group_excess(q:&AxisGroup,zones:&[AxisZone],b:&[Interval])->Result<Interval,String>{
+    let mut result:Option<Interval>=None;
+    for &i in &q.axis_indices{
+        let z=&zones[i];let dia=diameter(z,b)?;
+        let mut v=subtract(dia,Interval(z.diameter_limit_mm,z.diameter_limit_mm));
+        if let Some(m)=&z.material{
+            let (size,_,margin)=material_projection(z,m,b,dia)?;
+            let low=subtract(Interval(m.size_limits_mm.0,m.size_limits_mm.0),size);
+            let high=subtract(size,Interval(m.size_limits_mm.1,m.size_limits_mm.1));
+            v=Interval(margin.0.max(low.0).max(high.0),margin.1.max(low.1).max(high.1));
+        }
+        if !v.valid(){return Err("joint group projection overflow".into())}
+        result=Some(result.map_or(v,|old|Interval(old.0.max(v.0),old.1.max(v.1))));
+    }result.ok_or_else(||"empty axis group".into())
+}
+fn group_witness(q:&AxisGroup,o:&mut GroupOutput,zones:&[AxisZone],points:&[Interval],values:&[f64])->Result<(),String>{
+    let v=group_excess(q,zones,points)?;
+    if v.1<=0.&&o.joint_pass_witness_excess_mm.map_or(true,|old|v.1<old.1){
+        o.joint_pass_witness=Some(values.to_vec());o.joint_pass_witness_excess_mm=Some(v);
+    }
+    if v.0>0.&&o.joint_fail_witness_excess_mm.map_or(true,|old|v.0>old.0){
+        o.joint_fail_witness=Some(values.to_vec());o.joint_fail_witness_excess_mm=Some(v);
+    }Ok(())
+}
 /// Interval contraction of A*x in [lo,hi]. Prefix/suffix sums use the old
 /// box for that row; narrowing any coordinate cannot invalidate the others.
 fn contract(box_:&mut [Interval],rows:&[Constraint],passes:usize)->Result<bool,String>{
@@ -212,12 +247,17 @@ pub fn evaluate_with_zones(bounds:&[Interval],rows:&[Constraint],probes:&[Probe]
     evaluate_with_geometric_zones(bounds,rows,probes,zones,&[],p)
 }
 pub fn evaluate_with_geometric_zones(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],slabs:&[SlabZone],p:Policy)->Result<Report,String>{
+    evaluate_with_axis_groups(bounds,rows,probes,zones,slabs,&[],p)
+}
+pub fn evaluate_with_axis_groups(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],slabs:&[SlabZone],groups:&[AxisGroup],p:Policy)->Result<Report,String>{
     let n=bounds.len();let m=rows.len();let k=probes.len();let z=zones.len();let f=slabs.len();
+    let group_members=groups.iter().fold(0usize,|a,g|a.saturating_add(g.axis_indices.len()));
+    if groups.len()>8||group_members>64||groups.iter().any(|g|g.axis_indices.len()<2||g.axis_indices.iter().any(|&i|i>=z)||g.axis_indices.iter().collect::<std::collections::BTreeSet<_>>().len()!=g.axis_indices.len()){return Err("invalid joint axis group indices or budget".into())}
     let pairs=slabs.iter().fold(0usize,|a,q|a.saturating_add(q.differences.len()));
     if n>192||m>256||k+z+f==0||k+4*z>64||z>16||f>16||pairs>4096||p.max_nodes==0||p.max_nodes>8192||p.max_depth==0||p.max_depth>64||
         p.contraction_passes==0||p.contraction_passes>8||!p.relative_box_width.is_finite()||
         p.relative_box_width<=0.||p.relative_box_width>1.||
-        p.max_nodes.saturating_mul(n.max(1)).saturating_mul(m.max(1).saturating_mul(p.contraction_passes).saturating_add(3*k+75*z).saturating_add(8*pairs))>30_000_000{
+        p.max_nodes.saturating_mul(n.max(1)).saturating_mul(m.max(1).saturating_mul(p.contraction_passes).saturating_add(3*k+75*z).saturating_add(8*pairs).saturating_add(24*group_members))>30_000_000{
         return Err("invalid envelope search policy or arithmetic budget exceeded".into())
     }
     let input_interval=|v:Interval|v.valid()&&v.0.abs().max(v.1.abs())<=1e12;
@@ -237,7 +277,7 @@ pub fn evaluate_with_geometric_zones(bounds:&[Interval],rows:&[Constraint],probe
             nominal_mm:q.nominal,outer_bounds_mm:None,witnessed_values_mm:None,observed_min_witness:None,observed_max_witness:None,limits_mm:q.limits,outer_bounds_within_limits:None,witnessed_violation:false}).collect(),axis_zones:zones.iter().map(|q|ZoneOutput{diameter_limit_mm:q.diameter_limit_mm,outer_diameter_mm:None,strongest_witness_diameter_mm:None,strongest_witness:None,outer_bounds_within_limit:None,witnessed_violation:false,material:q.material.as_ref().map(|m|MaterialOutput{
             size_limits_mm:m.size_limits_mm,bonus_from_lower:m.bonus_from_lower,outer_size_mm:None,outer_bonus_mm:None,outer_margin_mm:None,
             outer_joint_within_limits:None,witnessed_size_violation:false,witnessed_zone_violation:false,size_violation_witness:None,
-            strongest_margin_witness_mm:None,strongest_margin_witness:None,strongest_margin_witness_size_mm:None,strongest_margin_witness_bonus_mm:None,strongest_margin_witness_diameter_mm:None})}).collect(),slab_zones:slabs.iter().map(|q|SlabOutput{width_limit_mm:q.width_limit_mm,outer_width_mm:None,strongest_witness_width_mm:None,strongest_witness:None,governing_pair_index:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect()};
+            strongest_margin_witness_mm:None,strongest_margin_witness:None,strongest_margin_witness_size_mm:None,strongest_margin_witness_bonus_mm:None,strongest_margin_witness_diameter_mm:None})}).collect(),slab_zones:slabs.iter().map(|q|SlabOutput{width_limit_mm:q.width_limit_mm,outer_width_mm:None,strongest_witness_width_mm:None,strongest_witness:None,governing_pair_index:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect(),axis_groups:groups.iter().map(|g|GroupOutput{axis_indices:g.axis_indices.clone(),outer_max_excess_mm:None,excluded_boxes:0,included_boxes:0,unresolved_boxes:0,joint_pass_witness:None,joint_pass_witness_excess_mm:None,joint_fail_witness:None,joint_fail_witness_excess_mm:None,status:"unresolved"}).collect()};
     let retain=|b:&[Interval],r:&mut Report|->Result<(),String>{
         r.retained_boxes+=1;
         for (q,o) in probes.iter().zip(&mut r.outputs){
@@ -256,6 +296,11 @@ pub fn evaluate_with_geometric_zones(bounds:&[Interval],rows:&[Constraint],probe
         }
         for (q,o) in slabs.iter().zip(&mut r.slab_zones){
             let (v,_,_)=slab_width(q,b)?;o.outer_width_mm=Some(o.outer_width_mm.map_or(v,|old|old.hull(v)));
+        }
+        for (g,o) in groups.iter().zip(&mut r.axis_groups){
+            let v=group_excess(g,zones,b)?;
+            o.outer_max_excess_mm=Some(o.outer_max_excess_mm.map_or(v,|old|old.hull(v)));
+            if v.0>0.{o.excluded_boxes+=1;}else if v.1<=0.{o.included_boxes+=1;}else{o.unresolved_boxes+=1;}
         }Ok(())
     };
     while let Some((mut b,depth))=pending.pop(){
@@ -275,6 +320,7 @@ pub fn evaluate_with_geometric_zones(bounds:&[Interval],rows:&[Constraint],probe
             for (q,o) in probes.iter().zip(&mut report.outputs){record_witness(q,o,&values)?;}
             for (q,o) in zones.iter().zip(&mut report.axis_zones){zone_witness(q,o,&values)?;}
             for (q,o) in slabs.iter().zip(&mut report.slab_zones){slab_witness(q,o,&values)?;}
+            for (g,o) in groups.iter().zip(&mut report.axis_groups){group_witness(g,o,zones,&points,&values)?;}
         }
         if full{
             report.fully_feasible_boxes+=1;
@@ -308,7 +354,11 @@ pub fn evaluate_with_geometric_zones(bounds:&[Interval],rows:&[Constraint],probe
                 let v:Vec<_>=q.differences[i].coefficients.iter().zip(&b).map(|(a,x)|if sign*a>=0.{x.1}else{x.0}).collect();
                 slab_witness(q,o,&v)?;
             }
-            retain(&b,&mut report)?;continue
+            // Even when mate bands contain the entire box, the common
+            // pattern inequalities can still require spatial subdivision.
+            let mut mixed=false;
+            for g in groups{let v=group_excess(g,zones,&b)?;if v.0<=0.&&v.1>0.{mixed=true;}}
+            if !mixed{retain(&b,&mut report)?;continue}
         }
         let split=(0..n).filter(|&j|original_width[j]>0.&&b[j].width()/original_width[j]>p.relative_box_width&&
             b[j].midpoint()>b[j].0&&b[j].midpoint()<b[j].1)
@@ -323,6 +373,13 @@ pub fn evaluate_with_geometric_zones(bounds:&[Interval],rows:&[Constraint],probe
         if let Some(m)=&mut o.material{m.outer_joint_within_limits=m.outer_size_mm.zip(m.outer_margin_mm).map(|(size,margin)|m.size_limits_mm.contains(size)&&margin.1<=0.);}
     }
     for o in &mut report.slab_zones{o.outer_bounds_within_limit=o.outer_width_mm.map(|b|b.1<=o.width_limit_mm);}
+    for g in &mut report.axis_groups{
+        g.status=if report.retained_boxes==0{"assembly_infeasible_in_linear_model"}
+            else if g.excluded_boxes==report.retained_boxes{"no_joint_configuration_in_reviewed_domain"}
+            else if g.included_boxes==report.retained_boxes{"all_retained_configurations_conditionally_included"}
+            else if g.joint_pass_witness.is_some(){"joint_configuration_witness_found"}
+            else{"joint_configuration_unresolved"};
+    }
     report.status=if report.retained_boxes==0{"infeasible_in_reviewed_linear_model"}
         else if report.feasible_midpoints>0||report.fully_feasible_boxes>0{"feasible_witness_found_outer_bounds_conservative"}
         else{"feasibility_unresolved_outer_bounds_conservative"};

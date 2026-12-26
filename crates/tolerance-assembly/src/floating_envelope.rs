@@ -84,12 +84,30 @@ pub struct SlabTrace{
     pub pair_coefficients_mm_per_unit:Vec<Vec<f64>>,pub geometry_error_sum_mm:f64,
     pub nominal_required_width_mm:f64,
 }
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatternMember{
+    pub axis_position_id:String,pub lower_diameter_limit_mm:f64,pub apply_material_to_lower:bool,
+}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompositePattern{
+    pub id:String,pub source:String,pub confirmed:bool,pub members:Vec<PatternMember>,
+    pub pivot_world_mm:V,pub shared_translation_uv_mm:[be::Interval;2],pub shared_rotation_rad:be::Interval,
+}
+#[derive(Debug,Serialize)]
+pub struct PatternTrace{
+    pub id:String,pub upper_axis_indices:Vec<usize>,pub lower_axis_indices:Vec<usize>,
+    pub common_basis_world:[V;2],pub rotation_axis_world:V,pub gauge_column_indices:[usize;3],
+    pub lower_coefficients_mm_per_unit:Vec<[[Vec<f64>;2];2]>,
+    pub group_index:usize,
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,
     pub body_bounds:Vec<BodyBounds>,pub bands:Vec<Band>,pub variables:Vec<Variable>,
-    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
 }
 #[derive(Debug,Serialize)]
 pub struct Report<'a>{
@@ -101,6 +119,7 @@ pub struct Report<'a>{
     pub measurements:&'a [Measurement],pub measurement_coefficients:Vec<Vec<f64>>,
     pub axis_positions:&'a [AxisPosition],pub axis_traces:Vec<AxisTrace>,
     pub planar_slabs:&'a [PlanarSlab],pub slab_traces:Vec<SlabTrace>,
+    pub composite_patterns:&'a [CompositePattern],pub pattern_traces:Vec<PatternTrace>,
     pub envelope:be::Report,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
@@ -115,12 +134,12 @@ fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:
     }Ok(())
 }
 pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario)->Result<Report<'a>,String>{
-    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty())||s.planar_slabs.len()>16||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
+    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty())||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
         return Err("missing reviewed bounded linear assembly model".into())
     }
     let system=mobility::system(scene,planes,cylinders,&s.mobility)?;
-    let d=system.free_occurrences.len()*6;let n=d+s.variables.len();
+    let d=system.free_occurrences.len()*6;let base_n=d+s.variables.len();let n=base_n+3*s.composite_patterns.len();
     if n>192||system.rows.len()>256{return Err("bounded assembly model exceeds 192 variables or 256 mate rows".into())}
     let len=system.reference_length_mm;
     let bodies:BTreeMap<_,_>=system.free_occurrences.iter().enumerate().map(|(i,k)|(k.as_str(),i)).collect();
@@ -141,6 +160,12 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         return Err("invalid explicit variable domain".into())
     }
     domain.extend(s.variables.iter().map(|v|be::Interval(v.lower,v.upper)));
+    for p in &s.composite_patterns{
+        if !p.confirmed||!evidence(&p.id)||!evidence(&p.source)||!finite(p.pivot_world_mm)||p.members.len()<2||p.members.len()>8||
+            p.shared_translation_uv_mm.iter().any(|&v|!interval(v))||!interval(p.shared_rotation_rad)||
+            p.shared_rotation_rad.0.abs().max(p.shared_rotation_rad.1.abs())>s.max_linear_rotation_rad{return Err("invalid reviewed common pattern pose domain".into())}
+        domain.extend_from_slice(&p.shared_translation_uv_mm);domain.push(p.shared_rotation_rad);
+    }
     let bands:BTreeMap<_,_>=s.bands.iter().map(|b|(b.row_id.as_str(),b)).collect();
     if bands.len()!=s.bands.len()||bands.len()!=system.rows.len(){return Err("exactly one reviewed band per mate row required".into())}
     let mut rows=Vec::new();let mut used=BTreeSet::new();
@@ -335,13 +360,70 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         slabs.push(be::SlabZone{differences,width_limit_mm:q.width_limit_mm});
     }
     if used.len()!=vars.len(){return Err("unused explicit error variable".into())}
-    let envelope=be::evaluate_with_geometric_zones(&domain,&rows,&probes,&zones,&slabs,s.policy)?;
+    let mut groups=Vec::new();let mut pattern_traces=Vec::new();let mut used_axis=BTreeSet::new();
+    if !s.composite_patterns.is_empty(){
+        let (validated,_)=crate::fit::validated_bands(scene,cylinders)?;
+        let by_key:BTreeMap<_,_>=validated.iter().map(|b|(&b.p.face,b)).collect();
+        let by_id:BTreeMap<_,_>=s.axis_positions.iter().enumerate().map(|(i,a)|(a.id.as_str(),i)).collect();
+        for (pi,p) in s.composite_patterns.iter().enumerate(){
+            if !ids.insert(&p.id){return Err("duplicate composite pattern id".into())}
+            let mut upper=Vec::new();let mut lower=Vec::new();let mut coefficients=Vec::new();
+            let mut targets=BTreeSet::new();let mut references=BTreeSet::new();
+            let first=*by_id.get(p.members[0].axis_position_id.as_str()).ok_or("unknown upper axis id")?;
+            let first_q=&s.axis_positions[first];
+            let first_ref=by_key.get(&first_q.reference).ok_or("missing first reference cylinder")?;
+            let axis=first_ref.c.axis_direction;
+            let (u,v)=contact::basis(axis).ok_or("invalid common pattern basis")?;
+            let gauge=[base_n+3*pi,base_n+3*pi+1,base_n+3*pi+2];
+            let mut centers=Vec::<V>::new();let mut target_centers=Vec::<V>::new();
+            for member in &p.members{
+                let i=*by_id.get(member.axis_position_id.as_str()).ok_or("unknown upper axis id")?;
+                let q=&s.axis_positions[i];
+                if !used_axis.insert(i)||!targets.insert(&q.target)||!references.insert(&q.reference)||
+                    q.target.occurrence_key!=first_q.target.occurrence_key||q.reference.occurrence_key!=first_q.reference.occurrence_key||
+                    !member.lower_diameter_limit_mm.is_finite()||member.lower_diameter_limit_mm<0.||member.lower_diameter_limit_mm>q.diameter_limit_mm{
+                    return Err("composite pattern needs distinct reviewed axis pairs between common occurrences and a tighter lower limit".into())
+                }
+                let t=by_key.get(&q.target).ok_or("missing pattern target cylinder")?;
+                let r=by_key.get(&q.reference).ok_or("missing pattern reference cylinder")?;
+                if t.p.material_side!=crate::fit::MaterialSide::OutsideRadius||norm(mobility::cross(axis,r.c.axis_direction))>1e-10||
+                    norm(mobility::cross(axis,t.c.axis_direction))>1e-10{
+                    return Err("pattern requires parallel internal target cylinders and parallel reference axes".into())
+                }
+                let qcenter=r.c.axis_point_mm;
+                if centers.iter().any(|&c|norm(mobility::cross(sub(c,qcenter),axis))<=1e-5){return Err("coincident reference axes are not distinct pattern members".into())}
+                centers.push(qcenter);
+                if target_centers.iter().any(|&c|norm(mobility::cross(sub(c,t.c.axis_point_mm),axis))<=1e-5){return Err("coincident target axes are not distinct pattern members".into())}
+                target_centers.push(t.c.axis_point_mm);
+                let mut z=zones[i].clone();
+                if member.apply_material_to_lower&&z.material.is_none(){return Err("lower material allowance requires upper reviewed material policy".into())}
+                if !member.apply_material_to_lower{z.material=None;}
+                z.diameter_limit_mm=member.lower_diameter_limit_mm;
+                let trace=&axis_traces[i];
+                for station in 0..2{
+                    let arm=sub(trace.reference_axis_points_mm[station],p.pivot_world_mm);
+                    let motion=mobility::cross(axis,arm);
+                    for k in 0..2{
+                        let dir=trace.radial_basis_world[k];let c=&mut z.stations[station][k].coefficients;
+                        c[gauge[0]]=-dot(u,dir);c[gauge[1]]=-dot(v,dir);c[gauge[2]]=-dot(motion,dir);
+                    }
+                }
+                coefficients.push(std::array::from_fn(|j|std::array::from_fn(|k|z.stations[j][k].coefficients.clone())));
+                upper.push(i);lower.push(zones.len());zones.push(z);
+            }
+            let mut joint=upper.clone();joint.extend_from_slice(&lower);
+            let group_index=groups.len();groups.push(be::AxisGroup{axis_indices:joint});
+            pattern_traces.push(PatternTrace{id:p.id.clone(),upper_axis_indices:upper,lower_axis_indices:lower,
+                common_basis_world:[u,v],rotation_axis_world:axis,gauge_column_indices:gauge,lower_coefficients_mm_per_unit:coefficients,group_index});
+        }
+    }
+    let envelope=be::evaluate_with_axis_groups(&domain,&rows,&probes,&zones,&slabs,&groups,s.policy)?;
     Ok(Report{document_key:scene.document_key.clone(),reviewer:&s.reviewer,source:&s.source,constraints:system,
         body_bounds:&s.body_bounds,bands:&s.bands,variable_ids:s.variables.iter().map(|v|v.id.as_str()).collect(),
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,envelope,
+        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }

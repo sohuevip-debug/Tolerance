@@ -333,6 +333,19 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["composite_pattern_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft composite hole patterns",|ui|{
+                    ui.small("Confirmed mate groups are candidates only. Validate parallel axes, unique members, upper/lower limits and common pose bounds.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit {}",candidate["id"].as_str().unwrap_or("pattern candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();
+                            draft["axis_positions"]=candidate["axis_positions"].clone();
+                            draft["composite_patterns"]=candidate["composite_patterns"].clone();
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-composite-draft.json".into();
+                        }
+                    }
+                });
+            }
             if let Some(candidates)=content["planar_slab_candidates"].as_array().filter(|v|!v.is_empty()){
                 ui.collapsing("Draft planar orientation / form candidates",|ui|{
                     ui.small("Reference assignments and form variation require review. No nominal face implies real flatness.");

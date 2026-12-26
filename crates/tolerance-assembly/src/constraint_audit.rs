@@ -138,8 +138,25 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
             }
         }
     }
-    let floating_template=json!({"mobility":s,"reviewer":"","source":"","confirmed_linear_model":false,"body_bounds":body_bounds,"bands":bands,"variables":[],"measurements":[],"axis_positions":[],"planar_slabs":[],"max_linear_rotation_rad":null,"policy":{"max_nodes":512,"max_depth":24,"contraction_passes":2,"relative_box_width":0.01}});
-    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"axis_position_candidates":axis_candidates,"axis_material_candidates":axis_material_candidates,"planar_slab_candidates":planar_candidates,"independent_rows":independent,
+    let mut by_occurrence=std::collections::BTreeMap::<(String,String),Vec<Value>>::new();
+    for candidate in &axis_candidates{
+        let Ok(target)=serde_json::from_value::<tolerance_drafton_bridge::exchange::FaceKey>(candidate["target"].clone())else{continue};
+        let Ok(reference)=serde_json::from_value::<tolerance_drafton_bridge::exchange::FaceKey>(candidate["reference"].clone())else{continue};
+        if cylinders.cylinders.iter().any(|p|p.face==target&&p.exact_full_band&&p.material_side==crate::fit::MaterialSide::OutsideRadius){
+            by_occurrence.entry((target.occurrence_key,reference.occurrence_key)).or_default().push(candidate.clone());
+        }
+    }
+    let mut composite_candidates=Vec::new();
+    for ((target,reference),axes) in by_occurrence{
+        if !(2..=8).contains(&axes.len()){continue}
+        let members:Vec<_>=axes.iter().map(|a|json!({"axis_position_id":a["id"],"lower_diameter_limit_mm":null,"apply_material_to_lower":false})).collect();
+        let id=format!("pattern-{}",composite_candidates.len());
+        composite_candidates.push(json!({"id":id,"target_occurrence":target,"reference_occurrence":reference,"axis_positions":axes,
+            "composite_patterns":[{"id":id,"source":"","confirmed":false,"members":members,"pivot_world_mm":[null,null,null],
+                "shared_translation_uv_mm":[[null,null],[null,null]],"shared_rotation_rad":[null,null]}]}));
+    }
+    let floating_template=json!({"mobility":s,"reviewer":"","source":"","confirmed_linear_model":false,"body_bounds":body_bounds,"bands":bands,"variables":[],"measurements":[],"axis_positions":[],"planar_slabs":[],"composite_patterns":[],"max_linear_rotation_rad":null,"policy":{"max_nodes":512,"max_depth":24,"contraction_passes":2,"relative_box_width":0.01}});
+    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"axis_position_candidates":axis_candidates,"axis_material_candidates":axis_material_candidates,"planar_slab_candidates":planar_candidates,"composite_pattern_candidates":composite_candidates,"independent_rows":independent,
         "mates":mates,"closure_equations":closures,"free_motion_modes":motion,
         "status":"confirmed_ideal_mate_linear_constraint_audit",
         "limitations":"Sequential rank contributions depend on mate order. Redundancy alone does not prove conflict. Closure equations constrain normalized RHS; modes are arbitrary basis vectors, not displacement or clearance predictions."}))
