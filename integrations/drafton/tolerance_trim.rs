@@ -8,10 +8,10 @@ use serde_json::{json,Value};
 use std::collections::HashSet;
 
 fn vec(a:[f64;3])->DVec3{DVec3::from_array(a)}
-fn rigid(m:&[f64;16])->bool{
+pub(super) fn rigid(m:&[f64;16])->bool{
     if !m.iter().all(|v|v.is_finite())||m[3].abs()>1e-12||m[7].abs()>1e-12||m[11].abs()>1e-12||(m[15]-1.).abs()>1e-12{return false}
     let x=vec([m[0],m[1],m[2]]);let y=vec([m[4],m[5],m[6]]);let z=vec([m[8],m[9],m[10]]);
-    [x,y,z].iter().all(|v|(v.length_squared()-1.).abs()<1e-10)&&x.dot(y).abs()<1e-10&&x.dot(z).abs()<1e-10&&y.dot(z).abs()<1e-10
+    [x,y,z].iter().all(|v|(v.length_squared()-1.).abs()<1e-10)&&x.dot(y).abs()<1e-10&&x.dot(z).abs()<1e-10&&y.dot(z).abs()<1e-10&&x.cross(y).dot(z)>1.-1e-10
 }
 fn rotate(m:&[f64;16],p:DVec3)->DVec3{
     vec([m[0],m[1],m[2]])*p.x+vec([m[4],m[5],m[6]])*p.y+vec([m[8],m[9],m[10]])*p.z

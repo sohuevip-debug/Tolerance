@@ -62,6 +62,64 @@ pub fn run_export(exe:&str,step:&str,dir:&str,revision:&str,full:bool)->Result<(
     println!("{}",report_path.display());
     Ok(())
 }
+/// Prepare a native check of the exact pose returned by the local rigid solver.
+pub fn prepare_interference(report:&Value,threshold:f64,max_pairs:u64)->Result<Value,String>{
+    if report["verified_nominal_feasible"].as_bool()!=Some(true){
+        return Err("rigid report is not verified nominal-feasible".into())
+    }
+    let request=json!({"document_key":report["document_key"],"volume_threshold_mm3":threshold,
+        "max_pairs":max_pairs,"parts":report["parts"]});
+    validate_request(&request)?;
+    Ok(request)
+}
+fn validate_request(r:&Value)->Result<&str,String>{
+    let key=r["document_key"].as_str().filter(|s|!s.trim().is_empty()).ok_or("missing revision")?;
+    let threshold=r["volume_threshold_mm3"].as_f64().ok_or("missing volume threshold")?;
+    let budget=r["max_pairs"].as_u64().ok_or("missing pair budget")?;
+    if !threshold.is_finite()||threshold<=0.||budget==0||budget>10_000{return Err("invalid interference policy".into())}
+    let mut keys=std::collections::BTreeSet::new();
+    for p in r["parts"].as_array().ok_or("missing parts array")?{
+        let k=p["occurrence_key"].as_str().filter(|s|!s.trim().is_empty()).ok_or("invalid pose occurrence")?;
+        if !keys.insert(k){return Err("duplicate pose occurrence".into())}
+        for name in ["pivot_mm","translation_mm","rotation_vector_rad"]{
+            let a=p["pose"][name].as_array().ok_or("missing pose vector")?;
+            if a.len()!=3||a.iter().any(|n|!n.as_f64().is_some_and(|v|v.is_finite()&&v.abs()<=1e12)){
+                return Err("invalid pose vector".into())
+            }
+            if name=="rotation_vector_rad"&&a.iter().map(|n|n.as_f64().unwrap().powi(2)).sum::<f64>().sqrt()>std::f64::consts::PI{
+                return Err("rotation magnitude exceeds pi".into())
+            }
+        }
+    }
+    Ok(key)
+}
+pub fn run_interference(exe:&str,step:&str,dir:&str,request:&str)->Result<(),String>{
+    let exe=fs::canonicalize(exe).map_err(|e|e.to_string())?;
+    let step=fs::canonicalize(step).map_err(|e|e.to_string())?;
+    if !exe.is_file()||!step.is_file()||!step.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("step")||s.eq_ignore_ascii_case("stp")){
+        return Err("expected Drafton executable and STEP file".into())
+    }
+    let data:Value=serde_json::from_slice(&fs::read(request).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    let revision=validate_request(&data)?;
+    fs::create_dir(dir).map_err(|e|format!("output must be a new directory: {e}"))?;
+    let dir=fs::canonicalize(dir).map_err(|e|e.to_string())?;
+    let req=dir.join("interference-request.json");let out=dir.join("interference.json");
+    let f=fs::OpenOptions::new().write(true).create_new(true).open(&req).map_err(|e|e.to_string())?;
+    serde_json::to_writer_pretty(f,&data).map_err(|e|e.to_string())?;
+    let status=Command::new(exe).arg("--tolerance-interference").arg(step).arg(revision).arg(&req).arg(&out).status().map_err(|e|e.to_string())?;
+    if !status.success(){return Err(format!("native interference evaluation failed: {status}"))}
+    let report:Value=serde_json::from_slice(&fs::read(&out).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    if report["schema_version"].as_u64()!=Some(1)||report["document_key"].as_str()!=Some(revision)||
+        report["volume_threshold_mm3"]!=data["volume_threshold_mm3"]||report["complete_eligible_pair_coverage"].as_bool().is_none()||
+        report["pairs"].as_array().map_or(true,|p|p.len() as u64>data["max_pairs"].as_u64().unwrap()){
+        return Err("inconsistent native interference report contract".into())
+    }
+    println!("{}",out.display());
+    if report["complete_eligible_pair_coverage"].as_bool()!=Some(true){
+        return Err("native interference report has incomplete eligible pair coverage; see output".into())
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests{
     use super::*;

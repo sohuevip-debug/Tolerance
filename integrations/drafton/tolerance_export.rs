@@ -6,9 +6,13 @@ use cad_ir::{Document,GeometryData,topology::SurfaceGeometry};
 use cad_ir_consumer::{ConsumedScene,ConsumedModelRef};
 use crate::exact_geometry::ExactGeometryBundle;
 use serde_json::{json,Value};
+use cadrum::{DVec3,SurfaceKind};
 use std::collections::HashSet;
 #[path = "tolerance_trim.rs"]
 mod tolerance_trim;
+#[path = "tolerance_interference.rs"]
+mod tolerance_interference;
+pub use tolerance_interference::run_cli as run_interference_cli;
 
 pub fn build_exchange(document_key:&str,doc:&Document,scene:&ConsumedScene,bundle:&ExactGeometryBundle)->Result<Value,String>{
     if document_key.trim().is_empty(){return Err("document revision key required".into())}
@@ -39,17 +43,37 @@ pub fn build_exchange(document_key:&str,doc:&Document,scene:&ConsumedScene,bundl
             GeometryData::BRep(brep)|GeometryData::Hybrid{brep,..}=>brep,
             _=>{diagnostics.push(format!("{key}: no canonical B-Rep descriptors"));continue}
         };
-        if !placed.world_transform.is_affine(){return Err(format!("{key}: invalid placement"))}
+        if placed.unit_scale_to_mm!=Some(1.)||!tolerance_trim::rigid(&placed.world_transform.matrix){diagnostics.push(format!("{key}: native-mm rigid placement required"));continue}
+        let [solid]=entry.solids.as_slice() else {diagnostics.push(format!("{key}: single exact solid required"));continue};
+        let native_faces:std::collections::HashMap<_,_>=solid.iter_face().map(|f|(f.id(),f)).collect();
         let mut ids=HashSet::new();
         let mut faces=Vec::new();
         for face in &brep.faces {
             let Some(&occt_id)=entry.occt_face_ids.get(&face.id) else {return Err(format!("{key}: missing face witness {}",face.id.0))};
             if !ids.insert(occt_id){return Err(format!("{key}: ambiguous reverse face mapping"))}
-            let surface=match &face.surface {
-                SurfaceGeometry::Plane{origin,normal}=>json!({"kind":"plane","point":origin.0,"normal":normal.0}),
-                SurfaceGeometry::Cylinder{origin,axis,radius}=>json!({"kind":"cylinder","axis_point":origin.0,"axis":axis.0,"radius":radius}),
-                _=>continue,
+            let Some(surface)=native_faces.get(&occt_id).and_then(|native|native.surface()) else {
+                diagnostics.push(format!("{key}/face/{}: native analytic support unavailable",face.id.0));continue
             };
+            let tol=face.tolerance;
+            if !tol.is_finite()||tol<0.||tol>1e-4{diagnostics.push(format!("{key}/face/{}: invalid tolerance",face.id.0));continue}
+            let tol=tol.max(1e-8);
+            if !surface.origin.is_finite(){continue}
+            let Some(native_axis)=surface.axis_z.try_normalize() else{continue};
+            let descriptor=match (&face.surface,surface.kind) {
+                (SurfaceGeometry::Plane{origin,normal},SurfaceKind::Plane)=>{
+                    let Some(n)=DVec3::from_array(normal.0).try_normalize() else{continue};
+                    if native_axis.cross(n).length()>1e-10||(surface.origin-DVec3::from_array(origin.0)).dot(n).abs()>tol{None}
+                    else{Some(json!({"kind":"plane","point":origin.0,"normal":normal.0}))}
+                }
+                (SurfaceGeometry::Cylinder{origin,axis,radius},SurfaceKind::Cylinder{radius:native_radius})=>{
+                    let Some(n)=DVec3::from_array(axis.0).try_normalize() else{continue};
+                    if native_axis.cross(n).length()>1e-10||(surface.origin-DVec3::from_array(origin.0)).cross(n).length()>tol||
+                        !radius.is_finite()||*radius<=0.||!native_radius.is_finite()||(native_radius-radius).abs()>tol{None}
+                    else{Some(json!({"kind":"cylinder","axis_point":origin.0,"axis":axis.0,"radius":radius}))}
+                }
+                _=>None,
+            };
+            let Some(surface)=descriptor else{diagnostics.push(format!("{key}/face/{}: unsupported or native support mismatch",face.id.0));continue};
             faces.push(json!({"topology_id":face.id.0,"occt_tshape_id":occt_id,"geometry_tolerance":face.tolerance,"surface":surface}));
         }
         rows.push(json!({"occurrence_key":key,"geometry_id":placed.geometry_id.0,

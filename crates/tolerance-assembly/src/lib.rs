@@ -22,6 +22,7 @@ pub mod rigid_contact;
 pub mod position_sdt;
 pub mod training;
 pub mod proposal;
+pub mod model_draft;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};

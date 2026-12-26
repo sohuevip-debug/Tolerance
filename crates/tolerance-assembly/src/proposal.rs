@@ -4,7 +4,7 @@ use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,VecDeque};
 use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
 
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub start:FaceKey,pub end:FaceKey,pub direction:[f64;3],

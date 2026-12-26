@@ -198,3 +198,10 @@ trim sidecars; reference length and model training-data identifier must be expli
   no contact forces or general SE(3) collision solver.
 - Pending: native full-solid interference, real STEP corpus, automatic
   semantic model construction and original desktop workspace.
+
+## Native B-Rep integration and no-PMI draft workflow (development only)
+- Drafton adapter is wired into [tolerance-native-integration](https://github.com/sohuevip-debug/Drafton/tree/tolerance-native-integration); Drafton main is untouched.
+- Kernel solid common-volume analysis of eligible pairs, with explicit pose/threshold/budget, failures and coverage reported. No distance or generalized collision proof.
+- Multi-target model drafting binds an explicit functional target, nominal axial path, finite contacts, supplied semantic-model score and traceable catalog suggestions. Low-score links are flagged; model scores do not select alternate paths or certify design intent.
+- Draft approval templates keep all edges unconfirmed, unresolved deviations and functional limits absent, and reviewer blank. The existing approval and stack-up evaluator remains the downstream gate.
+- Native compilation, tests, real STEP coverage and industrial model training are pending. No build or test executed for this batch.

@@ -1,0 +1,70 @@
+//! Revision-bound draft generation, not PMI reconstruction or automatic approval.
+use crate::{catalog::{self,Catalog,Context},contact::TrimInput,fit::CylinderTrimInput,proposal::{self,Target},semantic::{self,LinearRanker}};
+use serde::Deserialize;
+use serde_json::{json,Value};
+use std::collections::{BTreeSet,BTreeMap};
+use tolerance_drafton_bridge::exchange::ValidatedScene;
+
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request{
+    pub document_key:String,
+    pub targets:Vec<FunctionalTarget>,
+}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FunctionalTarget{
+    pub id:String,
+    pub source:String,
+    pub target:Target,
+    pub acceptance_limits_mm:Option<[f64;2]>,
+}
+pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,request:&Request,model:&LinearRanker,rules:&Catalog,ctx:&Context)->Result<Value,String>{
+    if request.document_key!=scene.document_key||ctx.document_key!=scene.document_key||request.targets.is_empty()||request.targets.len()>100{
+        return Err("invalid draft revision or target count".into())
+    }
+    rules.validate()?;
+    let mut ids=BTreeSet::new();
+    for t in &request.targets{
+        if t.id.trim().is_empty()||t.source.trim().is_empty()||!ids.insert(&t.id)||
+            t.acceptance_limits_mm.is_some_and(|x|!x[0].is_finite()||!x[1].is_finite()||x[0]>x[1]){
+            return Err("invalid functional target metadata or limits".into())
+        }
+    }
+    let ranked=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
+    let links:BTreeMap<_,_>=ranked.candidates.iter().filter(|r|r.candidate.relation_kind=="finite_planar_contact")
+        .map(|r|{let a=&r.candidate.a;let b=&r.candidate.b;((a.min(b),a.max(b)),r)}).collect();
+    let mut outputs=Vec::new();
+    for t in &request.targets{
+        let path=match proposal::propose(scene,planes,&t.target){
+            Ok(p)=>p,Err(e)=>{outputs.push(json!({"id":t.id,"source":t.source,"target":t.target,"status":"unresolved_path","reason":e}));continue}
+        };
+        let suggestions=catalog::suggest(&path,rules,ctx)?;
+        let mut review=Vec::new();let mut edges=Vec::new();let mut blocked=0;let mut missing=0;
+        for (e,s) in path.edges.iter().zip(&suggestions.edges){
+            let contact=e.kind=="finite_planar_contact_candidate";
+            let rank=if contact{links.get(&((&e.from).min(&e.to),(&e.from).max(&e.to))).copied()}else{None};
+            let semantic_block=contact&&rank.map_or(true,|r|r.abstained);
+            if semantic_block{blocked+=1;}
+            if s.lower_deviation_mm.is_none()||s.upper_deviation_mm.is_none(){missing+=1;}
+            let origin=match (&s.rule_id,&s.source){
+                (Some(id),Some(source))=>json!({"kind":"catalog","rule_id":id,"source":source}),
+                _=>json!({"kind":"manual","source":""}),
+            };
+            review.push(json!({"from":e.from,"to":e.to,"kind":e.kind,"nominal_mm":e.nominal_mm,
+                "semantic_score":rank.map(|r|r.raw_score),"semantic_abstained":semantic_block,"tolerance_status":s.status}));
+            edges.push(json!({"from":e.from,"to":e.to,"nominal_mm":e.nominal_mm,"confirmed":false,
+                "lower_deviation_mm":s.lower_deviation_mm,"upper_deviation_mm":s.upper_deviation_mm,"origin":origin}));
+        }
+        outputs.push(json!({"id":t.id,"source":t.source,"target":t.target,"nominal_mm":path.nominal_mm,
+            "status":if blocked>0{"semantic_review_blocked"}else{"pending_engineering_review"},
+            "semantic_blocked_edges":blocked,"missing_deviation_edges":missing,
+            "missing_functional_limits":t.acceptance_limits_mm.is_none(),"review":review,
+            "approval_template":{"document_key":scene.document_key,"catalog_id":rules.catalog_id,"catalog_revision":rules.revision,
+                "reviewer":"","direction":t.target.direction,"acceptance_limits_mm":t.acceptance_limits_mm,"edges":edges}}));
+    }
+    Ok(json!({"schema_version":1,"document_key":scene.document_key,"status":"unapproved_draft_only",
+        "score_semantics":ranked.score_semantics,"model_id":ranked.model_id,"training_data_id":ranked.training_data_id,
+        "path_policy":"deterministic_shortest_path_with_semantic_review_gate_not_model_selected_path",
+        "targets":outputs,"requires_engineering_confirmation":true}))
+}

@@ -188,3 +188,10 @@ verified only after solving. Angular tolerance must be at most 1e-7 rad; this is
 a nominal near-parallel mate model, not general skew-cylinder collision.
 No global infeasibility, optimality, force equilibrium or full-solid collision
 claim. Geometry reconstruction errors are diagnostics, not propagated bounds.
+
+## Native B-Rep integration and no-PMI draft workflow (development only)
+- Drafton adapter is wired into [tolerance-native-integration](https://github.com/sohuevip-debug/Drafton/tree/tolerance-native-integration); Drafton main is untouched.
+- Kernel solid common-volume analysis of eligible pairs, with explicit pose/threshold/budget, failures and coverage reported. No distance or generalized collision proof.
+- Multi-target model drafting binds an explicit functional target, nominal axial path, finite contacts, supplied semantic-model score and traceable catalog suggestions. Low-score links are flagged; model scores do not select alternate paths or certify design intent.
+- Draft approval templates keep all edges unconfirmed, unresolved deviations and functional limits absent, and reviewer blank. The existing approval and stack-up evaluator remains the downstream gate.
+- Native compilation, tests, real STEP coverage and industrial model training are pending. No build or test executed for this batch.
