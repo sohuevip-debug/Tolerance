@@ -12,6 +12,7 @@ A Rust-native engineering tolerance-stackup engine intended to integrate with [D
 - A bounded, cycle-free dimension relation graph with reversible edge directions.
 - An exact-geometry exchange contract with occurrence + topology witnesses, unknown-unit rejection, plane spacing and coaxial cylinder radial clearance.
 - Reproducible Monte Carlo with explicit normal, uniform, or triangular distributions, fixed seeds and Wilson confidence intervals.
+- Inverse RSS tolerance allocation with explicit process bounds, known sensitivities and a declared cost surrogate.
 - Headless CLI, fixtures and unit tests; standalone Windows/Linux CI.
 
 ## Not implemented yet

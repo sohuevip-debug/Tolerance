@@ -4,6 +4,7 @@
 //! normal distribution. Real production quality must not be inferred from B-Rep alone.
 
 pub mod monte_carlo;
+pub mod allocation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceSource {
