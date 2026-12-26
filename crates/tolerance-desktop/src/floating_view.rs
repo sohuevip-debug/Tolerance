@@ -151,6 +151,35 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
             });
         }
     }
+    if let Some(gauges)=content["multi_pin_traces"].as_array().filter(|v|!v.is_empty()){
+        ui.separator();ui.heading("Common multi-pin radial gauge");
+        ui.small("One joint pin-plate pose; no axial insertion, plate obstruction or universal manufacturing pass claim.");
+        for t in gauges{
+            let Some(gi)=t["group_index"].as_u64()else{continue};let g=&e["axis_groups"][gi as usize];
+            ui.group(|ui|{
+                ui.strong(t["id"].as_str().unwrap_or("Multi-pin gauge"));
+                let status=g["status"].as_str().unwrap_or("unresolved");
+                let color=match status{"no_joint_configuration_in_reviewed_domain"|"assembly_infeasible_in_linear_model"=>Color32::RED,
+                    "joint_configuration_witness_found"|"all_retained_configurations_conditionally_included"=>Color32::GREEN,_=>Color32::YELLOW};
+                ui.colored_label(color,status.replace('_'," "));
+                ui.label(format!("Joint maximum diametrical excess: {} · unresolved boxes {}",interval(&g["outer_max_excess_mm"]),g["unresolved_boxes"]));
+                if let Some(w)=g["joint_pass_witness"].as_array(){
+                    let pose:Vec<_>=t["gauge_column_indices"].as_array().into_iter().flatten().filter_map(|x|x.as_u64().and_then(|i|w.get(i as usize))).collect();
+                    ui.label(format!("Shared gauge witness [u mm, v mm, rad]: {}",serde_json::json!(pose)));
+                }
+                if let (Some(orig),Some(pins))=(t["original_axis_indices"].as_array(),t["gauge_axis_indices"].as_array()){
+                    for (a,b) in orig.iter().zip(pins){
+                        let (Some(ai),Some(bi))=(a.as_u64(),b.as_u64())else{continue};
+                        let q=&content["axis_positions"][ai as usize];let z=&e["axis_zones"][bi as usize]["gauge"];
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(format!("{} · pin {} mm · radial clearance {}",q["id"],z["gauge_diameter_mm"],interval(&z["outer_radial_clearance_mm"])));
+                            if let Ok(key)=serde_json::from_value::<FaceKey>(q["target"].clone()){if ui.small_button("Select hole").clicked(){*selected=Some(key);navigate=true;}}
+                        });
+                    }
+                }
+            });
+        }
+    }
     if let Some(slabs)=e["slab_zones"].as_array().filter(|v|!v.is_empty()){
         ui.separator();ui.heading("Planar orientation / form zones");
         ui.small("Floating zone width over all finite convex trim vertices; fixed-normal form is not minimum-zone flatness.");

@@ -85,10 +85,10 @@ pub struct ZoneOutput{
 }
 /// All referenced axis zones must pass on the same joint vector.
 #[derive(Clone,Debug)]
-pub struct AxisGroup{pub axis_indices:Vec<usize>}
+pub struct AxisGroup{pub axis_indices:Vec<usize>,pub gauge_only:bool}
 #[derive(Debug,Serialize)]
 pub struct GroupOutput{
-    pub axis_indices:Vec<usize>,pub outer_max_excess_mm:Option<Interval>,
+    pub axis_indices:Vec<usize>,pub gauge_only:bool,pub outer_max_excess_mm:Option<Interval>,
     pub excluded_boxes:usize,pub included_boxes:usize,pub unresolved_boxes:usize,
     pub joint_pass_witness:Option<Vec<f64>>,pub joint_pass_witness_excess_mm:Option<Interval>,
     pub joint_fail_witness:Option<Vec<f64>>,pub joint_fail_witness_excess_mm:Option<Interval>,
@@ -230,7 +230,17 @@ fn group_excess(q:&AxisGroup,zones:&[AxisZone],b:&[Interval])->Result<Interval,S
     for &i in &q.axis_indices{
         let z=&zones[i];let dia=diameter(z,b)?;
         let mut v=subtract(dia,Interval(z.diameter_limit_mm,z.diameter_limit_mm));
-        if let Some(m)=&z.material{
+        if q.gauge_only{
+            let g=z.gauge.as_ref().ok_or("gauge group requires a gauge each member")?;
+            let m=z.material.as_ref().ok_or("gauge group requires physical size model")?;
+            let size=projection(&m.size.coefficients,b,m.size.nominal);
+            let clearance=gauge_clearance(z,g,b,dia)?;
+            let excess=scale(clearance,-2.);
+            // A tiny positive numeric floor excludes nonphysical diameters.
+            // Drawing-size compliance is deliberately not the gauge verdict.
+            let physical=subtract(Interval(1e-12,1e-12),size);
+            v=Interval(excess.0.max(physical.0),excess.1.max(physical.1));
+        }else if let Some(m)=&z.material{
             let (size,_,margin)=material_projection(z,m,b,dia)?;
             let low=subtract(Interval(m.size_limits_mm.0,m.size_limits_mm.0),size);
             let high=subtract(size,Interval(m.size_limits_mm.1,m.size_limits_mm.1));
@@ -303,7 +313,7 @@ pub fn evaluate_with_boundaries(bounds:&[Interval],rows:&[Constraint],probes:&[P
         required_gauges.iter().collect::<std::collections::BTreeSet<_>>().len()!=required_gauges.len(){return Err("invalid required datum boundary indices".into())}
     let n=bounds.len();let m=rows.len();let k=probes.len();let z=zones.len();let f=slabs.len();
     let group_members=groups.iter().fold(0usize,|a,g|a.saturating_add(g.axis_indices.len()));
-    if groups.len()>8||group_members>64||groups.iter().any(|g|g.axis_indices.len()<2||g.axis_indices.iter().any(|&i|i>=z)||g.axis_indices.iter().collect::<std::collections::BTreeSet<_>>().len()!=g.axis_indices.len()){return Err("invalid joint axis group indices or budget".into())}
+    if groups.len()>8||group_members>64||groups.iter().any(|g|g.axis_indices.len()<2||g.axis_indices.iter().any(|&i|i>=z||g.gauge_only&&zones[i].gauge.is_none())||g.axis_indices.iter().collect::<std::collections::BTreeSet<_>>().len()!=g.axis_indices.len()){return Err("invalid joint axis group indices or budget".into())}
     let pairs=slabs.iter().fold(0usize,|a,q|a.saturating_add(q.differences.len()));
     if n>192||m>256||(k+z+f==0&&m==0)||k+4*z>64||z>16||f>16||pairs>4096||p.max_nodes==0||p.max_nodes>8192||p.max_depth==0||p.max_depth>64||
         p.contraction_passes==0||p.contraction_passes>8||!p.relative_box_width.is_finite()||
@@ -328,7 +338,7 @@ pub fn evaluate_with_boundaries(bounds:&[Interval],rows:&[Constraint],probes:&[P
             nominal_mm:q.nominal,outer_bounds_mm:None,witnessed_values_mm:None,observed_min_witness:None,observed_max_witness:None,limits_mm:q.limits,outer_bounds_within_limits:None,witnessed_violation:false}).collect(),axis_zones:zones.iter().map(|q|ZoneOutput{diameter_limit_mm:q.diameter_limit_mm,outer_diameter_mm:None,strongest_witness_diameter_mm:None,strongest_witness:None,outer_bounds_within_limit:None,witnessed_violation:false,material:q.material.as_ref().map(|m|MaterialOutput{
             size_limits_mm:m.size_limits_mm,bonus_from_lower:m.bonus_from_lower,outer_size_mm:None,outer_bonus_mm:None,outer_margin_mm:None,
             outer_joint_within_limits:None,witnessed_size_violation:false,witnessed_zone_violation:false,size_violation_witness:None,
-            strongest_margin_witness_mm:None,strongest_margin_witness:None,strongest_margin_witness_size_mm:None,strongest_margin_witness_bonus_mm:None,strongest_margin_witness_diameter_mm:None}),gauge:q.gauge.as_ref().map(|g|GaugeOutput{gauge_diameter_mm:g.diameter_mm,internal_target:g.internal_target,outer_radial_clearance_mm:None,outer_clearance_nonnegative:None,passing_witness:None,passing_witness_clearance_mm:None,interference_witness:None,interference_witness_clearance_mm:None,status:"unresolved"})}).collect(),slab_zones:slabs.iter().map(|q|SlabOutput{width_limit_mm:q.width_limit_mm,outer_width_mm:None,strongest_witness_width_mm:None,strongest_witness:None,governing_pair_index:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect(),axis_groups:groups.iter().map(|g|GroupOutput{axis_indices:g.axis_indices.clone(),outer_max_excess_mm:None,excluded_boxes:0,included_boxes:0,unresolved_boxes:0,joint_pass_witness:None,joint_pass_witness_excess_mm:None,joint_fail_witness:None,joint_fail_witness_excess_mm:None,status:"unresolved"}).collect(),required_gauge_indices:required_gauges.to_vec(),boundary_excluded_boxes:0,boundary_unresolved_retained_boxes:0};
+            strongest_margin_witness_mm:None,strongest_margin_witness:None,strongest_margin_witness_size_mm:None,strongest_margin_witness_bonus_mm:None,strongest_margin_witness_diameter_mm:None}),gauge:q.gauge.as_ref().map(|g|GaugeOutput{gauge_diameter_mm:g.diameter_mm,internal_target:g.internal_target,outer_radial_clearance_mm:None,outer_clearance_nonnegative:None,passing_witness:None,passing_witness_clearance_mm:None,interference_witness:None,interference_witness_clearance_mm:None,status:"unresolved"})}).collect(),slab_zones:slabs.iter().map(|q|SlabOutput{width_limit_mm:q.width_limit_mm,outer_width_mm:None,strongest_witness_width_mm:None,strongest_witness:None,governing_pair_index:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect(),axis_groups:groups.iter().map(|g|GroupOutput{axis_indices:g.axis_indices.clone(),gauge_only:g.gauge_only,outer_max_excess_mm:None,excluded_boxes:0,included_boxes:0,unresolved_boxes:0,joint_pass_witness:None,joint_pass_witness_excess_mm:None,joint_fail_witness:None,joint_fail_witness_excess_mm:None,status:"unresolved"}).collect(),required_gauge_indices:required_gauges.to_vec(),boundary_excluded_boxes:0,boundary_unresolved_retained_boxes:0};
     let retain=|b:&[Interval],r:&mut Report|->Result<(),String>{
         let (excluded,full)=boundary_state(zones,required_gauges,b)?;
         if excluded{r.boundary_excluded_boxes+=1;r.discarded_infeasible_boxes+=1;return Ok(())}

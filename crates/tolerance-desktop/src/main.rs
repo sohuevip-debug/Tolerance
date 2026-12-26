@@ -344,6 +344,18 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["multi_pin_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft multi-pin functional gauges",|ui|{
+                    ui.small("One common radial gauge pose. Review all member diameters and bounds; no physical insertion claim.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit {}",candidate["id"].as_str().unwrap_or("multi-pin candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["axis_positions"]=candidate["axis_positions"].clone();
+                            draft["multi_pin_gauges"]=candidate["multi_pin_gauges"].clone();
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-multi-pin-draft.json".into();
+                        }
+                    }
+                });
+            }
             if let Some(candidates)=content["composite_pattern_candidates"].as_array().filter(|v|!v.is_empty()){
                 ui.collapsing("Draft composite hole patterns",|ui|{
                     ui.small("Confirmed mate groups are candidates only. Validate parallel axes, unique members, upper/lower limits and common pose bounds.");

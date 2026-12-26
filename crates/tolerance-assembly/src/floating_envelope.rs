@@ -140,12 +140,24 @@ pub struct DatumFrameTrace{
     pub id:String,pub frame_columns:[usize;6],pub stage_row_indices:Vec<Vec<usize>>,
     pub stage_boundary_indices:Vec<Option<usize>>,pub cumulative_potential_rank:Vec<usize>,
 }
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MultiPinGauge{
+    pub id:String,pub source:String,pub confirmed:bool,pub axis_position_ids:Vec<String>,
+    pub pivot_world_mm:V,pub shared_translation_uv_mm:[be::Interval;2],pub shared_rotation_rad:be::Interval,
+}
+#[derive(Debug,Serialize)]
+pub struct MultiPinTrace{
+    pub id:String,pub original_axis_indices:Vec<usize>,pub gauge_axis_indices:Vec<usize>,pub group_index:usize,
+    pub common_basis_world:[V;2],pub rotation_axis_world:V,pub gauge_column_indices:[usize;3],
+    pub gauge_coefficients_mm_per_unit:Vec<[[Vec<f64>;2];2]>,
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,
     pub body_bounds:Vec<BodyBounds>,pub bands:Vec<Band>,pub variables:Vec<Variable>,
-    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,#[serde(default)]pub datum_frames:Vec<DatumFramePolicy>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,#[serde(default)]pub datum_frames:Vec<DatumFramePolicy>,#[serde(default)]pub multi_pin_gauges:Vec<MultiPinGauge>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
 }
 #[derive(Debug,Serialize)]
 pub struct Report<'a>{
@@ -159,6 +171,7 @@ pub struct Report<'a>{
     pub planar_slabs:&'a [PlanarSlab],pub slab_traces:Vec<SlabTrace>,
     pub composite_patterns:&'a [CompositePattern],pub pattern_traces:Vec<PatternTrace>,
     pub datum_frames:&'a [DatumFramePolicy],pub datum_frame_traces:Vec<DatumFrameTrace>,
+    pub multi_pin_gauges:&'a [MultiPinGauge],pub multi_pin_traces:Vec<MultiPinTrace>,
     pub envelope:be::Report,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
@@ -173,12 +186,12 @@ fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:
     }Ok(())
 }
 pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario)->Result<Report<'a>,String>{
-    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty()&&s.datum_frames.is_empty())||s.datum_frames.len()>4||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
+    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty()&&s.datum_frames.is_empty())||s.datum_frames.len()>4||s.multi_pin_gauges.len()>4||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
         return Err("missing reviewed bounded linear assembly model".into())
     }
     let system=mobility::system(scene,planes,cylinders,&s.mobility)?;
-    let d=system.free_occurrences.len()*6;let base_n=d+s.variables.len();let datum_start=base_n+3*s.composite_patterns.len();let n=datum_start+6*s.datum_frames.len();
+    let d=system.free_occurrences.len()*6;let base_n=d+s.variables.len();let datum_start=base_n+3*s.composite_patterns.len();let pin_start=datum_start+6*s.datum_frames.len();let n=pin_start+3*s.multi_pin_gauges.len();
     if n>192||system.rows.len()>256{return Err("bounded assembly model exceeds 192 variables or 256 mate rows".into())}
     let len=system.reference_length_mm;
     let bodies:BTreeMap<_,_>=system.free_occurrences.iter().enumerate().map(|(i,k)|(k.as_str(),i)).collect();
@@ -214,6 +227,12 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
             return Err("invalid reviewed ordered datum frame".into())
         }
         domain.extend(f.translation_at_reference_mm.map(|b|be::Interval(b.0/len,b.1/len)));domain.extend_from_slice(&f.rotation_rad);
+    }
+    for g in &s.multi_pin_gauges{
+        if !g.confirmed||!evidence(&g.id)||!evidence(&g.source)||!finite(g.pivot_world_mm)||!(2..=8).contains(&g.axis_position_ids.len())||
+            g.shared_translation_uv_mm.iter().any(|&b|!interval(b))||!interval(g.shared_rotation_rad)||
+            g.shared_rotation_rad.0.abs().max(g.shared_rotation_rad.1.abs())>s.max_linear_rotation_rad{return Err("invalid reviewed common multi-pin pose".into())}
+        domain.extend_from_slice(&g.shared_translation_uv_mm);domain.push(g.shared_rotation_rad);
     }
     let bands:BTreeMap<_,_>=s.bands.iter().map(|b|(b.row_id.as_str(),b)).collect();
     if bands.len()!=s.bands.len()||bands.len()!=system.rows.len(){return Err("exactly one reviewed band per mate row required".into())}
@@ -551,9 +570,59 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
                 upper.push(i);lower.push(zones.len());zones.push(z);
             }
             let mut joint=upper.clone();joint.extend_from_slice(&lower);
-            let group_index=groups.len();groups.push(be::AxisGroup{axis_indices:joint});
+            let group_index=groups.len();groups.push(be::AxisGroup{axis_indices:joint,gauge_only:false});
             pattern_traces.push(PatternTrace{id:p.id.clone(),upper_axis_indices:upper,lower_axis_indices:lower,
                 common_basis_world:[u,v],rotation_axis_world:axis,gauge_column_indices:gauge,lower_coefficients_mm_per_unit:coefficients,group_index});
+        }
+    }
+    let mut multi_pin_traces=Vec::new();
+    if !s.multi_pin_gauges.is_empty(){
+        let (validated,_)=crate::fit::validated_bands(scene,cylinders)?;
+        let by_key:BTreeMap<_,_>=validated.iter().map(|b|(&b.p.face,b)).collect();
+        let by_id:BTreeMap<_,_>=s.axis_positions.iter().enumerate().map(|(i,a)|(a.id.as_str(),i)).collect();
+        for (gi,g) in s.multi_pin_gauges.iter().enumerate(){
+            if !ids.insert(&g.id){return Err("duplicate multi-pin gauge id".into())}
+            let first=*by_id.get(g.axis_position_ids[0].as_str()).ok_or("unknown gauge axis")?;
+            let q0=&s.axis_positions[first];
+            let ref0=by_key.get(&q0.reference).ok_or("missing multi-pin reference")?;
+            let axis=ref0.c.axis_direction;let (u,v)=contact::basis(axis).ok_or("invalid gauge plate basis")?;
+            let columns=[pin_start+3*gi,pin_start+3*gi+1,pin_start+3*gi+2];
+            let mut members=Vec::new();let mut added=Vec::new();let mut traces=Vec::new();
+            let mut seen_targets=BTreeSet::new();let mut seen_references=BTreeSet::new();let mut centers=Vec::<(V,f64)>::new();
+            let mut target_centers=Vec::<V>::new();
+            for id in &g.axis_position_ids{
+                let i=*by_id.get(id.as_str()).ok_or("unknown gauge axis")?;
+                let q=&s.axis_positions[i];
+                let t=by_key.get(&q.target).ok_or("missing pin target")?;
+                let r=by_key.get(&q.reference).ok_or("missing pin reference")?;
+                let mut z=zones[i].clone();
+                let pin=z.gauge.as_ref().ok_or("multi-pin member needs reviewed virtual pin gauge")?;
+                if !pin.internal_target||q.target.occurrence_key!=q0.target.occurrence_key||q.reference.occurrence_key!=q0.reference.occurrence_key||
+                    q.datum_frame_id!=q0.datum_frame_id||!seen_targets.insert(&q.target)||!seen_references.insert(&q.reference)||
+                    norm(mobility::cross(axis,t.c.axis_direction))>1e-10||norm(mobility::cross(axis,r.c.axis_direction))>1e-10{
+                    return Err("multi-pin gauge needs unique parallel internal features and one reference occurrence/frame".into())
+                }
+                for &(c,diameter) in &centers{
+                    if norm(mobility::cross(sub(c,r.c.axis_point_mm),axis))<=(diameter+pin.diameter_mm)*0.5{
+                        return Err("nominal parallel pins overlap or touch; no valid distinct plate gauge".into())
+                    }
+                }
+                if target_centers.iter().any(|&c|norm(mobility::cross(sub(c,t.c.axis_point_mm),axis))<=1e-5){return Err("duplicate target hole axis".into())}
+                centers.push((r.c.axis_point_mm,pin.diameter_mm));target_centers.push(t.c.axis_point_mm);
+                let trace=&axis_traces[i];
+                for j in 0..2{
+                    let arm=sub(trace.reference_axis_points_mm[j],g.pivot_world_mm);let motion=mobility::cross(axis,arm);
+                    for k in 0..2{
+                        let dir=trace.radial_basis_world[k];let c=&mut z.stations[j][k].coefficients;
+                        c[columns[0]]=-dot(u,dir);c[columns[1]]=-dot(v,dir);c[columns[2]]=-dot(motion,dir);
+                    }
+                }
+                traces.push(std::array::from_fn(|j|std::array::from_fn(|k|z.stations[j][k].coefficients.clone())));
+                members.push(i);added.push(zones.len());zones.push(z);
+            }
+            let group_index=groups.len();groups.push(be::AxisGroup{axis_indices:added.clone(),gauge_only:true});
+            multi_pin_traces.push(MultiPinTrace{id:g.id.clone(),original_axis_indices:members,gauge_axis_indices:added,
+                group_index,common_basis_world:[u,v],rotation_axis_world:axis,gauge_column_indices:columns,gauge_coefficients_mm_per_unit:traces});
         }
     }
     let datum_offset=zones.len();let required:Vec<_>=(datum_offset..datum_offset+datum_zones.len()).collect();zones.extend(datum_zones);
@@ -564,7 +633,7 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,envelope,
+        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,multi_pin_gauges:&s.multi_pin_gauges,multi_pin_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a composite plate gauge. Ordered datum stages are simultaneous ideal locator bands and radial containment constraints; reported rank is potential, not locked DOF or standards-priority seating. LMB is an inverse ideal containment model, not a physical LMB gauge. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a physical composite plate gauge. Multi-pin groups check one shared ideal transverse pin pose only; drawing-size acceptance, insertion path and full plate/body obstruction are separate. Ordered datum stages are simultaneous ideal locator bands and radial containment constraints; reported rank is potential, not locked DOF or standards-priority seating. LMB is an inverse ideal containment model, not a physical LMB gauge. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }
