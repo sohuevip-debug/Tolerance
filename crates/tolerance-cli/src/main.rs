@@ -3,7 +3,7 @@ mod drafton_run;
 use tolerance_core::{analyze, Deviation, DimensionTerm, EvidenceSource, Stackup};
 
 fn usage() -> &'static str {
-    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json> | --suggest-tolerances <trim.json> <target.json> <catalog.json> <context.json> | --approved-stackup <trim.json> <target.json> <catalog.json> <context.json> <approval.json> | --sdt <scenario.json>] | tolerance --semantic-train <dataset.json> | tolerance --inspect-export <exchange.json> <trim.json> | tolerance --drafton-step <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
+    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json> | --suggest-tolerances <trim.json> <target.json> <catalog.json> <context.json> | --approved-stackup <trim.json> <target.json> <catalog.json> <context.json> <approval.json> | --sdt <scenario.json> | --datum-candidates <trim.json> <cylinders.json> | --constraint-system <scenario.json> <trim.json> <cylinders.json> | --mate-sdt <scenario.json> <trim.json> <cylinders.json>] | tolerance --semantic-train <dataset.json> | tolerance --inspect-export <exchange.json> <trim.json> | tolerance --drafton-step <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
 }
 fn read_csv(path: &str, limits: Option<(f64,f64)>) -> Result<Stackup,String> {
     let data=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -36,7 +36,7 @@ fn example()->Stackup{
                    t("B",40.0,0.08,-1.0),t("C",29.5,0.05,-1.0)]}
 }
 fn brep_mode(args:&[String])->Result<(),String>{
-    use tolerance_assembly::{axial,relations,contact,proposal,radial,fit,mobility,semantic,catalog,approval,spatial};
+    use tolerance_assembly::{axial,relations,contact,proposal,radial,fit,mobility,semantic,catalog,approval,spatial,mate_sdt,datum_candidates};
     use tolerance_drafton_bridge::exchange::Exchange;
     let read=|p:&str|fs::read_to_string(p).map_err(|e|e.to_string());
     let raw:Exchange=serde_json::from_str(&read(&args[1])?).map_err(|e|e.to_string())?;
@@ -46,6 +46,23 @@ fn brep_mode(args:&[String])->Result<(),String>{
     if args.len()==2 {
         let report=relations::discover(&scene,relations::SearchOptions::default()).map_err(|e|e.to_string())?;
         println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+    } else if args.len()==5 && args[2]=="--datum-candidates" {
+        let planes:contact::TrimInput=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+        let cylinders:fit::CylinderTrimInput=serde_json::from_str(&read(&args[4])?).map_err(|e|e.to_string())?;
+        let report=datum_candidates::discover(&scene,&planes,&cylinders)?;
+        println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+    } else if args.len()==6 && (args[2]=="--constraint-system" || args[2]=="--mate-sdt") {
+        let planes:contact::TrimInput=serde_json::from_str(&read(&args[4])?).map_err(|e|e.to_string())?;
+        let cylinders:fit::CylinderTrimInput=serde_json::from_str(&read(&args[5])?).map_err(|e|e.to_string())?;
+        if args[2]=="--constraint-system" {
+            let scenario:mobility::MobilityScenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+            let report=mobility::system(&scene,&planes,&cylinders,&scenario)?;
+            println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+        } else {
+            let scenario:mate_sdt::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+            let report=mate_sdt::evaluate(&scene,&planes,&cylinders,scenario)?;
+            println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+        }
     } else if args.len()==4 && args[2]=="--sdt" {
         let scenario:spatial::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
         let report=spatial::evaluate(&scene,&scenario)?;

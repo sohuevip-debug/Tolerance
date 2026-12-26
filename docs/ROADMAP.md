@@ -115,3 +115,20 @@ trim sidecars; reference length and model training-data identifier must be expli
   The scenario supplies pivots and per-endpoint influence coefficients; no
   automatic mate-constrained SDT/assembly solution, evolving axes or collision.
   --sdt exercises synthetic 3D spatial geometry and two projected outputs.
+
+## Datum/target candidates and constraint-driven SDT
+- P3/P4: finite verified planar contact and full-band fit candidates provide
+  datum face/axis hypotheses with matched face IDs. Bounded two-part axial
+  span suggestions select opposing parallel supports behind mating surfaces;
+  endpoint trim and functional intent not established. Candidate ordering uses
+  contact overlap, not calibrated semantic confidence.
+- P7: expose the same confirmed ideal bilateral mate Jacobian used by mobility,
+  with stable row IDs tied to ordered mate list, reference direction, anchor
+  and RHS unit. Explicit process error variables specify row perturbations;
+  all unassigned rows require an explicit ideal-zero assumption. Solve A X=B
+  with numerical rank parity and residual checks, reject inconsistent redundant
+  errors, test output observability against constraint nullspace and refuse
+  uncontrolled measurements. Auto-generate endpoint SDT coefficients and reuse
+  the correlated statistical solver. Gauge-fixed sensitivities only; remaining
+  free motion is not bounded. Native cylindrical extraction, non-linear contact
+  and GD&T standard semantics are still pending.

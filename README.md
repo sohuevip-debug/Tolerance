@@ -77,3 +77,18 @@ SDT scenario with explicit world-space pivots, twists, marginal and joint
 statistics under an explicit correlated Gaussian model. The example is synthetic.
 Neither workflow infers design PMI, contact compliance, measured process
 distributions, full 3D collision or production quality from nominal geometry.
+
+## Geometry-derived datum hypotheses and ideal mate sensitivity
+```sh
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --datum-candidates examples/assembly.trim.json examples/assembly.cylinders.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --constraint-system examples/assembly.mobility.json examples/assembly.trim.json examples/assembly.cylinders.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --mate-sdt examples/assembly.mate-sdt.json examples/assembly.trim.json examples/assembly.cylinders.json
+```
+Datum hypotheses and axial span suggestions require engineering confirmation.
+Export constraint rows before assigning error channels: row IDs refer to the
+ordered confirmed mate list and oriented basis (translation RHS mm, rotation
+RHS rad). The solver generates first-order observable measurement coefficients,
+rejecting incompatible redundant inputs and measurements affected by uncontrolled
+DOF. The example is synthetic and assumes ideal bilateral mates, not clearance,
+compliance, collision or finite-motion simulation. The upstream Drafton native
+adapter remains an unverified integration task.

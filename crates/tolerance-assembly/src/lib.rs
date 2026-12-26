@@ -11,6 +11,8 @@ pub mod semantic;
 pub mod catalog;
 pub mod approval;
 pub mod spatial;
+pub mod mate_sdt;
+pub mod datum_candidates;
 pub mod training;
 pub mod proposal;
 
