@@ -1,0 +1,58 @@
+//! First-order cylindrical axis-position zone, with explicitly reviewed
+//! nominal target/reference axes and segment stations. No PMI inference.
+use serde::{Deserialize,Serialize};
+use tolerance_core::{sdt,zone_sdt};
+use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
+use crate::relations::{dot,norm,sub};
+use crate::mobility::cross;
+type V=[f64;3];
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario{
+    pub document_key:String,pub reviewer:String,pub source:String,pub target:FaceKey,pub reference:FaceKey,
+    pub target_stations_mm:[f64;2],pub diameter_limit_mm:f64,pub variables:Vec<sdt::Variable>,
+    pub effects:Vec<sdt::Effect>,pub max_linear_rotation_rad:f64,
+}
+#[derive(Debug,Serialize)]
+pub struct Report{
+    pub document_key:String,pub reviewer:String,pub source:String,pub target:FaceKey,pub reference:FaceKey,
+    pub target_stations_mm:[f64;2],pub projected_directions:[V;2],pub endpoint_radial_upper_mm:[f64;2],
+    pub worst_zone_diameter_mm:f64,pub diameter_limit_mm:f64,pub worst_case_pass:bool,pub sdt:sdt::Report,pub status:&'static str,
+}
+pub fn evaluate(scene:&ValidatedScene,s:Scenario)->Result<Report,String>{
+    if scene.document_key!=s.document_key||s.reviewer.trim().is_empty()||s.source.trim().is_empty()||
+        s.target==s.reference||s.target_stations_mm.iter().any(|x|!x.is_finite()||x.abs()>1e12)||
+        s.target_stations_mm[0]>=s.target_stations_mm[1]||!s.diameter_limit_mm.is_finite()||s.diameter_limit_mm<0.{
+        return Err("invalid or stale reviewed axis-zone scenario".into())
+    }
+    let cylinder=|key:&FaceKey|{
+        let face=scene.faces.iter().find(|f|&f.key==key).ok_or("unknown cylinder face")?;
+        match &face.surface{AnalyticSurface::Cylinder(q)=>Ok(q),_=>Err("axis position requires exact analytic cylinders")}
+    };
+    let a=cylinder(&s.reference)?;let b=cylinder(&s.target)?;
+    let n=a.axis_direction;
+    let seed=if n[0].abs()<=0.8{[1.,0.,0.]}else{[0.,1.,0.]};
+    let u=cross(seed,n);let len=norm(u);if !len.is_finite()||len<1e-14{return Err("invalid reference axis".into())}
+    let u=u.map(|x|x/len);let v=cross(n,u);
+    let mut measurements=Vec::new();
+    for (i,station) in s.target_stations_mm.iter().enumerate(){
+        let p:V=std::array::from_fn(|j|b.axis_point_mm[j]+station*b.axis_direction[j]);
+        let longitudinal=dot(sub(p,a.axis_point_mm),n);
+        let q=std::array::from_fn(|j|a.axis_point_mm[j]+longitudinal*n[j]);
+        for (k,direction) in [u,v].into_iter().enumerate(){
+            measurements.push(sdt::Measurement{id:format!("endpoint-{i}-radial-{k}"),point_a_mm:q,point_b_mm:p,
+                direction,effects:s.effects.clone(),limits_mm:None});
+        }
+    }
+    let bounds:Vec<_>=s.variables.iter().map(|v|(v.lower,v.upper)).collect();
+    let model=sdt::Scenario{variables:s.variables,measurements,gaussian:None,max_linear_rotation_rad:s.max_linear_rotation_rad};
+    let report=sdt::evaluate(&model)?;
+    let eval=|i:usize|zone_sdt::radial([report.outputs[i].nominal_mm,report.outputs[i+1].nominal_mm],
+        [&report.jacobian_mm_per_unit[i],&report.jacobian_mm_per_unit[i+1]],&bounds);
+    let endpoints=[eval(0)?,eval(2)?];let diameter=2.*endpoints[0].max(endpoints[1]);
+    if !diameter.is_finite(){return Err("axis zone diameter overflow".into())}
+    Ok(Report{document_key:s.document_key,reviewer:s.reviewer,source:s.source,target:s.target,reference:s.reference,
+        target_stations_mm:s.target_stations_mm,projected_directions:[u,v],endpoint_radial_upper_mm:endpoints,
+        worst_zone_diameter_mm:diameter,diameter_limit_mm:s.diameter_limit_mm,worst_case_pass:diameter<=s.diameter_limit_mm,sdt:report,
+        status:"first_order_nominal_reference_axis_segment_zone_explicit_stations_no_trim_or_standard_certification"})
+}

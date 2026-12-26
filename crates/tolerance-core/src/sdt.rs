@@ -16,7 +16,7 @@ pub struct Variable{
 #[derive(Clone,Copy,Debug,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum Endpoint{A,B}
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Effect{
     pub variable_id:String,pub endpoint:Endpoint,pub pivot_mm:V,
