@@ -1,0 +1,29 @@
+{
+  "catalog_id": "synthetic-demo-not-standard",
+  "revision": "1",
+  "units": "mm",
+  "rules": [
+    {
+      "id": "demo-0-10",
+      "source": "Synthetic regression only; not ISO/GB/ASME",
+      "process": "milling",
+      "material": "steel",
+      "grade": "demo",
+      "min_mm": 0,
+      "max_mm": 10,
+      "lower_mm": -0.05,
+      "upper_mm": 0.07
+    },
+    {
+      "id": "demo-10-30",
+      "source": "Synthetic regression only; not ISO/GB/ASME",
+      "process": "milling",
+      "material": "steel",
+      "grade": "demo",
+      "min_mm": 10,
+      "max_mm": 30,
+      "lower_mm": -0.1,
+      "upper_mm": 0.15
+    }
+  ]
+}

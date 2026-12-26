@@ -1,0 +1,17 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "occurrences": [
+    {
+      "occurrence_key": "A",
+      "process": "milling",
+      "material": "steel",
+      "grade": "demo"
+    },
+    {
+      "occurrence_key": "B",
+      "process": "milling",
+      "material": "steel",
+      "grade": "demo"
+    }
+  ]
+}
