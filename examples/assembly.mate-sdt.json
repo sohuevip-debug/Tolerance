@@ -1,0 +1,150 @@
+{
+  "mobility": {
+    "document_key": "synthetic-assembly-1",
+    "fixed_occurrences": [
+      "A"
+    ],
+    "reference_origin_mm": [
+      0,
+      0,
+      10
+    ],
+    "reference_length_mm": 10,
+    "mates": [
+      {
+        "a": {
+          "occurrence_key": "A",
+          "geometry_id": 1,
+          "topology_id": 2
+        },
+        "b": {
+          "occurrence_key": "B",
+          "geometry_id": 2,
+          "topology_id": 1
+        },
+        "kind": "ideal_planar",
+        "confirmed_ideal_bilateral": true
+      },
+      {
+        "a": {
+          "occurrence_key": "A",
+          "geometry_id": 1,
+          "topology_id": 3
+        },
+        "b": {
+          "occurrence_key": "B",
+          "geometry_id": 2,
+          "topology_id": 3
+        },
+        "kind": "ideal_cylindrical",
+        "confirmed_ideal_bilateral": true
+      }
+    ]
+  },
+  "reviewer": "Synthetic example reviewer",
+  "unassigned_rows_are_ideal": true,
+  "inputs": [
+    {
+      "variable": {
+        "id": "axial-seat",
+        "unit": "mm",
+        "source": "synthetic declared mate perturbation",
+        "lower": -0.05,
+        "upper": 0.07
+      },
+      "channels": [
+        {
+          "row_id": "mate-0:normal_translation",
+          "rhs_unit": "mm",
+          "coefficient_per_unit": 1
+        }
+      ]
+    },
+    {
+      "variable": {
+        "id": "radial-y",
+        "unit": "mm",
+        "source": "synthetic declared mate perturbation",
+        "lower": -0.1,
+        "upper": 0.1
+      },
+      "channels": [
+        {
+          "row_id": "mate-1:u_translation",
+          "rhs_unit": "mm",
+          "coefficient_per_unit": 1
+        }
+      ]
+    }
+  ],
+  "measurements": [
+    {
+      "id": "axial-span",
+      "a": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 1
+      },
+      "b": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 2
+      },
+      "confirmed": true,
+      "point_a_mm": [
+        0,
+        0,
+        0
+      ],
+      "point_b_mm": [
+        0,
+        0,
+        30
+      ],
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "limits_mm": [
+        29.9,
+        30.1
+      ]
+    },
+    {
+      "id": "axis-y",
+      "a": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 1
+      },
+      "b": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 2
+      },
+      "confirmed": true,
+      "point_a_mm": [
+        0,
+        0,
+        0
+      ],
+      "point_b_mm": [
+        0,
+        0,
+        30
+      ],
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "limits_mm": [
+        -0.12,
+        0.12
+      ]
+    }
+  ],
+  "gaussian": null,
+  "max_linear_rotation_rad": 0.01
+}
