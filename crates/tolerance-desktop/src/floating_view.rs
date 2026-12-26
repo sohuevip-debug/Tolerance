@@ -69,6 +69,18 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
                 else if o["outer_bounds_within_limit"].as_bool()==Some(true){
                     ui.colored_label(Color32::GREEN,if e["feasible_midpoints"].as_u64().unwrap_or(0)>0||e["fully_feasible_boxes"].as_u64().unwrap_or(0)>0{"Envelope in zone"}else{"Conditional inclusion"});
                 }else{ui.colored_label(Color32::YELLOW,"Zone verdict unresolved");}
+                if let Some(g)=o.get("gauge").filter(|v|!v.is_null()){
+                    let trace=&content["axis_traces"][i]["gauge_trace"];
+                    ui.separator();ui.strong("Virtual condition / radial gauge");
+                    ui.label(format!("{} · theoretical VC {} mm · used gauge {} mm",trace["kind"],trace["virtual_condition_mm"],g["gauge_diameter_mm"]));
+                    ui.label(format!("Radial clearance envelope: {}",interval(&g["outer_radial_clearance_mm"])));
+                    let status=g["status"].as_str().unwrap_or("unresolved");
+                    let color=if status=="all_retained_configurations_radially_interfere"||status=="radial_interference_witness_found"{Color32::RED}
+                        else if status=="conditional_radial_clearance_nonnegative"||status=="radial_pass_witness_found"{Color32::GREEN}else{Color32::YELLOW};
+                    ui.colored_label(color,status.replace('_'," "));
+                    ui.label(format!("Pass witness {} · interference witness {}",interval(&g["passing_witness_clearance_mm"]),interval(&g["interference_witness_clearance_mm"])));
+                    ui.small("Radial-only ideal-cylinder model. Size acceptance is independent; no axial insertion result.");
+                }
                 ui.horizontal(|ui|{
                     for (name,label) in [("target","Select target cylinder"),("reference","Select reference cylinder")]{
                         if let Ok(key)=serde_json::from_value::<FaceKey>(q[name].clone()){

@@ -43,7 +43,17 @@ pub struct Affine{pub coefficients:Vec<f64>,pub nominal:f64}
 /// Two stations, each with two perpendicular radial components. The
 /// maximum station norm bounds the full affine axis segment.
 #[derive(Clone,Debug)]
-pub struct AxisZone{pub stations:[[Affine;2];2],pub diameter_limit_mm:f64,pub material:Option<AxisMaterial>}
+pub struct AxisZone{pub stations:[[Affine;2];2],pub diameter_limit_mm:f64,pub material:Option<AxisMaterial>,pub gauge:Option<AxisGauge>}
+/// Ideal transverse cylindrical gauge over the reviewed axis segment.
+#[derive(Clone,Debug)]
+pub struct AxisGauge{pub diameter_mm:f64,pub internal_target:bool}
+#[derive(Debug,Serialize)]
+pub struct GaugeOutput{
+    pub gauge_diameter_mm:f64,pub internal_target:bool,pub outer_radial_clearance_mm:Option<Interval>,
+    pub outer_clearance_nonnegative:Option<bool>,pub passing_witness:Option<Vec<f64>>,pub passing_witness_clearance_mm:Option<Interval>,
+    pub interference_witness:Option<Vec<f64>>,pub interference_witness_clearance_mm:Option<Interval>,
+    pub status:&'static str,
+}
 /// Affine feature diameter and explicit material-condition allowance policy.
 #[derive(Clone,Debug)]
 pub struct AxisMaterial{pub size:Affine,pub size_limits_mm:Interval,pub bonus_from_lower:bool}
@@ -71,7 +81,7 @@ pub struct ZoneOutput{
     pub diameter_limit_mm:f64,pub outer_diameter_mm:Option<Interval>,
     pub strongest_witness_diameter_mm:Option<Interval>,
     pub strongest_witness:Option<Vec<f64>>,
-    pub outer_bounds_within_limit:Option<bool>,pub witnessed_violation:bool,pub material:Option<MaterialOutput>,
+    pub outer_bounds_within_limit:Option<bool>,pub witnessed_violation:bool,pub material:Option<MaterialOutput>,pub gauge:Option<GaugeOutput>,
 }
 /// All referenced axis zones must pass on the same joint vector.
 #[derive(Clone,Debug)]
@@ -153,6 +163,29 @@ fn material_witness(q:&AxisZone,m:&AxisMaterial,o:&mut MaterialOutput,points:&[I
     }
     Ok(())
 }
+fn gauge_clearance(q:&AxisZone,g:&AxisGauge,b:&[Interval],dia:Interval)->Result<Interval,String>{
+    let m=q.material.as_ref().ok_or("gauge requires explicit affine size model")?;
+    let size=projection(&m.size.coefficients,b,m.size.nominal);
+    if !size.valid(){return Err("gauge size projection overflow".into())}
+    let gauge=Interval(g.diameter_mm,g.diameter_mm);
+    let diameter_gap=if g.internal_target{subtract(size,gauge)}else{subtract(gauge,size)};
+    let c=scale(subtract(diameter_gap,dia),0.5);
+    if !c.valid(){return Err("gauge radial clearance overflow".into())}Ok(c)
+}
+fn gauge_witness(q:&AxisZone,g:&AxisGauge,o:&mut GaugeOutput,points:&[Interval],values:&[f64],diameter:Interval)->Result<(),String>{
+    let c=gauge_clearance(q,g,points,diameter)?;
+    let m=q.material.as_ref().ok_or("gauge size model unavailable")?;
+    let size=projection(&m.size.coefficients,points,m.size.nominal);
+    // Physical diameter must be positive; design-size acceptance is
+    // tracked separately by the material result.
+    if size.0<=0.{return Ok(())}
+    if c.0>=0.&&o.passing_witness_clearance_mm.map_or(true,|old|c.0>old.0){
+        o.passing_witness=Some(values.to_vec());o.passing_witness_clearance_mm=Some(c);
+    }
+    if c.1<0.&&o.interference_witness_clearance_mm.map_or(true,|old|c.1<old.1){
+        o.interference_witness=Some(values.to_vec());o.interference_witness_clearance_mm=Some(c);
+    }Ok(())
+}
 fn zone_witness(q:&AxisZone,o:&mut ZoneOutput,values:&[f64])->Result<(),String>{
     let points:Vec<_>=values.iter().map(|&x|Interval(x,x)).collect();
     let v=diameter(q,&points)?;
@@ -161,6 +194,7 @@ fn zone_witness(q:&AxisZone,o:&mut ZoneOutput,values:&[f64])->Result<(),String>{
     }
     if v.0>q.diameter_limit_mm{o.witnessed_violation=true}
     if let (Some(m),Some(out))=(&q.material,&mut o.material){material_witness(q,m,out,&points,values,v)?;}
+    if let (Some(g),Some(out))=(&q.gauge,&mut o.gauge){gauge_witness(q,g,out,&points,values,v)?;}
     Ok(())
 }
 fn slab_width(q:&SlabZone,b:&[Interval])->Result<(Interval,usize,f64),String>{
@@ -257,7 +291,7 @@ pub fn evaluate_with_axis_groups(bounds:&[Interval],rows:&[Constraint],probes:&[
     if n>192||m>256||k+z+f==0||k+4*z>64||z>16||f>16||pairs>4096||p.max_nodes==0||p.max_nodes>8192||p.max_depth==0||p.max_depth>64||
         p.contraction_passes==0||p.contraction_passes>8||!p.relative_box_width.is_finite()||
         p.relative_box_width<=0.||p.relative_box_width>1.||
-        p.max_nodes.saturating_mul(n.max(1)).saturating_mul(m.max(1).saturating_mul(p.contraction_passes).saturating_add(3*k+75*z).saturating_add(8*pairs).saturating_add(24*group_members))>30_000_000{
+        p.max_nodes.saturating_mul(n.max(1)).saturating_mul(m.max(1).saturating_mul(p.contraction_passes).saturating_add(3*k+90*z).saturating_add(8*pairs).saturating_add(24*group_members))>30_000_000{
         return Err("invalid envelope search policy or arithmetic budget exceeded".into())
     }
     let input_interval=|v:Interval|v.valid()&&v.0.abs().max(v.1.abs())<=1e12;
@@ -266,7 +300,7 @@ pub fn evaluate_with_axis_groups(bounds:&[Interval],rows:&[Constraint],probes:&[
         probes.iter().any(|q|!input_interval(q.limits)||!q.nominal.is_finite()||q.nominal.abs()>1e12||!coefficients(&q.coefficients))||
         zones.iter().any(|q|!q.diameter_limit_mm.is_finite()||q.diameter_limit_mm<0.||q.diameter_limit_mm>1e12||q.stations.iter().flatten().any(|c|!c.nominal.is_finite()||c.nominal.abs()>1e12||!coefficients(&c.coefficients))||
             q.material.as_ref().is_some_and(|m|!input_interval(m.size_limits_mm)||m.size_limits_mm.0<=0.||
-                !m.size.nominal.is_finite()||m.size.nominal<=0.||m.size.nominal>1e12||!coefficients(&m.size.coefficients)))||
+                !m.size.nominal.is_finite()||m.size.nominal<=0.||m.size.nominal>1e12||!coefficients(&m.size.coefficients))||q.gauge.as_ref().is_some_and(|g|q.material.is_none()||!g.diameter_mm.is_finite()||g.diameter_mm<=0.||g.diameter_mm>1e12))||
         slabs.iter().any(|q|!q.width_limit_mm.is_finite()||q.width_limit_mm<0.||q.width_limit_mm>1e12||q.differences.is_empty()||q.differences.iter().any(|c|!c.nominal.is_finite()||c.nominal.abs()>1e12||!coefficients(&c.coefficients))){
         return Err("invalid bounded linear model".into())
     }
@@ -277,7 +311,7 @@ pub fn evaluate_with_axis_groups(bounds:&[Interval],rows:&[Constraint],probes:&[
             nominal_mm:q.nominal,outer_bounds_mm:None,witnessed_values_mm:None,observed_min_witness:None,observed_max_witness:None,limits_mm:q.limits,outer_bounds_within_limits:None,witnessed_violation:false}).collect(),axis_zones:zones.iter().map(|q|ZoneOutput{diameter_limit_mm:q.diameter_limit_mm,outer_diameter_mm:None,strongest_witness_diameter_mm:None,strongest_witness:None,outer_bounds_within_limit:None,witnessed_violation:false,material:q.material.as_ref().map(|m|MaterialOutput{
             size_limits_mm:m.size_limits_mm,bonus_from_lower:m.bonus_from_lower,outer_size_mm:None,outer_bonus_mm:None,outer_margin_mm:None,
             outer_joint_within_limits:None,witnessed_size_violation:false,witnessed_zone_violation:false,size_violation_witness:None,
-            strongest_margin_witness_mm:None,strongest_margin_witness:None,strongest_margin_witness_size_mm:None,strongest_margin_witness_bonus_mm:None,strongest_margin_witness_diameter_mm:None})}).collect(),slab_zones:slabs.iter().map(|q|SlabOutput{width_limit_mm:q.width_limit_mm,outer_width_mm:None,strongest_witness_width_mm:None,strongest_witness:None,governing_pair_index:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect(),axis_groups:groups.iter().map(|g|GroupOutput{axis_indices:g.axis_indices.clone(),outer_max_excess_mm:None,excluded_boxes:0,included_boxes:0,unresolved_boxes:0,joint_pass_witness:None,joint_pass_witness_excess_mm:None,joint_fail_witness:None,joint_fail_witness_excess_mm:None,status:"unresolved"}).collect()};
+            strongest_margin_witness_mm:None,strongest_margin_witness:None,strongest_margin_witness_size_mm:None,strongest_margin_witness_bonus_mm:None,strongest_margin_witness_diameter_mm:None}),gauge:q.gauge.as_ref().map(|g|GaugeOutput{gauge_diameter_mm:g.diameter_mm,internal_target:g.internal_target,outer_radial_clearance_mm:None,outer_clearance_nonnegative:None,passing_witness:None,passing_witness_clearance_mm:None,interference_witness:None,interference_witness_clearance_mm:None,status:"unresolved"})}).collect(),slab_zones:slabs.iter().map(|q|SlabOutput{width_limit_mm:q.width_limit_mm,outer_width_mm:None,strongest_witness_width_mm:None,strongest_witness:None,governing_pair_index:None,outer_bounds_within_limit:None,witnessed_violation:false}).collect(),axis_groups:groups.iter().map(|g|GroupOutput{axis_indices:g.axis_indices.clone(),outer_max_excess_mm:None,excluded_boxes:0,included_boxes:0,unresolved_boxes:0,joint_pass_witness:None,joint_pass_witness_excess_mm:None,joint_fail_witness:None,joint_fail_witness_excess_mm:None,status:"unresolved"}).collect()};
     let retain=|b:&[Interval],r:&mut Report|->Result<(),String>{
         r.retained_boxes+=1;
         for (q,o) in probes.iter().zip(&mut r.outputs){
@@ -293,6 +327,7 @@ pub fn evaluate_with_axis_groups(bounds:&[Interval],rows:&[Constraint],probes:&[
                 out.outer_bonus_mm=Some(out.outer_bonus_mm.map_or(bonus,|old|old.hull(bonus)));
                 out.outer_margin_mm=Some(out.outer_margin_mm.map_or(margin,|old|old.hull(margin)));
             }
+            if let (Some(g),Some(out))=(&q.gauge,&mut o.gauge){let v=gauge_clearance(q,g,b,v)?;out.outer_radial_clearance_mm=Some(out.outer_radial_clearance_mm.map_or(v,|old|old.hull(v)));}
         }
         for (q,o) in slabs.iter().zip(&mut r.slab_zones){
             let (v,_,_)=slab_width(q,b)?;o.outer_width_mm=Some(o.outer_width_mm.map_or(v,|old|old.hull(v)));
@@ -371,6 +406,16 @@ pub fn evaluate_with_axis_groups(bounds:&[Interval],rows:&[Constraint],probes:&[
     for o in &mut report.axis_zones{
         o.outer_bounds_within_limit=o.outer_diameter_mm.map(|b|b.1<=o.diameter_limit_mm);
         if let Some(m)=&mut o.material{m.outer_joint_within_limits=m.outer_size_mm.zip(m.outer_margin_mm).map(|(size,margin)|m.size_limits_mm.contains(size)&&margin.1<=0.);}
+        if let Some(g)=&mut o.gauge{
+            let physical=o.material.as_ref().and_then(|m|m.outer_size_mm).is_some_and(|size|size.0>0.);
+            g.outer_clearance_nonnegative=g.outer_radial_clearance_mm.map(|c|physical&&c.0>=0.);
+            g.status=if g.outer_radial_clearance_mm.is_none(){"assembly_infeasible_or_no_retained_region"}
+                else if physical&&g.outer_radial_clearance_mm.is_some_and(|c|c.1<0.){"all_retained_configurations_radially_interfere"}
+                else if g.outer_clearance_nonnegative==Some(true){"conditional_radial_clearance_nonnegative"}
+                else if g.passing_witness.is_some()&&g.interference_witness.is_some(){"both_radial_outcomes_witnessed"}
+                else if g.passing_witness.is_some(){"radial_pass_witness_found"}
+                else if g.interference_witness.is_some(){"radial_interference_witness_found"}else{"radial_clearance_unresolved"};
+        }
     }
     for o in &mut report.slab_zones{o.outer_bounds_within_limit=o.outer_width_mm.map(|b|b.1<=o.width_limit_mm);}
     for g in &mut report.axis_groups{

@@ -333,6 +333,17 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["axis_gauge_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft virtual-condition gauges",|ui|{
+                    ui.small("MMC input and radial-only model require explicit approval; this is not an insertion or whole-solid simulation.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit {}",candidate["id"].as_str().unwrap_or("gauge candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["axis_positions"]=serde_json::json!([candidate]);
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-gauge-draft.json".into();
+                        }
+                    }
+                });
+            }
             if let Some(candidates)=content["composite_pattern_candidates"].as_array().filter(|v|!v.is_empty()){
                 ui.collapsing("Draft composite hole patterns",|ui|{
                     ui.small("Confirmed mate groups are candidates only. Validate parallel axes, unique members, upper/lower limits and common pose bounds.");
