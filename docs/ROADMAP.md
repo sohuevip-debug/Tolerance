@@ -189,3 +189,12 @@ trim sidecars; reference length and model training-data identifier must be expli
 - Remaining: general SE(3) contact solving, full-solid interference via the
   native B-Rep kernel, real STEP regression, semantic auto-model generation,
   desktop workspace.
+
+## Bounded finite six-variable rigid pose
+- P7: local bounded damped least squares with numerical Jacobian and projected
+  trial steps; finite rotation and translation per occurrence, explicit fixed
+  pose, confirmed exact finite trim mates and final geometry verification.
+  Covers opposed planar and parallel cylindrical final configurations only,
+  no contact forces or general SE(3) collision solver.
+- Pending: native full-solid interference, real STEP corpus, automatic
+  semantic model construction and original desktop workspace.

@@ -174,3 +174,17 @@ A nonconverged or unverified result is not a proof of global infeasibility.
 Reported gaps are nominal analytic values within solver residual; geometric
 error sums are diagnostic, not certified uncertainty intervals. No force,
 compliance, general angular motion, trim collision or full-solid verification.
+
+## Bounded finite rigid pose contact
+```sh
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --rigid-contact examples/assembly.rigid-contact.json examples/assembly.trim.json examples/assembly.cylinders.json
+```
+Local damped least-squares feasibility over translation and axis-angle rotation,
+with reviewed per-coordinate bounds, fixed occurrence, and rotation length scale.
+Confirmed finite plane and full cylinder witnesses are revalidated. The solver
+aligns opposed planar normals and parallel axes, checks signed vertex gap bounds,
+radial centerline clearance and finite axial overlap; projected planar overlap is
+verified only after solving. Angular tolerance must be at most 1e-7 rad; this is
+a nominal near-parallel mate model, not general skew-cylinder collision.
+No global infeasibility, optimality, force equilibrium or full-solid collision
+claim. Geometry reconstruction errors are diagnostics, not propagated bounds.
