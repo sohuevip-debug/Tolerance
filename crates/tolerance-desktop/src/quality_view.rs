@@ -67,6 +67,19 @@ pub fn measurement(ui:&mut egui::Ui,report:&Value,index:usize,item:&Value){
             }
         }
     }
+    if let Some(c)=item.get("covariance_attribution").filter(|v|!v.is_null()){
+        ui.collapsing("Local signed covariance attribution",|ui|{
+            ui.label(format!("Linearized variance: {} mm² · observed sample variance: {} mm²",num(&c["linearized"]["linearized_variance"]),num(&c["observed_sample_variance_mm2"])));
+            ui.small("Signed cross-term allocation of the local linear approximation. Negative shares can represent compensation. Not exact nonlinear variance or independent causal contribution.");
+            if let Some(ids)=c["variable_ids"].as_array(){egui::Grid::new("signed_attribution").striped(true).show(ui,|ui|{
+                ui.strong("Variable");ui.strong("Signed term (mm²)");ui.strong("Signed share");ui.end_row();
+                for (i,id) in ids.iter().enumerate(){
+                    ui.label(id.as_str().unwrap_or("—"));ui.label(c["linearized"]["signed_variance_terms"].get(i).map(num).unwrap_or_else(||"—".into()));
+                    ui.label(c["linearized"]["signed_shares"].get(i).and_then(Value::as_f64).map(|v|format!("{:.2}%",v*100.)).unwrap_or_else(||"—".into()));ui.end_row();
+                }
+            });}
+        });
+    }else{ui.small("Signed covariance attribution requires complete measured records and verified local differences for all variables.");}
     ui.collapsing("Variable associations and local sensitivity",|ui|{
         ui.small("Pearson association is not causal sensitivity or variance contribution. Central differences require verified poses on both sides.");
         if let Some(a)=item["associations"].as_array(){

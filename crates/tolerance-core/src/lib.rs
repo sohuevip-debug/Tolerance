@@ -282,3 +282,5 @@ pub mod disk_pattern;
 pub mod rotating_pattern;
 
 pub mod process_records;
+
+pub mod pareto;

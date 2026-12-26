@@ -45,10 +45,13 @@ fn variations(bindings:&[Resolved],x:&[f64])->Result<Variations,String>{
     }
     Ok(out)
 }
-struct Model<'a>{prepared:Prepared<'a>,bindings:Vec<Resolved>,measurements:&'a [Measurement]}
-enum Outcome{Verified{report:rigid_contact::Report,values:Vec<f64>},Impossible(Vec<usize>),NonPhysical(Vec<usize>),Unverified(rigid_contact::Report)}
+pub(crate) struct Model<'a>{prepared:Prepared<'a>,bindings:Vec<Resolved>,measurements:&'a [Measurement]}
+pub(crate) enum Outcome{Verified{report:rigid_contact::Report,values:Vec<f64>},Impossible(Vec<usize>),NonPhysical(Vec<usize>),Unverified(rigid_contact::Report)}
 impl Model<'_>{
-    fn sample(&self,x:&[f64])->Result<Outcome,String>{
+    pub(crate) fn estimated_work(&self,scenario:&Scenario,evaluations:usize)->usize{
+        evaluations.saturating_mul(scenario.assembly.max_iterations).saturating_mul(2*self.prepared.active_dof()+13).saturating_mul(scenario.assembly.mates.len())
+    }
+    pub(crate) fn sample(&self,x:&[f64])->Result<Outcome,String>{
         let var=variations(&self.bindings,x)?;
         match self.prepared.solve(&var)?{
             SampleSolve::ImpossibleSize(i)=>Ok(Outcome::Impossible(i)),
@@ -72,7 +75,7 @@ impl Model<'_>{
         }
     }
 }
-fn validated<'a>(scene:&ValidatedScene,planes:&'a TrimInput,cylinders:&'a CylinderTrimInput,s:&'a Scenario)->Result<Model<'a>,String>{
+pub(crate) fn validated<'a>(scene:&ValidatedScene,planes:&'a TrimInput,cylinders:&'a CylinderTrimInput,s:&'a Scenario)->Result<Model<'a>,String>{
     if s.variables.is_empty()||s.variables.len()>48||s.bindings.is_empty()||s.bindings.len()>512||s.measurements.is_empty()||s.measurements.len()>32{
         return Err("invalid nonlinear quality model dimensions".into())
     }
@@ -150,10 +153,10 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
     let meta=process_records::metadata(&s.process)?;
     let n=s.variables.len();let m=s.measurements.len();
     let local=if s.sensitivity_steps.is_some(){2*n}else{0};
-    let cost=meta.records.saturating_add(local).saturating_mul(s.assembly.max_iterations)
-        .saturating_mul(2*model.prepared.active_dof()+13).saturating_mul(s.assembly.mates.len());
+    let cost=model.estimated_work(s,meta.records.saturating_add(local));
     if meta.records>512||cost>30_000_000{return Err("nonlinear process budget exceeded (512 records / 30M estimated mate residual evaluations)".into())}
     let mut moments:Vec<_>=(0..m).map(|_|Moments::default()).collect();
+    let mut input_cov=process_records::Covariance::new(n)?;
     let mut assoc:Vec<Vec<_>>=(0..m).map(|_|(0..n).map(|_|Association::default()).collect()).collect();
     let(mut pass,mut functional_reject,mut impossible,mut nonphysical,mut outside,mut unverified,mut errors)=(0usize,0usize,0usize,0usize,0usize,0usize,0usize);
     let mut marginal=vec![0usize;m];let mut size_fail=vec![0usize;s.assembly.mates.len()];
@@ -166,6 +169,7 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
         }
         match model.sample(x){
             Ok(Outcome::Verified{report,values})=>{
+                input_cov.add(x)?;
                 let mut margin=f64::INFINITY;let mut ok=true;
                 for (j,(q,v)) in s.measurements.iter().zip(&values).enumerate(){
                     moments[j].add(*v)?;
@@ -189,7 +193,7 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
     })?;
     let count=returned.records;let unknown=outside+nonphysical+unverified+errors;let failed=impossible+functional_reject;
     if pass+failed+unknown!=count{return Err("joint process count mismatch".into())}
-    let mut sensitivity=Vec::new();
+    let mut sensitivity=Vec::new();let mut derivatives=Vec::<Option<Vec<f64>>>::new();
     if let Some(steps)=&s.sensitivity_steps{for (i,h) in steps.iter().enumerate(){
         let mut plus=vec![0.;n];let mut minus=vec![0.;n];plus[i]=*h;minus[i]=-h;
         let p=model.sample(&plus);let q=model.sample(&minus);
@@ -200,10 +204,12 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
             }
             _=>None,
         };
+        derivatives.push(d.clone());
         sensitivity.push(json!({"variable_id":s.variables[i].id,"unit":s.variables[i].unit,"step":h,
             "measurement_ids":s.measurements.iter().map(|m|&m.id).collect::<Vec<_>>(),"central_difference_mm_per_unit":d,
             "status":if d.is_some(){"local_pose_workflow_difference_not_global_sensitivity"}else{"unavailable_unverified_perturbed_pose"}}));
     }}
+    let attribution_cov=if input_cov.count()==count&&derivatives.len()==n&&derivatives.iter().all(Option::is_some){input_cov.sample_matrix()}else{None};
     let results:Vec<_>=s.measurements.iter().enumerate().map(|(j,q)|{
         let a=&moments[j];let mean=a.mean();let sd=a.sigma();
         // Never compute process capability on the subset selected by local
@@ -217,9 +223,13 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
             }else{None})
         }else{None};
         let associations:Vec<_>=s.variables.iter().enumerate().map(|(i,v)|json!({"variable_id":v.id,"pearson_on_measured_subset":assoc[j][i].pearson()})).collect();
+        let attribution=attribution_cov.as_ref().and_then(|cov|{
+            let beta:Vec<_>=derivatives.iter().filter_map(|d|d.as_ref().and_then(|v|v.get(j)).copied()).collect();
+            process_records::signed_attribution(&beta,cov).ok().map(|a|json!({"variable_ids":s.variables.iter().map(|v|&v.id).collect::<Vec<_>>(),"linearized":a,"observed_sample_variance_mm2":sd.map(|s|s*s).filter(|x|x.is_finite()),"status":"local_linear_signed_covariance_attribution_not_exact_nonlinear_or_causal_share"}))
+        });
         json!({"id":q.id,"a":q.a,"b":q.b,"source":q.source,"limits_mm":q.limits_mm,"nominal_cad_mm":dot(sub(q.point_b_mm,q.point_a_mm),q.direction_world),
             "measured_records":a.count(),"mean_mm":mean,"sample_sigma_mm":sd,"observed_range_mm":a.range(),"rejections_on_measured_subset":marginal[j],
-            "capability":capability,"associations":associations,"association_status":"correlation_not_causal_sensitivity_or_variance_share"})
+            "capability":capability,"associations":associations,"covariance_attribution":attribution,"association_status":"correlation_not_causal_sensitivity_or_variance_share"})
     }).collect();
     let denom=count as f64;
     Ok(json!({"document_key":scene.document_key,"reviewer":s.assembly.reviewer,"source":s.assembly.source,"process":returned,

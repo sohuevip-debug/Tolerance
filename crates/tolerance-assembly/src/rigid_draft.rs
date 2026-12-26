@@ -43,8 +43,12 @@ pub fn build(document:&str,network:&Value)->Result<Value,String>{
             "initial_rotation_rad":[0.,0.,0.],"translation_bounds_mm":null,"rotation_bounds_rad":null})).collect();
         let template=json!({"document_key":document,"reviewer":"","source":"","parts":draft_parts,"mates":mates,
                 "rotation_scale_mm":null,"residual_mm":null,"parallel_tolerance_rad":null,"max_iterations":null});
+        let quality=json!({"assembly":template,"variables":[],"bindings":[],"measurements":[],"process":null,"sensitivity_steps":null});
         candidates.push(json!({"component":id,"occurrences":parts,"relations":relations,"requires_engineering_confirmation":true,
-            "rigid_template":template,"quality_template":{"assembly":template,"variables":[],"bindings":[],"measurements":[],"process":null,"sensitivity_steps":null}}));
+            "rigid_template":template,"quality_template":quality,
+            "optimization_template":{"quality":quality,"policy":{"reviewer":"","cost_model_source":"","currency":"","confirmed_additive_costs":false,
+                "confirmed_affine_process_assumption":false,"screen_outside_manufacturing_interval":false,"fixed_cost_per_attempt":null,
+                "reject_disposition_cost_per_attempt":null,"minimum_verified_pass_fraction":null,"maximum_combinations":null,"variables":[]}}}));
     }
     Ok(json!({"document_key":document,"candidates":candidates,"omitted_components":omitted,
         "status":"unconfirmed_rigid_contact_component_drafts",

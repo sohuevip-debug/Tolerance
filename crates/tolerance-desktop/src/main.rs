@@ -8,6 +8,7 @@ mod network;
 mod constraint_view;
 mod pattern_view;
 mod quality_view;
+mod optimization_view;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -255,6 +256,7 @@ impl Workbench{
             if self.pose_shaded.is_some()&&ui.button("Show smallest-margin measured record pose").clicked(){self.show_pose=true;self.show_report=false;}
             if let Some(e)=&self.pose_error{ui.small(e);}
         }
+        if r.job==Job::OptimizeRigid{optimization_view::show(ui,content,&mut self.report_item);}
         let content=if r.job==Job::AutoModel{
             let old=self.report_section;
             ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts","Hole patterns","Rigid assembly drafts"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
@@ -264,7 +266,7 @@ impl Workbench{
             &content[section]
         }else{content};
         if r.job==Job::ConstraintAudit&&constraint_view::show(ui,content,&mut self.selected){self.show_report=false;}
-        let list=["targets","candidates","edges","pairs","outputs","fit_bindings","mates","measurements"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
+        let list=["targets","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -276,6 +278,16 @@ impl Workbench{
         if r.job==Job::AutoModel&&self.report_section==4&&constraint_view::datum(ui,item,&mut self.selected){self.show_report=false;}
         if ((r.job==Job::AutoModel&&self.report_section==5)||r.job==Job::PatternPosition)&&pattern_view::show(ui,item,&mut self.selected){self.show_report=false;}
         if r.job==Job::RigidQuality{quality_view::measurement(ui,content,self.report_item,item);}
+        if r.job==Job::OptimizeRigid{
+            optimization_view::design(ui,content,item);
+            if item.get("design_id").is_some()&&ui.button("Export selected process option proposal").clicked(){
+                let proposal=serde_json::json!({"document_key":r.document_key,"cost_model_source":content["cost_model_source"],
+                    "currency":content["currency"],"source_design":item,"requires_engineering_confirmation":true});
+                match self.project.report_current().and_then(|ok|if ok{save_json("process-option-proposal.json",&proposal)}else{Err("report inputs changed; rerun analysis".into())}){
+                    Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                }
+            }
+        }
         review::chain(ui,item,&mut self.selected);
         charts::show(ui,item,content);
         let mut keys=Vec::new();let mut budget=10_000;face_keys(item,&mut keys,&mut budget);
@@ -286,7 +298,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }

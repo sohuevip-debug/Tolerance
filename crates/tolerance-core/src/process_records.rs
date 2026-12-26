@@ -71,3 +71,51 @@ impl Association{
         let r=(self.c/self.sx.sqrt())/self.sy.sqrt();r.is_finite().then(||r.clamp(-1.,1.))
     }
 }
+
+/// Online sample covariance for aligned complete process rows.
+pub struct Covariance{count:usize,mean:Vec<f64>,m2:Vec<Vec<f64>>}
+impl Covariance{
+    pub fn new(n:usize)->Result<Self,String>{
+        if n==0||n>128{return Err("invalid covariance dimension".into())}
+        Ok(Self{count:0,mean:vec![0.;n],m2:vec![vec![0.;n];n]})
+    }
+    pub fn add(&mut self,x:&[f64])->Result<(),String>{
+        let n=self.mean.len();
+        if x.len()!=n||x.iter().any(|v|!v.is_finite()){return Err("invalid covariance sample".into())}
+        self.count+=1;
+        let delta:Vec<_>=x.iter().zip(&self.mean).map(|(x,m)|x-m).collect();
+        for i in 0..n{self.mean[i]+=delta[i]/self.count as f64;}
+        let delta2:Vec<_>=x.iter().zip(&self.mean).map(|(x,m)|x-m).collect();
+        for i in 0..n{for j in 0..=i{
+            self.m2[i][j]+=delta[i]*delta2[j];
+            if !self.m2[i][j].is_finite(){return Err("sample covariance overflow".into())}
+        }}
+        Ok(())
+    }
+    pub fn count(&self)->usize{self.count}
+    pub fn sample_matrix(&self)->Option<Vec<Vec<f64>>>{
+        if self.count<2{return None}
+        let n=self.mean.len();let scale=(self.count-1) as f64;
+        Some((0..n).map(|i|(0..n).map(|j|self.m2[i.max(j)][i.min(j)]/scale).collect()).collect())
+    }
+}
+#[derive(Debug,serde::Serialize)]
+pub struct SignedAttribution{
+    pub linearized_variance:f64,pub signed_variance_terms:Vec<f64>,pub signed_shares:Option<Vec<f64>>,
+}
+/// For the local linear approximation y = beta*x, allocate half of each
+/// pair cross-term to each variable (equivalently beta_i*(Sigma beta)_i).
+/// Negative terms are possible with compensating correlation. Not a causal
+/// decomposition, Shapley effects or exact nonlinear variance attribution.
+pub fn signed_attribution(beta:&[f64],cov:&[Vec<f64>])->Result<SignedAttribution,String>{
+    let n=beta.len();
+    if n==0||n>128||cov.len()!=n||cov.iter().any(|r|r.len()!=n)||
+        beta.iter().chain(cov.iter().flatten()).any(|x|!x.is_finite()){
+        return Err("invalid signed covariance attribution dimensions".into())
+    }
+    let terms:Vec<_>=(0..n).map(|i|beta[i]*cov[i].iter().zip(beta).map(|(a,b)|a*b).sum::<f64>()).collect();
+    let var:f64=terms.iter().sum();let scale:f64=terms.iter().map(|x|x.abs()).sum();
+    if !var.is_finite()||!scale.is_finite()||var< -1e-10*scale{return Err("invalid propagated local variance".into())}
+    let shares=if var>1e-12*scale&&var>0.{Some(terms.iter().map(|x|x/var).collect())}else{None};
+    Ok(SignedAttribution{linearized_variance:var.max(0.),signed_variance_terms:terms,signed_shares:shares})
+}
