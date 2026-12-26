@@ -1,0 +1,186 @@
+//! Desktop project service. Calls the existing Rust CLI without a shell.
+//! Reports are pinned to every input byte stream and the CLI executable.
+use serde::{Deserialize,Serialize};
+use serde_json::Value;
+use sha2::{Digest,Sha256};
+use std::{collections::BTreeMap,fs,io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},sync::atomic::{AtomicU64,Ordering}};
+use tolerance_assembly::{contact::{self,TrimInput,ContactPolicy},fit::{self,CylinderTrimInput,FitPolicy}};
+use tolerance_drafton_bridge::exchange::{Exchange,ValidatedScene};
+const MAX_JSON:u64=128*1024*1024;
+const MAX_REPORT:u64=16*1024*1024;
+static NEXT:AtomicU64=AtomicU64::new(0);
+fn nonce()->String{format!("{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed))}
+#[derive(Clone,Debug,Default,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryFiles{pub exchange:PathBuf,pub planes:PathBuf,pub cylinders:PathBuf}
+impl GeometryFiles{pub fn paths(&self)->[&Path;3]{[&self.exchange,&self.planes,&self.cylinders]}}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Stamp{pub path:PathBuf,pub sha256:String,pub bytes:u64}
+pub fn stamp(path:&Path)->Result<Stamp,String>{
+    let path=fs::canonicalize(path).map_err(|e|format!("{}: {e}",path.display()))?;
+    let mut file=fs::File::open(&path).map_err(|e|e.to_string())?;
+    let m=file.metadata().map_err(|e|e.to_string())?;
+    if !m.is_file()||m.len()>2*1024*1024*1024{return Err("input is not a regular file or exceeds 2 GiB".into())}
+    let mut hash=Sha256::new();let mut buf=[0;65536];let mut bytes=0u64;
+    loop{let n=file.read(&mut buf).map_err(|e|e.to_string())?;if n==0{break}bytes+=n as u64;
+        if bytes>2*1024*1024*1024{return Err("input exceeded file budget while reading".into())}hash.update(&buf[..n]);}
+    if bytes!=m.len(){return Err("input changed while hashing".into())}
+    Ok(Stamp{path,sha256:format!("{:x}",hash.finalize()),bytes})
+}
+fn read_json<T:serde::de::DeserializeOwned>(p:&Path,max:u64)->Result<T,String>{
+    let f=fs::File::open(p).map_err(|e|format!("{}: {e}",p.display()))?;
+    let mut bytes=Vec::new();f.take(max+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>max{return Err(format!("JSON exceeds file budget: {}",p.display()))}
+    serde_json::from_slice(&bytes).map_err(|e|format!("{}: {e}",p.display()))
+}
+pub struct Geometry{
+    pub scene:ValidatedScene,pub planes:TrimInput,pub cylinders:CylinderTrimInput,
+    pub stamps:Vec<Stamp>,pub coverage_warning:bool,
+}
+pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
+    let before=files.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?;
+    let raw:Exchange=read_json(&files.exchange,MAX_JSON)?;
+    let scene=raw.validate().map_err(|e|format!("{e:?}"))?;
+    if scene.faces.is_empty(){return Err("no verified analytic B-Rep faces".into())}
+    let planes:TrimInput=read_json(&files.planes,MAX_JSON)?;
+    let cylinders:CylinderTrimInput=read_json(&files.cylinders,MAX_JSON)?;
+    let p=contact::discover(&scene,&planes,ContactPolicy::default())?;
+    let c=fit::discover(&scene,&cylinders,FitPolicy::default())?;
+    let after=files.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?;
+    if before!=after{return Err("geometry inputs changed while loading".into())}
+    let warning=p.truncated||c.truncated||p.skipped_unsupported>0||c.skipped_unsupported>0||
+        !scene.diagnostics.is_empty()||planes.planar_patches.len()+cylinders.cylinders.len()!=scene.faces.len();
+    Ok(Geometry{scene,planes,cylinders,stamps:after,coverage_warning:warning})
+}
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
+#[serde(rename_all="snake_case")]
+pub enum Job{Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
+impl Job{
+    pub const ALL:[Self;13]=[Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
+    pub fn label(self)->&'static str{match self{
+        Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
+        Self::Discover=>"Discover functional gaps",Self::DraftAxial=>"AI axial model draft",Self::ApprovedAxial=>"Approved axial analysis",
+        Self::DraftRadial=>"AI radial model draft",Self::ApprovedRadial=>"Approved radial analysis",Self::DraftSpatial=>"Spatial model draft",
+        Self::Shared=>"Shared stack-ups",Self::OptimizeShared=>"Optimize shared stack-ups",Self::JointFit=>"Joint fit & quality",Self::OptimizeJointFit=>"Optimize joint fit",
+    }}
+    pub fn roles(self)->&'static [&'static str]{match self{
+        Self::Inspect|Self::Contacts|Self::Fits=>&[],
+        Self::Discover=>&["Semantic model","Target policy"],
+        Self::DraftAxial|Self::DraftRadial=>&["Request","Semantic model","Catalog","Process context"],
+        Self::ApprovedAxial=>&["Target","Catalog","Process context","Approval"],
+        Self::ApprovedRadial=>&["Diameter catalogs","Process context","Approval"],
+        Self::DraftSpatial=>&["Spatial request"],
+        Self::Shared=>&["Catalog","Process context","Shared scenario"],
+        Self::OptimizeShared=>&["Catalog","Process context","Shared scenario","Allocation policy"],
+        Self::JointFit=>&["Joint scenario"],Self::OptimizeJointFit=>&["Joint scenario","Allocation policy"],
+    }}
+    fn args(self,g:&GeometryFiles,extra:&[PathBuf])->Result<Vec<std::ffi::OsString>,String>{
+        use std::ffi::OsString;
+        if extra.len()!=self.roles().len()||extra.iter().any(|p|p.as_os_str().is_empty()){return Err("missing required job files".into())}
+        if self==Self::Inspect{return Ok([OsString::from("--inspect-export"),g.exchange.as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
+        let (flag,planar,cyl)=match self{
+            Self::Inspect=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
+            Self::Discover=>("--discover-targets",true,true),Self::DraftAxial=>("--draft-model",true,true),
+            Self::ApprovedAxial=>("--approved-stackup",true,false),Self::DraftRadial=>("--draft-radial",true,true),
+            Self::ApprovedRadial=>("--approved-radial",false,true),Self::DraftSpatial=>("--draft-spatial",true,true),
+            Self::Shared=>("--shared-stackup",true,false),Self::OptimizeShared=>("--optimize-shared",true,false),
+            Self::JointFit=>("--joint-fit",true,true),Self::OptimizeJointFit=>("--optimize-joint-fit",true,true),
+        };
+        let mut args=vec![OsString::from("--brep"),g.exchange.as_os_str().into(),flag.into()];
+        if planar{args.push(g.planes.as_os_str().into())}if cyl{args.push(g.cylinders.as_os_str().into())}
+        args.extend(extra.iter().map(|x|x.as_os_str().to_owned()));Ok(args)
+    }
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report{pub job:Job,pub document_key:String,pub inputs:Vec<Stamp>,pub executable:Stamp,pub payload:Value}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Project{
+    pub schema_version:u32,pub title:String,pub geometry:GeometryFiles,pub document_key:Option<String>,
+    pub geometry_stamps:Vec<Stamp>,pub cli:PathBuf,pub drafton:PathBuf,
+    pub jobs:BTreeMap<Job,Vec<PathBuf>>,pub report:Option<Report>,
+}
+impl Default for Project{fn default()->Self{Self{schema_version:1,title:"Untitled analysis".into(),geometry:GeometryFiles::default(),document_key:None,
+    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None}}}
+impl Project{
+    pub fn open(path:&Path)->Result<Self,String>{
+        let p:Self=read_json(path,MAX_JSON)?;
+        if p.schema_version!=1||p.title.trim().is_empty(){return Err("unsupported project schema or empty title".into())}
+        if p.jobs.iter().any(|(j,a)|a.len()!=j.roles().len()){return Err("project job input schema mismatch".into())}
+        Ok(p)
+    }
+    pub fn save(&self,path:&Path)->Result<(),String>{write_json(path,self)}
+    pub fn bind(&mut self,g:&Geometry){
+        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None}
+        self.document_key=Some(g.scene.document_key.clone());self.geometry_stamps=g.stamps.clone();
+    }
+    pub fn args_mut(&mut self,j:Job)->&mut Vec<PathBuf>{self.jobs.entry(j).or_insert_with(||vec![PathBuf::new();j.roles().len()])}
+    pub fn invalidate(&mut self){self.report=None;}
+    pub fn report_current(&self)->Result<bool,String>{
+        let Some(r)=&self.report else{return Ok(false)};
+        if self.document_key.as_ref()!=Some(&r.document_key){return Ok(false)}
+        let inputs=self.input_stamps(r.job)?;
+        Ok(inputs==r.inputs&&stamp(&self.cli)?==r.executable)
+    }
+    fn input_stamps(&self,j:Job)->Result<Vec<Stamp>,String>{
+        let extra=self.jobs.get(&j).map(Vec::as_slice).unwrap_or(&[]);
+        if extra.len()!=j.roles().len(){return Err("missing job files".into())}
+        self.geometry.paths().into_iter().chain(extra.iter().map(PathBuf::as_path)).map(stamp).collect()
+    }
+}
+pub fn write_json<T:Serialize>(path:&Path,value:&T)->Result<(),String>{
+    let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tmp=parent.join(format!(".tolerance-{}.tmp",nonce()));
+    let result=(||{
+        let mut file=fs::OpenOptions::new().create_new(true).write(true).open(&tmp).map_err(|e|e.to_string())?;
+        serde_json::to_writer_pretty(&mut file,value).map_err(|e|e.to_string())?;
+        file.flush().map_err(|e|e.to_string())?;file.sync_all().map_err(|e|e.to_string())?;drop(file);
+        fs::rename(&tmp,path).map_err(|e|e.to_string())
+    })();
+    if result.is_err(){let _=fs::remove_file(tmp);}result
+}
+struct CaptureDir(PathBuf);
+impl Drop for CaptureDir{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+fn execute(exe:&Path,args:&[std::ffi::OsString])->Result<Vec<u8>,String>{
+    // Use files instead of unbounded buffering or a shell. Keep diagnostics capped.
+    let path=std::env::temp_dir().join(format!("tolerance-workbench-{}",nonce()));
+    fs::create_dir(&path).map_err(|e|e.to_string())?;let dir=CaptureDir(path);
+    let out=dir.0.join("stdout");let err=dir.0.join("stderr");
+    let output=fs::File::create(&out).map_err(|e|e.to_string())?;let error=fs::File::create(&err).map_err(|e|e.to_string())?;
+    let status=Command::new(exe).args(args).stdin(Stdio::null()).stdout(output).stderr(error).status().map_err(|e|e.to_string())?;
+    if !status.success(){let mut msg=Vec::new();fs::File::open(err).map_err(|e|e.to_string())?.take(8192).read_to_end(&mut msg).map_err(|e|e.to_string())?;
+        return Err(format!("analysis failed {status}: {}",String::from_utf8_lossy(&msg)))}
+    let mut bytes=Vec::new();fs::File::open(out).map_err(|e|e.to_string())?.take(MAX_REPORT+1).read_to_end(&mut bytes).map_err(|e|e.to_string())?;
+    if bytes.len() as u64>MAX_REPORT{return Err("report exceeds desktop display budget (16 MiB)".into())}Ok(bytes)
+}
+pub fn run(project:&Project,job:Job)->Result<Report,String>{
+    let key=project.document_key.as_ref().ok_or("load geometry before analysis")?;
+    let stamps=project.input_stamps(job)?;
+    if stamps.get(..3)!=Some(project.geometry_stamps.as_slice()){return Err("geometry changed; reload project geometry".into())}
+    let exe=stamp(&project.cli)?;
+    let extra=project.jobs.get(&job).map(Vec::as_slice).unwrap_or(&[]);
+    let args=job.args(&project.geometry,extra)?;
+    let output=execute(&exe.path,&args)?;
+    let payload:Value=serde_json::from_slice(&output).map_err(|e|format!("expected JSON analysis report: {e}"))?;
+    // Contacts/fits reports deliberately do not include document_key; their
+    // exact invocation geometry and input digests still bind provenance.
+    if let Some(rev)=payload.get("document_key"){
+        if rev.as_str()!=Some(key){return Err("analysis result revision mismatch".into())}
+    }else if !matches!(job,Job::Contacts|Job::Fits){return Err("analysis output omitted document revision".into())}
+    if project.input_stamps(job)?!=stamps||stamp(&project.cli)?!=exe{return Err("inputs changed during analysis".into())}
+    Ok(Report{job,document_key:key.clone(),inputs:stamps,executable:exe,payload})
+}
+pub fn import_step(project:&Project,step:&Path,output_dir:&Path,revision:&str)->Result<(GeometryFiles,Geometry),String>{
+    if revision.trim().is_empty()||output_dir.exists(){return Err("explicit revision and new output directory required".into())}
+    let step_before=stamp(step)?;let drafton=stamp(&project.drafton)?;let cli=stamp(&project.cli)?;
+    let args:Vec<std::ffi::OsString>=vec!["--drafton-step-full".into(),drafton.path.as_os_str().into(),step_before.path.as_os_str().into(),output_dir.as_os_str().into(),revision.into()];
+    execute(&cli.path,&args)?;
+    if stamp(step)?!=step_before||stamp(&project.drafton)?!=drafton||stamp(&project.cli)?!=cli{return Err("import source or executable modified during import".into())}
+    let root=fs::canonicalize(output_dir).map_err(|e|e.to_string())?;
+    let files=GeometryFiles{exchange:root.join("exchange.json"),planes:root.join("planar-trim.json"),cylinders:root.join("cylinder-trim.json")};
+    let g=load_geometry(&files)?;
+    if g.scene.document_key!=revision{return Err("native export revision mismatch".into())}
+    Ok((files,g))
+}

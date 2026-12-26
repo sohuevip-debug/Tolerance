@@ -76,3 +76,6 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial ex
 - 显式相关高斯或完整联合实测记录，多功能目标合格比例与模型范围外未知统计。
 - 保守混合约束成本分配；优化后重新计算全部最坏情况裕量。
 - 新命令：`--joint-fit`、`--optimize-joint-fit`。详见 [接口说明](docs/JOINT_FIT.md)。本批未编译、未测试。
+
+## 独立桌面工作台（仅开发）
+新增 tolerance-workbench 与 tolerance-desktop，使用 Rust / egui / eframe / wgpu。包含版本化项目、Drafton STEP 导入、实例与拓扑树、有限修剪线框示意视口、13 类分析入口、后台执行、摘要绑定、结果关联高亮、审核模板编辑和 JSON 报告导出。尚无完整实体渲染或 Windows EXE，未编译测试。详见 [桌面工作台](docs/DESKTOP.md)。

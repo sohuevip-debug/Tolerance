@@ -4,6 +4,8 @@ members = [
     "crates/tolerance-assembly",
     "crates/tolerance-drafton-bridge",
     "crates/tolerance-cli",
+    "crates/tolerance-workbench",
+    "crates/tolerance-desktop",
 ]
 resolver = "2"
 

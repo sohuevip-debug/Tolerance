@@ -1,0 +1,13 @@
+[package]
+name = "tolerance-workbench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Revision-bound Tolerance project and desktop workflow services"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tolerance-drafton-bridge = { path = "../tolerance-drafton-bridge" }
+tolerance-assembly = { path = "../tolerance-assembly" }
