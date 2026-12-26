@@ -179,7 +179,7 @@ fn cylinder_witness(face:&BRepFace,native:&Face,solid:&Solid,l:&cad_ir::topology
     let support=native.surface()?;
     let SurfaceKind::Cylinder{radius:rn}=support.kind else{return None};
     let z=support.axis_z.try_normalize()?;
-    if !rn.is_finite()||(rn-r).abs()>tol||z.cross(n).length()>1e-10||
+    if !support.origin.is_finite()||!rn.is_finite()||(rn-r).abs()>tol||z.cross(n).length()>1e-10||
         (support.origin-origin).cross(n).length()>tol{return None}
     if !face.u_periodic||face.v_periodic||l.role!=WireRole::Outer||!l.is_closed||l.coedges.len()!=4||
         (!face.wires.is_empty()&&(face.wires.len()!=1||face.wire_roles.as_slice()!=[WireRole::Outer])){return None}
@@ -202,7 +202,7 @@ fn cylinder_witness(face:&BRepFace,native:&Face,solid:&Solid,l:&cad_ir::topology
         if !mapped.insert(*native_id){return None}
         let ne=native_edges.get(native_id)?;
         let topo=ne.topology_data();
-        if topo.degenerated||!topo.same_parameter||!topo.same_range||!topo.tolerance.is_finite()||topo.tolerance>1e-4{return None}
+        if topo.degenerated||!topo.same_parameter||!topo.same_range||!topo.tolerance.is_finite()||topo.tolerance<0.||topo.tolerance>1e-4{return None}
         let pcurves=native.pcurves_for_edge(ne,2).ok()?;
         let mut rect_edges=Vec::new();
         for pc in pcurves{
@@ -253,7 +253,7 @@ fn cylinder_witness(face:&BRepFace,native:&Face,solid:&Solid,l:&cad_ir::topology
     if (u0-u2).abs()>1e-7||(u1-u3).abs()>1e-7||
         (vertical[0].0-u0).abs()>1e-7||(vertical[1].0-u1).abs()>1e-7||
         vertical.iter().any(|v|(v.1-v0).abs()>tol||(v.2-v1).abs()>tol){return None}
-    let height=v1-v0;if !height.is_finite()||height<=tol*64.{return None}
+    let height=v1-v0;if !height.is_finite()||height<=tol*64.||((uv.v.end-uv.v.start)-height).abs()>tol*4.{return None}
     let area=std::f64::consts::TAU*r*height;let native_area=native.area();
     if !area.is_finite()||!native_area.is_finite()||(native_area-area).abs()>area*1e-8+tol*(r+height)*16.{return None}
     let ends=[support.origin+z*v0,support.origin+z*v1];

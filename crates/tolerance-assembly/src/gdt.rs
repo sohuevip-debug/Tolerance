@@ -140,7 +140,13 @@ pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
                 let AnalyticSurface::Cylinder(q)=&f.surface else{return Err("axis position requires nominal cylinder".into())};
                 let span=norm(sub(p[1],p[0]));
                 if p.iter().any(|v|!finite(*v))||!span.is_finite()||span<=1e-12{return Err("invalid observed axis segment".into())}
-                let d=2.*p.iter().map(|v|norm(cross(sub(*v,q.axis_point_mm),q.axis_direction))).fold(0.0_f64,f64::max);
+                let mut max_distance=0.0_f64;
+                for v in p{
+                    let distance=norm(cross(sub(*v,q.axis_point_mm),q.axis_direction));
+                    if !distance.is_finite(){return Err("axis distance overflow".into())}
+                    max_distance=max_distance.max(distance);
+                }
+                let d=2.*max_distance;
                 let (b,size)=match bonus{Some(b)=>{let(x,y)=compute_bonus(b)?;(x,Some(y))},None=>(0.,None)};
                 ("nominal_axis_diameter_zone_observed_segment",d,b,size)
             }
