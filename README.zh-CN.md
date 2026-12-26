@@ -43,3 +43,15 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --axial exa
 
 ## 许可证
 仓库现有 AGPL-3.0；Drafton 使用 PolyForm-Noncommercial-1.0.0。直接静态链接和分发前须专项核查许可证兼容性，本批未声称已完成许可证审查。
+
+## 第三批：有限接触、配合候选与名义尺寸链
+```bash
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --contacts examples/assembly.trim.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --fits examples/assembly.cylinders.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --propose examples/assembly.trim.json examples/assembly.target.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial examples/assembly.radial.json
+```
+平面接触需要精确凸直边外环、外法向及正面积重叠；圆柱候选需要完整圆柱带、
+材料侧、有限轴向重叠，不能仅根据同轴判定。自动尺寸链仅输出名义候选，
+工程确认与明确公差之后才计算偏差。示例为合成数据，真实 Drafton 修剪域导出、
+装配自由度验证及 AI 推理仍未完成。

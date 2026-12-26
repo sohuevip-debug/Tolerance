@@ -23,3 +23,22 @@ fn scene()->tolerance_drafton_bridge::exchange::ValidatedScene{
     assert!((out.worst_max_mm-0.13).abs()<1e-10);
     assert!(out.predicted_yield.is_none());
 }
+
+#[test]fn finite_cylindrical_fit_and_disjoint_rejection(){
+    use tolerance_assembly::fit;
+    let scene=scene();
+    let mut input=serde_json::from_str::<fit::CylinderTrimInput>(include_str!("../../../examples/assembly.cylinders.json")).unwrap();
+    let r=fit::discover(&scene,&input,fit::FitPolicy::default()).unwrap();
+    assert_eq!(r.candidates.len(),1);
+    assert!((r.candidates[0].axial_overlap_mm-2.).abs()<1e-10);
+    assert!((r.candidates[0].nominal_radial_clearance_mm-0.1).abs()<1e-10);
+    assert!(r.candidates[0].requires_engineering_confirmation);
+    input.cylinders[1].axis_endpoints_mm=[[0.,0.,10.],[0.,0.,12.]];
+    assert!(fit::discover(&scene,&input,fit::FitPolicy::default()).unwrap().candidates.is_empty());
+    input.cylinders[1].axis_endpoints_mm=[[0.,0.,8.],[0.,0.,12.]];
+    input.cylinders[1].material_side=fit::MaterialSide::OutsideRadius;
+    assert!(fit::discover(&scene,&input,fit::FitPolicy::default()).unwrap().candidates.is_empty());
+    input.cylinders[1].material_side=fit::MaterialSide::InsideRadius;
+    input.cylinders[1].exact_full_band=false;
+    assert_eq!(fit::discover(&scene,&input,fit::FitPolicy::default()).unwrap().skipped_unsupported,1);
+}

@@ -1,0 +1,68 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "cylinders": [
+    {
+      "face": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 3
+      },
+      "exact_full_band": true,
+      "material_side": "outside_radius",
+      "axis_endpoints_mm": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "face": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 3
+      },
+      "exact_full_band": true,
+      "material_side": "inside_radius",
+      "axis_endpoints_mm": [
+        [
+          0,
+          0,
+          8
+        ],
+        [
+          0,
+          0,
+          12
+        ]
+      ]
+    },
+    {
+      "face": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 4
+      },
+      "exact_full_band": true,
+      "material_side": "inside_radius",
+      "axis_endpoints_mm": [
+        [
+          100,
+          0,
+          8
+        ],
+        [
+          100,
+          0,
+          12
+        ]
+      ]
+    }
+  ]
+}

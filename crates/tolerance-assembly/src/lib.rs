@@ -5,6 +5,7 @@
 pub mod relations;
 pub mod axial;
 pub mod contact;
+pub mod fit;
 pub mod proposal;
 
 use std::collections::{HashMap, HashSet, VecDeque};

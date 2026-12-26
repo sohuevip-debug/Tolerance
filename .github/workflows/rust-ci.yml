@@ -21,6 +21,7 @@ jobs:
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --contacts examples/assembly.trim.json
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --propose examples/assembly.trim.json examples/assembly.target.json
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial examples/assembly.radial.json
+      - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --fits examples/assembly.cylinders.json
       - run: cargo clippy --workspace --all-targets
       - run: cargo build --workspace --release
       - name: Upload Windows CLI

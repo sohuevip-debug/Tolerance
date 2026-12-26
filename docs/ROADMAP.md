@@ -50,3 +50,11 @@ Confirmed cross-occurrence coaxial hole/shaft radial stackup, explicit diameter 
 - Nominal-only axial path suggestion: same occurrence axial dimensions and finite contact candidates, bounded shortest-path search; no guessed tolerances or inferred yield. Target is explicitly selected. Radial analysis is available via CLI.
 - Commands: `--contacts examples/assembly.trim.json`, `--propose examples/assembly.trim.json examples/assembly.target.json`, `--radial examples/assembly.radial.json` after `--brep examples/assembly.exchange.json`.
 - The supplied sidecar is synthetic. Drafton extraction of exact trimmed boundaries, material side verification, cylindrical finite extent and collision checks still need native adapter integration and real assembly tests. AI semantic ranking is not yet implemented.
+
+## Finite cylindrical fit increment
+Exact full cylindrical bands with explicit material side and axis endpoint witnesses. 
+Filter same occurrence/same material side, angular mismatch, finite axis offset, zero 
+axial overlap and excessive nominal radial clearance. Output candidates require engineering
+confirmation, not automatic hole/shaft design intent or collision claims. Synthetic 
+`--fits examples/assembly.cylinders.json` exercises the positive and negative cases.
+Native extraction, material side inference and calibrated AI remain open.
