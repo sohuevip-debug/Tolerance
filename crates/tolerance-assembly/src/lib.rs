@@ -23,6 +23,8 @@ pub mod position_sdt;
 pub mod training;
 pub mod proposal;
 pub mod model_draft;
+pub mod functional_targets;
+pub mod shared_stackup;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};

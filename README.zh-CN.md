@@ -55,3 +55,10 @@ cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --radial ex
 材料侧、有限轴向重叠，不能仅根据同轴判定。自动尺寸链仅输出名义候选，
 工程确认与明确公差之后才计算偏差。示例为合成数据，真实 Drafton 修剪域导出、
 装配自由度验证及 AI 推理仍未完成。
+
+## 本批新增（仅开发）
+- AI 语义加权尺寸链搜索，弃权接触不进入路径，审核端按实际路径逐边复核。
+- 自动发现有限平面间隙候选（不推断功能上下限，不保证无遮挡）。
+- 共享轴向尺寸变量、反向符号处理、跨功能目标最坏情况区间及联合公差分配建议。
+- 新命令：`--discover-targets`、`--shared-stackup`、`--optimize-shared`。详见 [模型草稿说明](docs/MODEL_DRAFT.md)。
+本批未编译、未运行测试。

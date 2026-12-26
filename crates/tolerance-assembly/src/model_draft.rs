@@ -36,7 +36,7 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
         .map(|r|{let a=&r.candidate.a;let b=&r.candidate.b;((a.min(b),a.max(b)),r)}).collect();
     let mut outputs=Vec::new();
     for t in &request.targets{
-        let path=match proposal::propose(scene,planes,&t.target){
+        let path=match proposal::ranked(scene,planes,&t.target,&ranked){
             Ok(p)=>p,Err(e)=>{outputs.push(json!({"id":t.id,"source":t.source,"target":t.target,"status":"unresolved_path","reason":e}));continue}
         };
         let suggestions=catalog::suggest(&path,rules,ctx)?;
@@ -65,6 +65,6 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
     }
     Ok(json!({"schema_version":1,"document_key":scene.document_key,"status":"unapproved_draft_only",
         "score_semantics":ranked.score_semantics,"model_id":ranked.model_id,"training_data_id":ranked.training_data_id,
-        "path_policy":"deterministic_shortest_path_with_semantic_review_gate_not_model_selected_path",
+        "path_policy":"positive_cost_dijkstra_excluding_abstained_contact_links",
         "targets":outputs,"requires_engineering_confirmation":true}))
 }

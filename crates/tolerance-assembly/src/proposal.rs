@@ -1,10 +1,11 @@
 //! Nominal-only axial path recommendation. No tolerance values are invented.
 use crate::{contact::{self,TrimInput,ContactPolicy},relations::{dot,sub,norm,aligned}};
 use serde::{Deserialize,Serialize};
-use std::collections::{BTreeMap,VecDeque};
+use std::collections::{BTreeMap,BTreeSet,BinaryHeap,VecDeque};
+use std::cmp::Ordering;
 use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
 
-#[derive(Debug,Deserialize,Serialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub start:FaceKey,pub end:FaceKey,pub direction:[f64;3],
@@ -27,6 +28,24 @@ pub struct Proposal {
 /// Shortest edge-count path in a bounded graph. The shortest path is not
 /// necessarily the design chain; user/AI review must confirm each contributor.
 pub fn propose(scene:&ValidatedScene,trim:&TrimInput,target:&Target)->Result<Proposal,String>{
+    solve(scene,trim,target,None,None)
+}
+/// Rank scores only weight finite contact hypotheses; abstained or absent edges are excluded.
+pub fn ranked(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rank:&crate::semantic::RankReport)->Result<Proposal,String>{
+    if rank.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
+    solve(scene,trim,target,Some(rank),None)
+}
+/// Explicitly selected path must be simple, connected and supported by the current graph.
+pub fn selected(scene:&ValidatedScene,trim:&TrimInput,target:&Target,nodes:&[FaceKey])->Result<Proposal,String>{
+    solve(scene,trim,target,None,Some(nodes))
+}
+#[derive(Clone,Copy)]
+struct QueueEntry{cost:f64,node:usize}
+impl PartialEq for QueueEntry{fn eq(&self,o:&Self)->bool{self.cost.total_cmp(&o.cost)==Ordering::Equal&&self.node==o.node}}
+impl Eq for QueueEntry{}
+impl Ord for QueueEntry{fn cmp(&self,o:&Self)->Ordering{o.cost.total_cmp(&self.cost).then_with(||o.node.cmp(&self.node))}}
+impl PartialOrd for QueueEntry{fn partial_cmp(&self,o:&Self)->Option<Ordering>{Some(self.cmp(o))}}
+fn solve(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rank:Option<&crate::semantic::RankReport>,selected:Option<&[FaceKey]>)->Result<Proposal,String>{
     let n=norm(target.direction);
     if !n.is_finite()||n<1e-14||target.start==target.end{return Err("invalid target".into())}
     let axis=target.direction.map(|x|x/n);
@@ -57,10 +76,48 @@ pub fn propose(scene:&ValidatedScene,trim:&TrimInput,target:&Target)->Result<Pro
     for ns in &mut adj{ns.sort_unstable();}
     let mut predecessor=vec![None;planes.len()];
     predecessor[start]=Some((start,"start"));
-    let mut q=VecDeque::from([start]);
-    while let Some(a)=q.pop_front(){
-        if a==end{break}
-        for &(b,k) in &adj[a]{if predecessor[b].is_none(){predecessor[b]=Some((a,k));q.push_back(b);}}
+    if let Some(nodes)=selected{
+        if nodes.len()<2||nodes.len()>planes.len()||nodes.first()!=Some(&target.start)||nodes.last()!=Some(&target.end){
+            return Err("selected path endpoint or length mismatch".into())
+        }
+        let mut visited=BTreeSet::new();
+        let mut prev=start;visited.insert(start);
+        for key in &nodes[1..]{
+            let b=*index.get(key).ok_or("selected path contains non-axial face")?;
+            if !visited.insert(b){return Err("selected path repeats a face".into())}
+            let (_,kind)=adj[prev].iter().find(|(n,_)|*n==b).ok_or("selected path edge has no geometry evidence")?;
+            predecessor[b]=Some((prev,*kind));prev=b;
+        }
+    }else if let Some(rank)=rank{
+        let mut weights=BTreeMap::new();
+        for r in &rank.candidates{
+            if r.candidate.relation_kind!="finite_planar_contact"||r.abstained{continue}
+            let a=&r.candidate.a;let b=&r.candidate.b;
+            if !r.raw_score.is_finite(){return Err("invalid rank score".into())}
+            // Positive bounded cost, monotonic with raw relevance, not probability.
+            let cost=2.0-r.raw_score.tanh();
+            if weights.insert((a.min(b),a.max(b)),cost).is_some(){return Err("duplicate ranked link".into())}
+        }
+        let mut distance=vec![f64::INFINITY;planes.len()];distance[start]=0.;
+        let mut queue=BinaryHeap::from([QueueEntry{cost:0.,node:start}]);
+        while let Some(QueueEntry{cost,node:a})=queue.pop(){
+            if cost>distance[a]{continue}
+            if a==end{break}
+            for &(b,k) in &adj[a]{
+                let w=if k=="finite_planar_contact_candidate"{
+                    let (x,y)=(planes[a].0,planes[b].0);
+                    let Some(w)=weights.get(&(x.min(y),x.max(y)))else{continue};*w
+                }else{1.};
+                let next=cost+w;
+                if next<distance[b]{distance[b]=next;predecessor[b]=Some((a,k));queue.push(QueueEntry{cost:next,node:b});}
+            }
+        }
+    }else{
+        let mut q=VecDeque::from([start]);
+        while let Some(a)=q.pop_front(){
+            if a==end{break}
+            for &(b,k) in &adj[a]{if predecessor[b].is_none(){predecessor[b]=Some((a,k));q.push_back(b);}}
+        }
     }
     let mut here=end;
     let mut edges=Vec::new();
@@ -77,5 +134,5 @@ pub fn propose(scene:&ValidatedScene,trim:&TrimInput,target:&Target)->Result<Pro
     if !sum.is_finite()||!nominal_mm.is_finite()||(sum-nominal_mm).abs()>1e-8*(1.+nominal_mm.abs()){
         return Err("candidate closure failed".into())
     }
-    Ok(Proposal{document_key:scene.document_key.clone(),edges,nominal_mm,checked_dimension_pairs:checks,status:"nominal_only_requires_confirmation_and_tolerances"})
+    Ok(Proposal{document_key:scene.document_key.clone(),edges,nominal_mm,checked_dimension_pairs:checks,status:if rank.is_some(){"ranked_nominal_path_requires_confirmation"}else if selected.is_some(){"selected_nominal_path_revalidated"}else{"nominal_only_requires_confirmation_and_tolerances"}})
 }

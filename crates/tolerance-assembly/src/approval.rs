@@ -48,7 +48,13 @@ pub fn evaluate(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rules:&Cata
         a.reviewer.trim().is_empty()||a.direction!=target.direction{
         return Err("approval revision, direction or reviewer mismatch".into())
     }
-    let path=proposal::propose(scene,trim,target)?;
+    if a.edges.is_empty()||a.edges.len()>100_000{return Err("empty or oversized approval path".into())}
+    let mut nodes=Vec::with_capacity(a.edges.len()+1);nodes.push(target.start.clone());
+    for edge in &a.edges{
+        if nodes.last()!=Some(&edge.from){return Err("disconnected approval path".into())}
+        nodes.push(edge.to.clone());
+    }
+    let path=proposal::selected(scene,trim,target,&nodes)?;
     let suggestion=catalog::suggest(&path,rules,ctx)?;
     if a.edges.len()!=path.edges.len(){return Err("approval must cover every proposed edge".into())}
     let mut terms=Vec::new();let mut traces=Vec::new();
