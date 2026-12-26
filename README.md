@@ -92,3 +92,15 @@ rejecting incompatible redundant inputs and measurements affected by uncontrolle
 DOF. The example is synthetic and assumes ideal bilateral mates, not clearance,
 compliance, collision or finite-motion simulation. The upstream Drafton native
 adapter remains an unverified integration task.
+
+## Explicit geometric zone checks and full export
+```sh
+cargo run -p tolerance-cli -- --brep examples/gdt.exchange.json --gdt examples/gdt.scenario.json
+cargo run -p tolerance-cli -- --inspect-export examples/assembly.exchange.json examples/assembly.trim.json examples/assembly.cylinders.json
+tolerance --drafton-step-full /path/to/drafton model.step new-output-dir revision-key
+```
+The geometric zones use an explicitly confirmed nominal orthogonal datum
+frame and supplied observations. Fixed slabs and an observed straight axis
+segment are evaluated against explicit bounds; material-condition bonus is
+a limited scenario, not complete standards conformance. The cylinder adapter
+is staged source pending actual native compilation and real STEP validation.

@@ -13,6 +13,7 @@ pub mod approval;
 pub mod spatial;
 pub mod mate_sdt;
 pub mod datum_candidates;
+pub mod gdt;
 pub mod training;
 pub mod proposal;
 

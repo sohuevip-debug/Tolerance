@@ -132,3 +132,17 @@ trim sidecars; reference length and model training-data identifier must be expli
   the correlated statistical solver. Gauge-fixed sensitivities only; remaining
   free motion is not bounded. Native cylindrical extraction, non-linear contact
   and GD&T standard semantics are still pending.
+
+## Full-cylinder adapter and explicit geometric-zone scenarios
+- Native staged cylinder export: canonical full-band topology / native exact
+  p-curve basis and seam checks, geometric parity, material-side probes. New
+  optional cylinder sidecar and full inspection/fit/datum report, old planar
+  command preserved. Native adapter is not built by standalone CI.
+- P8 initial nominal orthogonal three-plane datum reference frame (explicit face
+  references/signs); sampled fixed-normal form, fixed parallel/perpendicular
+  oriented slabs, explicit observed axis segment cylindrical-position zone.
+  User-provided material condition, internal/external role and size limits give
+  bonus scenario calculation; out-of-size observations fail, trace inputs.
+  These are explicit geometric zone checks, not a complete ASME/ISO GD&T
+  implementation, minimum-zone flatness fitting, physical datum simulator,
+  derived median line, virtual condition, or whole-surface conformance.
