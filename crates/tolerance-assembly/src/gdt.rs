@@ -85,7 +85,7 @@ fn slab(points:&[V],n:V)->Result<f64,String>{
     for p in points{let x=dot(sub(*p,points[0]),n);if !x.is_finite(){return Err("slab projection overflow".into())}lo=lo.min(x);hi=hi.max(x)}
     Ok(hi-lo)
 }
-fn compute_bonus(b:&Bonus)->Result<(f64,bool),String>{
+pub(crate) fn compute_bonus(b:&Bonus)->Result<(f64,bool),String>{
     if b.source.trim().is_empty()||!b.lower_size_mm.is_finite()||!b.upper_size_mm.is_finite()||
         !b.observed_size_mm.is_finite()||b.lower_size_mm<=0.||b.upper_size_mm<b.lower_size_mm||b.observed_size_mm<=0.{
         return Err("invalid explicit size condition".into())

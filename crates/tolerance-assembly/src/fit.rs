@@ -51,20 +51,17 @@ fn offset(p:[f64;3],c:&WorldCylinder)->f64{
     let v=dot(d,c.axis_direction);
     norm([d[0]-v*c.axis_direction[0],d[1]-v*c.axis_direction[1],d[2]-v*c.axis_direction[2]])
 }
-struct Band<'a>{p:&'a CylinderPatch,c:&'a WorldCylinder,error:f64}
-pub fn discover(scene:&ValidatedScene,input:&CylinderTrimInput,policy:FitPolicy)->Result<FitReport,String>{
-    if scene.document_key!=input.document_key{return Err("cylinder trim document mismatch".into())}
-    if !policy.coaxial_mm.is_finite()||policy.coaxial_mm<=0.||
-        !policy.min_overlap_mm.is_finite()||policy.min_overlap_mm<=0.||
-        !policy.max_abs_radial_clearance_mm.is_finite()||policy.max_abs_radial_clearance_mm<0.||
-        policy.max_pairs==0||policy.max_pairs>1_000_000||input.cylinders.len()>100_000{return Err("invalid fit policy".into())}
+pub(crate) struct Band<'a>{pub(crate) p:&'a CylinderPatch,pub(crate) c:&'a WorldCylinder,pub(crate) error:f64}
+/// Common finite-band evidence validation, independent of pair-search budget.
+pub(crate) fn validated_bands<'a>(scene:&'a ValidatedScene,input:&'a CylinderTrimInput)->Result<(Vec<Band<'a>>,usize),String>{
+    if scene.document_key!=input.document_key||input.cylinders.len()>100_000{return Err("invalid cylinder-band revision or budget".into())}
     let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     let mut bands=BTreeMap::new();let mut seen=BTreeSet::new();
-    let mut out=FitReport{candidates:vec![],skipped_unsupported:0,checked_pairs:0,truncated:false};
+    let mut skipped=0;
     for p in &input.cylinders{
         if !seen.insert(&p.face){return Err("duplicate cylinder trim".into())}
         let f=faces.get(&p.face).ok_or("unknown cylinder face")?;
-        if !p.exact_full_band{out.skipped_unsupported+=1;continue}
+        if !p.exact_full_band{skipped+=1;continue}
         let AnalyticSurface::Cylinder(c)=&f.surface else{return Err("not a cylindrical face".into())};
         let error=f.geometric_error_mm;
         if !error.is_finite()||error<0.{return Err("invalid cylinder error".into())}
@@ -76,7 +73,17 @@ pub fn discover(scene:&ValidatedScene,input:&CylinderTrimInput,policy:FitPolicy)
         if !span.is_finite()||span<=2.*error.max(1e-9){return Err("degenerate cylindrical band".into())}
         bands.insert(&p.face,Band{p,c,error});
     }
-    let bands:Vec<_>=bands.into_values().collect();
+    Ok((bands.into_values().collect(),skipped))
+}
+
+pub fn discover(scene:&ValidatedScene,input:&CylinderTrimInput,policy:FitPolicy)->Result<FitReport,String>{
+    if scene.document_key!=input.document_key{return Err("cylinder trim document mismatch".into())}
+    if !policy.coaxial_mm.is_finite()||policy.coaxial_mm<=0.||
+        !policy.min_overlap_mm.is_finite()||policy.min_overlap_mm<=0.||
+        !policy.max_abs_radial_clearance_mm.is_finite()||policy.max_abs_radial_clearance_mm<0.||
+        policy.max_pairs==0||policy.max_pairs>1_000_000||input.cylinders.len()>100_000{return Err("invalid fit policy".into())}
+    let (bands,skipped_unsupported)=validated_bands(scene,input)?;
+    let mut out=FitReport{candidates:vec![],skipped_unsupported,checked_pairs:0,truncated:false};
     for (i,a) in bands.iter().enumerate(){for b in &bands[i+1..]{
         if out.checked_pairs>=policy.max_pairs{out.truncated=true;return Ok(out)}
         out.checked_pairs+=1;

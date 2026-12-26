@@ -6,6 +6,7 @@ mod charts;
 mod annotation;
 mod network;
 mod constraint_view;
+mod pattern_view;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -230,9 +231,9 @@ impl Workbench{
         });
         let content=if r.job==Job::AutoModel{
             let old=self.report_section;
-            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
+            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts","Hole patterns"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
             if old!=self.report_section{self.report_item=0;self.editor.clear();self.editor_title.clear();}
-            let section=["network","axial","radial","functional_gaps","datum_drafts"][self.report_section.min(4)];
+            let section=["network","axial","radial","functional_gaps","datum_drafts","hole_patterns"][self.report_section.min(5)];
             if self.report_section==0&&network::show(ui,&content[section],&mut self.network_state,&mut self.selected){self.show_report=false;}
             &content[section]
         }else{content};
@@ -247,6 +248,7 @@ impl Workbench{
             if let Some(v)=item.get(key){ui.label(format!("{key}: {v}"));}
         }
         if r.job==Job::AutoModel&&self.report_section==4&&constraint_view::datum(ui,item,&mut self.selected){self.show_report=false;}
+        if ((r.job==Job::AutoModel&&self.report_section==5)||r.job==Job::PatternPosition)&&pattern_view::show(ui,item,&mut self.selected){self.show_report=false;}
         review::chain(ui,item,&mut self.selected);
         charts::show(ui,item,content);
         let mut keys=Vec::new();let mut budget=10_000;face_keys(item,&mut keys,&mut budget);
@@ -257,7 +259,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }

@@ -33,6 +33,8 @@ pub mod auto_model;
 pub mod selected_target;
 pub mod datum_draft;
 pub mod constraint_audit;
+pub mod hole_pattern;
+pub mod pattern_position;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};
