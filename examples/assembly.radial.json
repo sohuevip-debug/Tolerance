@@ -1,0 +1,28 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "hole": {
+    "occurrence_key": "A",
+    "geometry_id": 1,
+    "topology_id": 3
+  },
+  "shaft": {
+    "occurrence_key": "B",
+    "geometry_id": 2,
+    "topology_id": 3
+  },
+  "confirmed_fit": true,
+  "hole_diameter_deviation": [
+    0,
+    0.04
+  ],
+  "shaft_diameter_deviation": [
+    -0.02,
+    0
+  ],
+  "hole_diameter_sigma_mm": null,
+  "shaft_diameter_sigma_mm": null,
+  "radial_limits_mm": [
+    0,
+    0.2
+  ]
+}

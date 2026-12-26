@@ -43,3 +43,10 @@
 
 ## Radial scenario increment
 Confirmed cross-occurrence coaxial hole/shaft radial stackup, explicit diameter deviations and sigma conversion, closure and negative tests. No automatic fit classification or trimmed contact claim.
+
+## Finite planar contact and nominal path increment
+- Document-scoped trim sidecar: exact single convex straight-edge outer loop (no holes), world-mm vertices and explicit outward normals. Invalid polygons, stale references and unsupported trim evidence rejected or skipped.
+- Convex support-plane projection, opposing exterior normals, finite overlap area and separation bound. Output remains an engineering contact hypothesis, not full solid interference or assembly DOF proof.
+- Nominal-only axial path suggestion: same occurrence axial dimensions and finite contact candidates, bounded shortest-path search; no guessed tolerances or inferred yield. Target is explicitly selected. Radial analysis is available via CLI.
+- Commands: `--contacts examples/assembly.trim.json`, `--propose examples/assembly.trim.json examples/assembly.target.json`, `--radial examples/assembly.radial.json` after `--brep examples/assembly.exchange.json`.
+- The supplied sidecar is synthetic. Drafton extraction of exact trimmed boundaries, material side verification, cylindrical finite extent and collision checks still need native adapter integration and real assembly tests. AI semantic ranking is not yet implemented.

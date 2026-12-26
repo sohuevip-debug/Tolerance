@@ -1,0 +1,75 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "planar_patches": [
+    {
+      "face": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "exact_single_convex_loop": true,
+      "vertices_mm": [
+        [
+          0,
+          0,
+          10
+        ],
+        [
+          2,
+          0,
+          10
+        ],
+        [
+          2,
+          2,
+          10
+        ],
+        [
+          0,
+          2,
+          10
+        ]
+      ],
+      "outward_normal": [
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "face": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "exact_single_convex_loop": true,
+      "vertices_mm": [
+        [
+          1,
+          0,
+          10
+        ],
+        [
+          3,
+          0,
+          10
+        ],
+        [
+          3,
+          2,
+          10
+        ],
+        [
+          1,
+          2,
+          10
+        ]
+      ],
+      "outward_normal": [
+        0,
+        0,
+        -1
+      ]
+    }
+  ]
+}

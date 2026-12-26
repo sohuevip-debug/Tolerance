@@ -1,0 +1,17 @@
+{
+  "start": {
+    "occurrence_key": "A",
+    "geometry_id": 1,
+    "topology_id": 1
+  },
+  "end": {
+    "occurrence_key": "B",
+    "geometry_id": 2,
+    "topology_id": 2
+  },
+  "direction": [
+    0,
+    0,
+    1
+  ]
+}

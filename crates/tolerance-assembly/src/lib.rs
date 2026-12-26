@@ -4,6 +4,8 @@
 
 pub mod relations;
 pub mod axial;
+pub mod contact;
+pub mod proposal;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};
