@@ -273,3 +273,5 @@ mod tests {
 }
 
 pub mod contact_projection;
+
+pub mod bounded_lm;
