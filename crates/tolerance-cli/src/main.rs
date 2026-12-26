@@ -3,7 +3,7 @@ mod drafton_run;
 use tolerance_core::{analyze, Deviation, DimensionTerm, EvidenceSource, Stackup};
 
 fn usage() -> &'static str {
-    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json> | --suggest-tolerances <trim.json> <target.json> <catalog.json> <context.json> | --approved-stackup <trim.json> <target.json> <catalog.json> <context.json> <approval.json> | --sdt <scenario.json> | --datum-candidates <trim.json> <cylinders.json> | --constraint-system <scenario.json> <trim.json> <cylinders.json> | --mate-sdt <scenario.json> <trim.json> <cylinders.json> | --gdt <scenario.json>] | tolerance --semantic-train <dataset.json> | tolerance --inspect-export <exchange.json> <trim.json> [cylinders.json] | tolerance --drafton-step <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --drafton-step-full <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
+    "Usage: tolerance --brep <exchange.json> [--axial <scenario.json> | --radial <scenario.json> | --contacts <trim.json> | --fits <cylinder-trim.json> | --propose <trim.json> <target.json> | --dof <scenario.json> <trim.json> <cylinders.json> | --semantic-features <trim.json> <cylinders.json> <reference-mm> | --semantic-rank <trim.json> <cylinders.json> <model.json> | --suggest-tolerances <trim.json> <target.json> <catalog.json> <context.json> | --approved-stackup <trim.json> <target.json> <catalog.json> <context.json> <approval.json> | --sdt <scenario.json> | --optimize-sdt <scenario.json> <policy.json> | --datum-candidates <trim.json> <cylinders.json> | --constraint-system <scenario.json> <trim.json> <cylinders.json> | --mate-sdt <scenario.json> <trim.json> <cylinders.json> | --gdt <scenario.json>] | tolerance --form <scenario.json> | tolerance --semantic-train <dataset.json> | tolerance --inspect-export <exchange.json> <trim.json> [cylinders.json] | tolerance --drafton-step <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --drafton-step-full <drafton-exe> <step-file> <new-output-dir> <revision-key> | tolerance --example | tolerance --csv <path> [--limits <lower_mm> <upper_mm>]\nCSV format: id,nominal_mm,lower_deviation_mm,upper_deviation_mm,sensitivity[,normal_sigma_mm]\nAll values must be in mm. Missing process sigma disables probabilistic output.\n"
 }
 fn read_csv(path: &str, limits: Option<(f64,f64)>) -> Result<Stackup,String> {
     let data=fs::read_to_string(path).map_err(|e|e.to_string())?;
@@ -67,6 +67,11 @@ fn brep_mode(args:&[String])->Result<(),String>{
             let report=mate_sdt::evaluate(&scene,&planes,&cylinders,scenario)?;
             println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
         }
+    } else if args.len()==5 && args[2]=="--optimize-sdt" {
+        let scenario:spatial::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
+        let policy:tolerance_core::multi_allocation::Policy=serde_json::from_str(&read(&args[4])?).map_err(|e|e.to_string())?;
+        let report=tolerance_assembly::spatial_allocation::optimize(&scene,scenario,&policy)?;
+        println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
     } else if args.len()==4 && args[2]=="--sdt" {
         let scenario:spatial::Scenario=serde_json::from_str(&read(&args[3])?).map_err(|e|e.to_string())?;
         let report=spatial::evaluate(&scene,&scenario)?;
@@ -145,6 +150,12 @@ fn brep_mode(args:&[String])->Result<(),String>{
 }
 fn run()->Result<(),String>{
     let args:Vec<String>=env::args().skip(1).collect();
+    if args.len()==2 && args[0]=="--form" {
+        let scenario:tolerance_core::form::Scenario=serde_json::from_str(&fs::read_to_string(&args[1]).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        let report=tolerance_core::form::evaluate(&scenario)?;
+        println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
+        return Ok(());
+    }
     if args.len()==2 && args[0]=="--semantic-train" {
         let data:tolerance_assembly::training::Dataset=serde_json::from_str(&fs::read_to_string(&args[1]).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         let report=tolerance_assembly::training::train(&data)?;

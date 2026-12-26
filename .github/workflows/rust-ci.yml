@@ -35,6 +35,8 @@ jobs:
       - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --mate-sdt examples/assembly.mate-sdt.json examples/assembly.trim.json examples/assembly.cylinders.json
       - run: cargo run -p tolerance-cli -- --inspect-export examples/assembly.exchange.json examples/assembly.trim.json examples/assembly.cylinders.json
       - run: cargo run -p tolerance-cli -- --brep examples/gdt.exchange.json --gdt examples/gdt.scenario.json
+      - run: cargo run -p tolerance-cli -- --form examples/form.circularity.json
+      - run: cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --optimize-sdt examples/assembly.sdt.json examples/assembly.sdt-allocation.json
       - run: cargo clippy --workspace --all-targets
       - run: cargo build --workspace --release
       - name: Upload Windows CLI

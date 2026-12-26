@@ -146,3 +146,15 @@ trim sidecars; reference length and model training-data identifier must be expli
   These are explicit geometric zone checks, not a complete ASME/ISO GD&T
   implementation, minimum-zone flatness fitting, physical datum simulator,
   derived median line, virtual condition, or whole-surface conformance.
+
+## Sampled form and multi-output allocation
+- P8: 2D minimum strip from convex hull, section circularity and fixed-direction
+  cylindrical radial form with finite center-box branch-and-bound, numerical
+  interval, error budget and three-way evaluation. Explicit observation source;
+  not full free-axis minimum-zone GD&T or native measurement acquisition.
+- P9: convex multi-output worst-case SDT allocation for symmetric variables,
+  explicit cost evidence and process width bounds; numerical primal/dual gap,
+  conservative feasibility checks and independent final SDT re-evaluation.
+  Not a calibrated manufacturing cost model. Gaussian predictions invalidated.
+- Pending: GD&T/SDT geometric error mapping, free-axis form/flatness, a real
+  native Drafton STEP regression corpus and original desktop workspace.

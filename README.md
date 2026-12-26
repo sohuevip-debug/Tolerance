@@ -104,3 +104,24 @@ frame and supplied observations. Fixed slabs and an observed straight axis
 segment are evaluated against explicit bounds; material-condition bonus is
 a limited scenario, not complete standards conformance. The cylinder adapter
 is staged source pending actual native compilation and real STEP validation.
+
+## Sampled form and multi-output tolerance allocation
+```sh
+cargo run -p tolerance-cli -- --form examples/form.circularity.json
+cargo run -p tolerance-cli -- --brep examples/assembly.exchange.json --optimize-sdt examples/assembly.sdt.json examples/assembly.sdt-allocation.json
+```
+Form input is explicit measured or synthetic observations, not the nominal STEP
+surface. Straightness uses a finite 2D convex-hull minimum strip. Circularity
+and parallel-axis cylindrical form use bounded minimum annulus search with
+numerical lower/upper estimates, a computational budget, and an indeterminate
+status when appropriate. The projection frame uses u=normalize(seed cross axis),
+v=axis cross u; seed is world X unless |axis X|>0.8, then world Y. The box and
+returned center use these coordinates relative to the supplied origin.
+Neither the finite samples nor the bounded search establish global free-axis
+cylindricity or whole-surface standards compliance.
+
+Allocation minimizes an explicit reciprocal surrogate cost with symmetric
+per-variable limits and all SDT worst-case output limits, reports a numerical
+primal/dual gap, and re-verifies the resulting scenario. Existing Gaussian data
+is discarded because a tolerance decision is not a process distribution.
+No cost or yield is inferred from nominal geometry.
