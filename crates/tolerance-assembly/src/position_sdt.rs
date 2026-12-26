@@ -1,23 +1,38 @@
 //! First-order cylindrical axis-position zone, with explicitly reviewed
 //! nominal target/reference axes and segment stations. No PMI inference.
 use serde::{Deserialize,Serialize};
-use tolerance_core::{sdt,zone_sdt};
+use tolerance_core::{sdt,zone_sdt,material_zone};
+use crate::gdt::{FeatureType,MaterialCondition};
 use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
 use crate::relations::{dot,norm,sub};
 use crate::mobility::cross;
 type V=[f64;3];
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialPolicy{
+    pub feature_type:FeatureType,pub condition:MaterialCondition,pub source:String,
+    pub lower_size_mm:f64,pub upper_size_mm:f64,pub nominal_size_mm:f64,
+    /// In precisely the same order as SDT variables; mm per variable unit.
+    pub size_coefficients_mm_per_unit:Vec<f64>,
+}
+#[derive(Debug,Serialize)]
+pub struct MaterialReport{
+    pub policy:MaterialPolicy,pub predicted_size_range_mm:[f64;2],pub size_interval_within_limits:bool,
+    pub worst_position_minus_allowance_mm:f64,pub joint_worst_case_pass:bool,
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub document_key:String,pub reviewer:String,pub source:String,pub target:FaceKey,pub reference:FaceKey,
     pub target_stations_mm:[f64;2],pub diameter_limit_mm:f64,pub variables:Vec<sdt::Variable>,
     pub effects:Vec<sdt::Effect>,pub max_linear_rotation_rad:f64,
+    #[serde(default)] pub material:Option<MaterialPolicy>,
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub reviewer:String,pub source:String,pub target:FaceKey,pub reference:FaceKey,
     pub target_stations_mm:[f64;2],pub projected_directions:[V;2],pub endpoint_radial_upper_mm:[f64;2],
-    pub worst_zone_diameter_mm:f64,pub diameter_limit_mm:f64,pub worst_case_pass:bool,pub sdt:sdt::Report,pub status:&'static str,
+    pub worst_zone_diameter_mm:f64,pub diameter_limit_mm:f64,pub worst_case_pass:bool,pub sdt:sdt::Report,pub material:Option<MaterialReport>,pub status:&'static str,
 }
 pub fn evaluate(scene:&ValidatedScene,s:Scenario)->Result<Report,String>{
     if scene.document_key!=s.document_key||s.reviewer.trim().is_empty()||s.source.trim().is_empty()||
@@ -51,9 +66,29 @@ pub fn evaluate(scene:&ValidatedScene,s:Scenario)->Result<Report,String>{
         [&report.jacobian_mm_per_unit[i],&report.jacobian_mm_per_unit[i+1]],&bounds);
     let endpoints=[eval(0)?,eval(2)?];let diameter=2.*endpoints[0].max(endpoints[1]);
     if !diameter.is_finite(){return Err("axis zone diameter overflow".into())}
+    let material=if let Some(p)=s.material{
+        if p.source.trim().is_empty()||!p.lower_size_mm.is_finite()||!p.upper_size_mm.is_finite()||
+            !p.nominal_size_mm.is_finite()||p.lower_size_mm<=0.||p.lower_size_mm>p.upper_size_mm||p.nominal_size_mm<=0.||
+            p.size_coefficients_mm_per_unit.len()!=bounds.len()||p.size_coefficients_mm_per_unit.iter().any(|x|!x.is_finite()){
+            return Err("invalid reviewed size policy".into())
+        }
+        let mut lo=p.nominal_size_mm;let mut hi=p.nominal_size_mm;
+        for (&j,&(l,h)) in p.size_coefficients_mm_per_unit.iter().zip(&bounds){lo+=(j*l).min(j*h);hi+=(j*l).max(j*h);}
+        if !lo.is_finite()||!hi.is_finite(){return Err("size interval overflow".into())}
+        let from_lower=matches!((p.feature_type,p.condition),(FeatureType::Internal,MaterialCondition::Maximum)|(FeatureType::External,MaterialCondition::Minimum));
+        let sign=if from_lower{1.}else{-1.};
+        let base=s.diameter_limit_mm+if from_lower{p.nominal_size_mm-p.lower_size_mm}else{p.upper_size_mm-p.nominal_size_mm};
+        let coefficients:Vec<_>=p.size_coefficients_mm_per_unit.iter().map(|x|sign*x).collect();
+        let excess=|i:usize|material_zone::worst_excess([report.outputs[i].nominal_mm,report.outputs[i+1].nominal_mm],
+            [&report.jacobian_mm_per_unit[i],&report.jacobian_mm_per_unit[i+1]],base,&coefficients,&bounds);
+        let worst=excess(0)?.max(excess(2)?);
+        let size_ok=lo>=p.lower_size_mm&&hi<=p.upper_size_mm;
+        Some(MaterialReport{policy:p,predicted_size_range_mm:[lo,hi],size_interval_within_limits:size_ok,
+            worst_position_minus_allowance_mm:worst,joint_worst_case_pass:size_ok&&worst<=0.})
+    }else{None};
     Ok(Report{document_key:s.document_key,reviewer:s.reviewer,source:s.source,target:s.target,reference:s.reference,
         target_stations_mm:s.target_stations_mm,projected_directions:[u,v],endpoint_radial_upper_mm:endpoints,
-        worst_zone_diameter_mm:diameter,diameter_limit_mm:s.diameter_limit_mm,worst_case_pass:diameter<=s.diameter_limit_mm,sdt:report,
+        worst_zone_diameter_mm:diameter,diameter_limit_mm:s.diameter_limit_mm,worst_case_pass:material.as_ref().map_or(diameter<=s.diameter_limit_mm,|m|m.joint_worst_case_pass),sdt:report,material,
         status:"first_order_nominal_reference_axis_segment_zone_explicit_stations_no_trim_or_standard_certification"})
 }
 
@@ -70,6 +105,13 @@ mod tests{
         let(scene,s)=fixture();let r=evaluate(&scene,s).unwrap();
         assert!((r.worst_zone_diameter_mm-0.14).abs()<1e-9);
         assert!(r.worst_case_pass&&r.sdt.gaussian_source.is_none());
+    }
+    #[test]fn material_coupling_and_size_rejection(){
+        let(scene,mut s)=fixture();s.diameter_limit_mm=0.1;
+        s.material=Some(MaterialPolicy{feature_type:FeatureType::External,condition:MaterialCondition::Maximum,source:"synthetic".into(),lower_size_mm:9.6,upper_size_mm:9.9,nominal_size_mm:9.8,size_coefficients_mm_per_unit:vec![0.,0.]});
+        let r=evaluate(&scene,s).unwrap();assert!(r.worst_case_pass&&r.material.unwrap().joint_worst_case_pass);
+        let(_,mut s)=fixture();s.material=Some(MaterialPolicy{feature_type:FeatureType::External,condition:MaterialCondition::Maximum,source:"synthetic".into(),lower_size_mm:9.6,upper_size_mm:9.9,nominal_size_mm:10.,size_coefficients_mm_per_unit:vec![0.,0.]});
+        assert!(!evaluate(&scene,s).unwrap().worst_case_pass);
     }
     #[test]fn position_rejects_stale_or_reports_failure(){
         let(scene,mut s)=fixture();s.diameter_limit_mm=0.01;

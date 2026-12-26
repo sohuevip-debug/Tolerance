@@ -1,0 +1,89 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "reviewer": "Synthetic reviewer",
+  "source": "Explicit synthetic stations and positional requirement",
+  "target": {
+    "occurrence_key": "B",
+    "geometry_id": 2,
+    "topology_id": 3
+  },
+  "reference": {
+    "occurrence_key": "A",
+    "geometry_id": 1,
+    "topology_id": 3
+  },
+  "target_stations_mm": [
+    0,
+    10
+  ],
+  "diameter_limit_mm": 0.1,
+  "variables": [
+    {
+      "id": "shift-x",
+      "unit": "mm",
+      "source": "Synthetic interval",
+      "lower": -0.03,
+      "upper": 0.03
+    },
+    {
+      "id": "tilt-y",
+      "unit": "rad",
+      "source": "Synthetic interval",
+      "lower": -0.002,
+      "upper": 0.002
+    }
+  ],
+  "effects": [
+    {
+      "variable_id": "shift-x",
+      "endpoint": "b",
+      "pivot_mm": [
+        0,
+        0,
+        0
+      ],
+      "translation_mm_per_unit": [
+        1,
+        0,
+        0
+      ],
+      "rotation_rad_per_unit": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "variable_id": "tilt-y",
+      "endpoint": "b",
+      "pivot_mm": [
+        0,
+        0,
+        0
+      ],
+      "translation_mm_per_unit": [
+        0,
+        0,
+        0
+      ],
+      "rotation_rad_per_unit": [
+        0,
+        1,
+        0
+      ]
+    }
+  ],
+  "max_linear_rotation_rad": 0.01,
+  "material": {
+    "feature_type": "external",
+    "condition": "maximum",
+    "source": "Synthetic shaft size assumptions",
+    "lower_size_mm": 9.6,
+    "upper_size_mm": 9.9,
+    "nominal_size_mm": 9.8,
+    "size_coefficients_mm_per_unit": [
+      0.5,
+      0
+    ]
+  }
+}

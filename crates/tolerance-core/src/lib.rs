@@ -10,6 +10,7 @@ pub mod multi_allocation;
 pub mod form;
 pub mod form3d;
 pub mod zone_sdt;
+pub mod material_zone;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceSource {
