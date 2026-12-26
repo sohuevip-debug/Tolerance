@@ -1,0 +1,42 @@
+{
+  "document_key": "synthetic-assembly-1",
+  "fixed_occurrences": [
+    "A"
+  ],
+  "reference_origin_mm": [
+    0,
+    0,
+    10
+  ],
+  "reference_length_mm": 10,
+  "mates": [
+    {
+      "a": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 2
+      },
+      "b": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 1
+      },
+      "kind": "ideal_planar",
+      "confirmed_ideal_bilateral": true
+    },
+    {
+      "a": {
+        "occurrence_key": "A",
+        "geometry_id": 1,
+        "topology_id": 3
+      },
+      "b": {
+        "occurrence_key": "B",
+        "geometry_id": 2,
+        "topology_id": 3
+      },
+      "kind": "ideal_cylindrical",
+      "confirmed_ideal_bilateral": true
+    }
+  ]
+}

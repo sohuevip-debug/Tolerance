@@ -58,3 +58,16 @@ axial overlap and excessive nominal radial clearance. Output candidates require 
 confirmation, not automatic hole/shaft design intent or collision claims. Synthetic 
 `--fits examples/assembly.cylinders.json` exercises the positive and negative cases.
 Native extraction, material side inference and calibrated AI remain open.
+
+## Native planar extraction and ideal-mate mobility increment
+- Drafton integration source optionally exports a planar trim sidecar using canonical
+  loop/coedge identities, OCCT degree-one curve and endpoint checks, plane/area parity
+  and point containment for material side. Initial scope native-mm rigid occurrences
+  and one convex straight-edge outer loop. It is staged, not native-compiled.
+- Mobility: engineer-confirmed bilateral ideal planar/cylindrical mates must have
+  finite geometric evidence. Reference-origin rigid body twist Jacobian, numerical
+  rank, remaining instantaneous DOF and redundant rows. Not a unilateral contact,
+  interference, clearance or finite-motion solver. Current budget 64 occurrences.
+- CLI `--dof examples/assembly.mobility.json examples/assembly.trim.json examples/assembly.cylinders.json`
+  after `--brep examples/assembly.exchange.json`. Synthetic tests, actual Drafton
+  runtime/native regression pending; no AI inference claim.
