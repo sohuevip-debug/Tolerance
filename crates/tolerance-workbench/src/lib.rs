@@ -62,17 +62,17 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{AutoModel,ConstraintAudit,Gdt,PatternPosition,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
+pub enum Job{AutoModel,ConstraintAudit,Gdt,PatternPosition,RigidContact,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
 impl Job{
-    pub const ALL:[Self;17]=[Self::AutoModel,Self::ConstraintAudit,Self::Gdt,Self::PatternPosition,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
+    pub const ALL:[Self;18]=[Self::AutoModel,Self::ConstraintAudit,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
     pub fn label(self)->&'static str{match self{
-        Self::AutoModel=>"AI unified model generation",Self::ConstraintAudit=>"Constraint audit / free DOF",Self::Gdt=>"Confirmed GD&T checks",Self::PatternPosition=>"Reviewed hole pattern position",Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
+        Self::AutoModel=>"AI unified model generation",Self::ConstraintAudit=>"Constraint audit / free DOF",Self::Gdt=>"Confirmed GD&T checks",Self::PatternPosition=>"Reviewed hole pattern position",Self::RigidContact=>"Nonlinear rigid assembly contact",Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
         Self::Discover=>"Discover functional gaps",Self::DraftAxial=>"AI axial model draft",Self::ApprovedAxial=>"Approved axial analysis",
         Self::DraftRadial=>"AI radial model draft",Self::ApprovedRadial=>"Approved radial analysis",Self::DraftSpatial=>"Spatial model draft",
         Self::Shared=>"Shared stack-ups",Self::OptimizeShared=>"Optimize shared stack-ups",Self::JointFit=>"Joint fit & quality",Self::OptimizeJointFit=>"Optimize joint fit",
     }}
     pub fn roles(self)->&'static [&'static str]{match self{
-        Self::ConstraintAudit=>&["Confirmed mobility scenario"],Self::Gdt=>&["Confirmed GD&T scenario"],Self::PatternPosition=>&["Reviewed pattern scenario"],
+        Self::ConstraintAudit=>&["Confirmed mobility scenario"],Self::Gdt=>&["Confirmed GD&T scenario"],Self::PatternPosition=>&["Reviewed pattern scenario"],Self::RigidContact=>&["Reviewed rigid contact scenario"],
         Self::AutoModel=>&["Automatic model request","Semantic model","Axial catalog","Diameter catalogs","Process context"],
         Self::Inspect|Self::Contacts|Self::Fits=>&[],
         Self::Discover=>&["Semantic model","Target policy"],
@@ -88,8 +88,9 @@ impl Job{
         use std::ffi::OsString;
         if extra.len()!=self.roles().len()||extra.iter().any(|p|p.as_os_str().is_empty()){return Err("missing required job files".into())}
         if self==Self::Inspect{return Ok([OsString::from("--inspect-export"),g.exchange.as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
+        if self==Self::RigidContact{return Ok([OsString::from("--brep"),g.exchange.as_os_str().into(),OsString::from("--rigid-contact"),extra[0].as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
         let (flag,planar,cyl)=match self{
-            Self::AutoModel=>("--auto-model",true,true),Self::ConstraintAudit=>("--constraint-audit",true,true),Self::Gdt=>("--gdt",false,false),Self::PatternPosition=>("--pattern-position",false,true),Self::Inspect=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
+            Self::AutoModel=>("--auto-model",true,true),Self::ConstraintAudit=>("--constraint-audit",true,true),Self::Gdt=>("--gdt",false,false),Self::PatternPosition=>("--pattern-position",false,true),Self::Inspect|Self::RigidContact=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
             Self::Discover=>("--discover-targets",true,true),Self::DraftAxial=>("--draft-model",true,true),
             Self::ApprovedAxial=>("--approved-stackup",true,false),Self::DraftRadial=>("--draft-radial",true,true),
             Self::ApprovedRadial=>("--approved-radial",false,true),Self::DraftSpatial=>("--draft-spatial",true,true),
@@ -201,4 +202,47 @@ pub fn selected_target(project:&Project,start:&tolerance_drafton_bridge::exchang
     let draft=tolerance_assembly::selected_target::build(&g.scene,&g.planes,start,end,reverse,source)?;
     if project.geometry.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?!=g.stamps{return Err("geometry changed during target creation".into())}
     Ok(draft)
+}
+
+/// Display-only, per-vertex displacement of a single reported rigid pose.
+/// Non-modeled occurrences are explicitly unknown, not assumed fixed.
+pub struct PosePartDisplay{pub vertices_mm:Vec<[f64;3]>,pub magnitudes_mm:Vec<f64>}
+pub struct PoseDisplay{
+    pub parts:Vec<Option<PosePartDisplay>>,pub max_mm:f64,pub min_mm:f64,
+    pub posed_parts:usize,pub unmodeled_parts:usize,pub verified:bool,
+}
+pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,String>{
+    use tolerance_assembly::finite_position::{self,Pose};
+    if report.job!=Job::RigidContact||report.document_key!=geometry.scene.document_key||
+        report.payload["document_key"].as_str()!=Some(report.document_key.as_str()){
+        return Err("rigid pose report revision mismatch".into())
+    }
+    let mesh=geometry.display.as_ref().ok_or("attach Drafton display mesh for displacement preview")?;
+    if mesh.document_key!=report.document_key{return Err("display revision mismatch".into())}
+    let records=report.payload["parts"].as_array().ok_or("no pose records")?;
+    if records.is_empty()||records.len()>64{return Err("invalid pose record count".into())}
+    let mut poses=BTreeMap::new();
+    for rec in records{
+        let key=rec["occurrence_key"].as_str().ok_or("missing pose occurrence")?;
+        if !geometry.scene.faces.iter().any(|f|f.key.occurrence_key==key){return Err("unknown pose occurrence".into())}
+        let pose:Pose=serde_json::from_value(rec["pose"].clone()).map_err(|e|e.to_string())?;
+        finite_position::validate(&pose)?;
+        if poses.insert(key,pose).is_some(){return Err("duplicate pose occurrence".into())}
+    }
+    let mut parts=Vec::with_capacity(mesh.parts.len());let mut max_mm=0.0_f64;let mut min_mm=f64::INFINITY;
+    let mut posed_parts=0;let mut unmodeled_parts=0;
+    for part in &mesh.parts{
+        let Some(pose)=poses.get(part.occurrence_key.as_str())else{parts.push(None);unmodeled_parts+=1;continue};
+        let mut vertices=Vec::with_capacity(part.vertices_mm.len());let mut magnitudes=Vec::with_capacity(vertices.capacity());
+        for &p in &part.vertices_mm{
+            let q=finite_position::transform(p,pose);
+            let d:[f64;3]=std::array::from_fn(|j|q[j]-p[j]);let mag=d[0].hypot(d[1]).hypot(d[2]);
+            if !mag.is_finite()||q.iter().any(|x|!x.is_finite()||x.abs()>2e12){return Err("pose display coordinate overflow".into())}
+            max_mm=max_mm.max(mag);min_mm=min_mm.min(mag);vertices.push(q);magnitudes.push(mag);
+        }
+        if !vertices.is_empty(){posed_parts+=1;}else{unmodeled_parts+=1}
+        parts.push(Some(PosePartDisplay{vertices_mm:vertices,magnitudes_mm:magnitudes}));
+    }
+    if posed_parts==0||!min_mm.is_finite(){return Err("no posed mesh vertices available".into())}
+    Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:report.payload["verified_nominal_feasible"].as_bool()==Some(true)})
 }

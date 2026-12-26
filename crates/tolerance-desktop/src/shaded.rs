@@ -5,27 +5,41 @@ use tolerance_drafton_bridge::{display::DisplayMesh,exchange::FaceKey};
 use std::collections::BTreeMap;
 use crate::viewport::View;
 type P=[f64;3];
-struct Triangle{p:[P;3],face:u32}
+struct Triangle{p:[P;3],face:u32,magnitudes:Option<[f64;3]>}
+struct Legend{min:f64,max:f64,posed:usize,unknown:usize,verified:bool}
 struct Raster{size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>,texture:egui::TextureHandle,pick:Vec<u32>,limited:bool,center:[f64;2],scale:f64}
-pub struct Shaded{triangles:Vec<Triangle>,faces:Vec<FaceKey>,cache:Option<Raster>,pub diagnostics:usize}
+pub struct Shaded{triangles:Vec<Triangle>,faces:Vec<FaceKey>,cache:Option<Raster>,pub diagnostics:usize,legend:Option<Legend>}
 fn camera(v:View,p:P)->P{match v{
     View::XY=>[p[0],-p[1],p[2]],View::XZ=>[p[0],-p[2],-p[1]],View::YZ=>[p[1],-p[2],p[0]],
     View::Iso=>[(p[0]-p[1])/2f64.sqrt(),(p[0]+p[1]-2.*p[2])/6f64.sqrt(),(p[0]+p[1]+p[2])/3f64.sqrt()],
 }}
 fn edge(a:[f64;2],b:[f64;2],p:[f64;2])->f64{(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0])}
+fn heat(value:f64,max:f64)->Color32{
+    let f=if max>0.{(value/max).clamp(0.,1.)}else{0.};
+    let stops=[[32.,96.,220.],[33.,194.,219.],[80.,205.,110.],[245.,210.,58.],[231.,67.,60.]];
+    let pos=f*4.;let index=(pos.floor() as usize).min(3);let t=pos-index as f64;
+    let rgb:[u8;3]=std::array::from_fn(|i|(stops[index][i]*(1.-t)+stops[index+1][i]*t).round() as u8);
+    Color32::from_rgb(rgb[0],rgb[1],rgb[2])
+}
 impl Shaded{
-    pub fn new(mesh:&DisplayMesh)->Self{
+    pub fn new(mesh:&DisplayMesh)->Self{Self::build(mesh,None)}
+    pub fn new_pose(mesh:&DisplayMesh,field:&tolerance_workbench::PoseDisplay)->Self{Self::build(mesh,Some(field))}
+    fn build(mesh:&DisplayMesh,field:Option<&tolerance_workbench::PoseDisplay>)->Self{
         let mut triangles=Vec::with_capacity(mesh.triangle_count);let mut faces=Vec::new();let mut index=BTreeMap::new();
-        for part in &mesh.parts{
+        for (i,part) in mesh.parts.iter().enumerate(){
+            let posed=field.and_then(|f|f.parts.get(i)).and_then(Option::as_ref);
             for (t,id) in part.triangles.iter().zip(&part.analytic_topology_ids){
                 let face=if let Some(id)=id{
                     let k=FaceKey{occurrence_key:part.occurrence_key.clone(),geometry_id:part.geometry_id,topology_id:*id};
                     *index.entry(k.clone()).or_insert_with(||{faces.push(k);faces.len() as u32})
                 }else{0};
-                triangles.push(Triangle{p:t.map(|i|part.vertices_mm[i]),face});
+                let (points,magnitudes)=if let Some(d)=posed{
+                    (t.map(|i|d.vertices_mm[i]),Some(t.map(|i|d.magnitudes_mm[i])))
+                }else{(t.map(|i|part.vertices_mm[i]),None)};
+                triangles.push(Triangle{p:points,face,magnitudes});
             }
         }
-        Self{triangles,faces,cache:None,diagnostics:mesh.diagnostics.len()}
+        Self{triangles,faces,cache:None,diagnostics:mesh.diagnostics.len(),legend:field.map(|f|Legend{min:f.min_mm,max:f.max_mm,posed:f.posed_parts,unknown:f.unmodeled_parts,verified:f.verified})}
     }
     fn render(&self,ctx:&egui::Context,size:[usize;2],view:View,zoom:f32,selected:Option<FaceKey>)->Raster{
         let [w,h]=size;let mut pixels=vec![Color32::from_rgb(15,23,35);w*h];let mut depth=vec![f64::NEG_INFINITY;w*h];let mut pick=vec![0;w*h];
@@ -56,13 +70,28 @@ impl Shaded{
                 let pt=[x as f64+0.5,y as f64+0.5];let l0=edge(p[1],p[2],pt)/area;let l1=edge(p[2],p[0],pt)/area;let l2=1.-l0-l1;
                 if l0< -1e-10||l1< -1e-10||l2< -1e-10{continue}
                 let z=l0*q[0][2]+l1*q[1][2]+l2*q[2][2];let i=y*w+x;
-                if z>depth[i]{depth[i]=z;pixels[i]=color;pick[i]=t.face;}
+                if z>depth[i]{
+                    depth[i]=z;pick[i]=t.face;
+                    pixels[i]=if let Some(legend)=&self.legend{
+                        if selected_id==Some(t.face){Color32::from_rgb(250,177,72)}
+                        else if let Some(m)=t.magnitudes{heat(l0*m[0]+l1*m[1]+l2*m[2],legend.max)}
+                        else{Color32::from_rgb(115,119,130)}
+                    }else{color};
+                }
             }}
         }}
         let texture=ctx.load_texture("tolerance-shaded",egui::ColorImage::new(size,pixels),egui::TextureOptions::LINEAR);
         Raster{size,view,zoom,selected,texture,pick,limited,center,scale}
     }
     pub fn show(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>){
+        if let Some(l)=&self.legend{
+            ui.label(format!("Rigid-pose displacement (mm), sampled range {:.6} – {:.6} · {} posed mesh parts · {} unmodeled (gray)",l.min,l.max,l.posed,l.unknown));
+            ui.horizontal_wrapped(|ui|{
+                ui.small("0");for i in 0..5{let (r,_)=ui.allocate_exact_size(Vec2::new(28.,13.),egui::Sense::hover());ui.painter().rect_filled(r,0.,heat(i as f64*l.max/4.,l.max));}ui.small(format!("{:.6} mm",l.max));
+                ui.small("Orange: selected analytic face. 1× rigid pose; interpolated sampled magnitude.");
+            });
+            if !l.verified{ui.colored_label(Color32::YELLOW,"Unverified local solver candidate — not a feasible assembly result.");}
+        }
         let (rect,response)=ui.allocate_exact_size(ui.available_size().max(Vec2::new(120.,120.)),egui::Sense::click());
         let ratio=(960./rect.width().max(1.)).min(720./rect.height().max(1.)).min(1.);
         let size=[(rect.width()*ratio).round().max(1.) as usize,(rect.height()*ratio).round().max(1.) as usize];
@@ -77,7 +106,7 @@ impl Shaded{
             let id=r.pick[y*size[0]+x];*selected=id.checked_sub(1).and_then(|i|self.faces.get(i as usize)).cloned();ui.ctx().request_repaint();
         }}
         if let Some(a)=annotation{if r.scale.is_finite(){crate::annotation::draw(painter,rect,a,|p|{let q=camera(view,p);rect.center()+Vec2::new(((q[0]-r.center[0])*r.scale/size[0] as f64*rect.width() as f64) as f32,((q[1]-r.center[1])*r.scale/size[1] as f64*rect.height() as f64) as f32)});}}
-        let label=if r.limited{"Partial shaded view: raster budget exceeded"}else{"Drafton display mesh · depth-buffer shading · unbound faces not selectable"};
+        let label=if r.limited{"Partial shaded view: raster budget exceeded"}else if self.legend.is_some(){"Reported rigid pose · display-only displacement · unmodeled parts gray"}else{"Drafton display mesh · depth-buffer shading · unbound faces not selectable"};
         painter.text(rect.left_top()+Vec2::new(12.,12.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(12.),Color32::LIGHT_GRAY);
     }
 }

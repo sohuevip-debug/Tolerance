@@ -80,3 +80,47 @@ pub fn minimize(ds:&[Disk],cap:f64)->Result<Solution,String>{
     if !upper.is_finite()||!lower.is_finite()||norm(best)>cap+eps{return Err("disk minimax numerical failure".into())}
     Ok(Solution{shift:best,maximum_radial_excess:upper,search_lower_estimate:lower,numerical_band:eps})
 }
+
+/// Mathematical lower bound in exact arithmetic: cap, pair separation, and
+/// supporting-plane dual convex combinations. Floating-point guard is not
+/// directed rounding; callers must retain a numerical boundary band.
+pub fn analytic_lower(ds:&[Disk],cap:f64,witness:P,band:f64)->Result<f64,String>{
+    if ds.is_empty()||ds.len()>64||!cap.is_finite()||cap<0.||!band.is_finite()||band<0.||
+        witness.iter().any(|v|!v.is_finite())||
+        ds.iter().any(|d|!d.radius.is_finite()||d.radius<0.||d.center.iter().any(|v|!v.is_finite())){
+        return Err("invalid disk lower bound input".into())
+    }
+    let mut lower=f64::NEG_INFINITY;
+    for (i,a) in ds.iter().enumerate(){
+        lower=lower.max(-a.radius).max(norm(a.center)-cap-a.radius);
+        for b in &ds[i+1..]{
+            lower=lower.max((norm(delta(a.center,b.center))-a.radius-b.radius)/2.);
+        }
+    }
+    let mut support:Vec<(P,f64)>=ds.iter().map(|d|{
+        let diff=delta(witness,d.center);let len=norm(diff);
+        let g=if len>0.{diff.map(|x|x/len)}else{[0.;2]};
+        (g,len-d.radius)
+    }).collect();
+    support.sort_by(|a,b|b.1.total_cmp(&a.1));support.truncate(8);
+    let dual=|g:P,value:f64|value-g[0]*witness[0]-g[1]*witness[1]-cap*norm(g);
+    let cross=|a:P,b:P|a[0]*b[1]-a[1]*b[0];
+    for (i,(a,va)) in support.iter().enumerate(){
+        lower=lower.max(dual(*a,*va));
+        for (j,(b,vb)) in support.iter().enumerate().skip(i+1){
+            lower=lower.max(dual([(a[0]+b[0])/2.,(a[1]+b[1])/2.],(va+vb)/2.));
+            for (c,vc) in support.iter().skip(j+1){
+                let denom=cross(delta(*b,*a),delta(*c,*a));
+                if denom.abs()<=1e-12{continue}
+                let wa=cross(*b,*c)/denom;let wb=cross(*c,*a)/denom;let wc=cross(*a,*b)/denom;
+                if [wa,wb,wc].iter().any(|w|!w.is_finite()||*w<0.){continue}
+                let sum=wa+wb+wc;if sum<=0.{continue}
+                let w=[wa/sum,wb/sum,wc/sum];
+                let g=[w[0]*a[0]+w[1]*b[0]+w[2]*c[0],w[0]*a[1]+w[1]*b[1]+w[2]*c[1]];
+                lower=lower.max(dual(g,w[0]*va+w[1]*vb+w[2]*vc));
+            }
+        }
+    }
+    let result=lower-4.*band;
+    if !result.is_finite(){return Err("disk lower bound arithmetic overflow".into())}Ok(result)
+}

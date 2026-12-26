@@ -21,7 +21,7 @@ pub struct Report{
     pub zone_diameter_mm:f64,pub diameter_limit_mm:f64,pub pose_pass:bool,pub status:&'static str,
 }
 fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<=1e12)}
-fn validate(p:&Pose)->Result<(),String>{
+pub fn validate(p:&Pose)->Result<(),String>{
     if !finite(p.pivot_mm)||!finite(p.translation_mm)||!finite(p.rotation_vector_rad)||norm(p.rotation_vector_rad)>std::f64::consts::PI{
         return Err("invalid explicit finite pose (rotation magnitude must be <= pi)".into())
     }Ok(())
@@ -32,7 +32,8 @@ pub(crate) fn rotate(v:V,r:V)->V{
     let c=cross(r,v);let d=cross(r,c);
     std::array::from_fn(|i|v[i]+a*c[i]+b*d[i])
 }
-pub(crate) fn transform(v:V,p:&Pose)->V{
+/// Transform a point by a previously validated rigid pose.
+pub fn transform(v:V,p:&Pose)->V{
     let q=rotate(sub(v,p.pivot_mm),p.rotation_vector_rad);
     std::array::from_fn(|i|q[i]+p.pivot_mm[i]+p.translation_mm[i])
 }

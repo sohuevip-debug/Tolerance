@@ -129,7 +129,7 @@ pub fn discover(scene:&ValidatedScene,input:&CylinderTrimInput,rank:&RankReport,
             candidates.push(json!({"occurrence_key":occ,"classification":classification,"origin_mm":origin,"axis":n,"u":u,"v":v,
                 "common_nominal_axial_span_mm":overlap,"members":members,"requires_engineering_confirmation":true,
                 "pattern_template":{"document_key":scene.document_key,"reviewer":"","source":"","observations_source":"","confirmed_common_translation":false,
-                    "datum":datum,"datum_axis":datum_axis,"maximum_common_translation_mm":null,"members":template_members}}));
+                    "datum":datum,"datum_axis":datum_axis,"maximum_common_translation_mm":null,"rotation":null,"members":template_members}}));
         }
     }
     Ok(json!({"document_key":scene.document_key,"candidates":candidates,"omissions":omissions,"singleton_bands":singleton,"unsupported_trim_bands":skipped,

@@ -17,14 +17,14 @@ enum Finished{
     Geometry(Geometry,bool),Imported(GeometryFiles,Geometry),Report(Report),Selection(wb::SelectedDraft),
 }
 struct Workbench{
-    project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,
+    project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,
     selected:Option<FaceKey>,job:Job,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
     report_section:usize,network_state:network::State,
 }
-impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,selected:None,
+impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,selected:None,
     job:Job::Inspect,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
     report_section:0,network_state:network::State::default()}}}
@@ -60,7 +60,17 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
 }
 impl Workbench{
     fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.invalidate_report()}
-    fn invalidate_report(&mut self){self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn invalidate_report(&mut self){self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn refresh_pose_preview(&mut self){
+        self.pose_shaded=None;self.show_pose=false;self.pose_error=None;
+        if !self.report_current{return}
+        let (Some(report),Some(g))=(&self.project.report,&self.geometry)else{return};
+        if report.job!=Job::RigidContact{return}
+        match wb::pose_display(report,g){
+            Ok(field)=>{if let Some(mesh)=g.display.as_ref(){self.pose_shaded=Some(shaded::Shaded::new_pose(mesh,&field));}},
+            Err(e)=>self.pose_error=Some(e),
+        }
+    }
     fn start(&mut self,ctx:&egui::Context,f:impl FnOnce()->Result<Finished,String>+Send+'static){
         if self.worker.is_some(){return}
         let (tx,rx)=mpsc::channel();let ctx=ctx.clone();
@@ -80,7 +90,7 @@ impl Workbench{
             Ok(Finished::Geometry(g,current))=>{
                 self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);self.selected=None;
                 self.status=format!("Loaded {} analytic faces{}",g.scene.faces.len(),if g.coverage_warning{" · incomplete or unsupported trim coverage"}else{""});
-                self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();
+                self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();self.refresh_pose_preview();
             }
             Ok(Finished::Imported(files,g))=>{
                 self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
@@ -88,7 +98,7 @@ impl Workbench{
             }
             Ok(Finished::Report(r))=>{
                 self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.report=Some(r);
-                self.report_current=true;self.report_item=0;self.report_section=0;self.network_state=network::State::default();self.editor.clear();self.editor_title.clear();self.show_report=true;
+                self.report_current=true;self.refresh_pose_preview();self.report_item=0;self.report_section=0;self.network_state=network::State::default();self.editor.clear();self.editor_title.clear();self.show_report=true;
             }
             Ok(Finished::Selection(d))=>{self.status=if d.path.is_some(){"Nominal dimension and candidate path created; not approved.".into()}else{format!("Nominal annotation only: {}",d.path_error.as_deref().unwrap_or("no path"))};self.dimension=Some(d);self.show_report=false;}
             Err(e)=>{self.status=e;self.report_current=false;}
@@ -181,8 +191,8 @@ impl Workbench{
         if field(ui,"Planar trim",&mut self.project.geometry.planes,true){self.clear_geometry()}
         if field(ui,"Cylindrical trim",&mut self.project.geometry.cylinders,true){self.clear_geometry()}
         let mut mesh_path=self.project.geometry.display.clone().unwrap_or_default();
-        if field(ui,"Display mesh (optional)",&mut mesh_path,true){self.project.geometry.display=Some(mesh_path);self.shaded=None;}
-        if self.project.geometry.display.is_some()&&ui.small_button("Detach display mesh").clicked(){self.project.geometry.display=None;self.shaded=None;}
+        if field(ui,"Display mesh (optional)",&mut mesh_path,true){self.project.geometry.display=Some(mesh_path);self.shaded=None;self.pose_shaded=None;self.show_pose=false;}
+        if self.project.geometry.display.is_some()&&ui.small_button("Detach display mesh").clicked(){self.project.geometry.display=None;self.shaded=None;self.pose_shaded=None;self.show_pose=false;}
         if ui.button("Load verified geometry").clicked(){let ctx=ui.ctx().clone();self.load(&ctx)}
         ui.separator();
         ui.heading("Native bridge");
@@ -229,16 +239,26 @@ impl Workbench{
             }
             if ui.button("Export raw JSON").clicked(){match self.project.report_current().and_then(|ok|if ok{save_json("analysis.json",content)}else{Err("report inputs changed; rerun analysis".into())}){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
         });
+        if r.job==Job::RigidContact{
+            let verified=content["verified_nominal_feasible"].as_bool()==Some(true);
+            ui.label(format!("Analytic mate verification: {}",if verified{"verified in reviewed local model"}else{"unverified candidate"}));
+            ui.label(format!("Solver residual: {} mm · iterations: {}",content["solver"]["max_abs_residual"],content["solver"]["iterations"]));
+            if let Some(parts)=content["parts"].as_array(){ui.collapsing(format!("Rigid poses ({})",parts.len()),|ui|{
+                for p in parts{ui.label(format!("{} · translation {} mm · rotation {} rad",p["occurrence_key"],p["pose"]["translation_mm"],p["pose"]["rotation_vector_rad"]));}
+            });}
+            if self.pose_shaded.is_some()&&ui.button("Show rigid-pose displacement").clicked(){self.show_pose=true;self.show_report=false;}
+            if let Some(e)=&self.pose_error{ui.small(e);}
+        }
         let content=if r.job==Job::AutoModel{
             let old=self.report_section;
-            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts","Hole patterns"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
+            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts","Hole patterns","Rigid assembly drafts"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
             if old!=self.report_section{self.report_item=0;self.editor.clear();self.editor_title.clear();}
-            let section=["network","axial","radial","functional_gaps","datum_drafts","hole_patterns"][self.report_section.min(5)];
+            let section=["network","axial","radial","functional_gaps","datum_drafts","hole_patterns","rigid_drafts"][self.report_section.min(6)];
             if self.report_section==0&&network::show(ui,&content[section],&mut self.network_state,&mut self.selected){self.show_report=false;}
             &content[section]
         }else{content};
         if r.job==Job::ConstraintAudit&&constraint_view::show(ui,content,&mut self.selected){self.show_report=false;}
-        let list=["targets","candidates","edges","pairs","outputs","fit_bindings"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
+        let list=["targets","candidates","edges","pairs","outputs","fit_bindings","mates"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -259,7 +279,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }
@@ -317,13 +337,16 @@ impl eframe::App for Workbench{
                 ui.selectable_value(&mut self.show_report,false,"Geometry");
                 ui.selectable_value(&mut self.show_report,true,"Report / review");
                 if !self.show_report{
-                    ui.separator();if self.shaded.is_some(){ui.checkbox(&mut self.show_shaded,"Shaded");}for v in View::ALL{ui.selectable_value(&mut self.view,v,v.label());}
+                    ui.separator();if self.shaded.is_some(){ui.checkbox(&mut self.show_shaded,"Shaded");}if self.report_current&&self.pose_shaded.is_some(){ui.checkbox(&mut self.show_pose,"Rigid displacement");}for v in View::ALL{ui.selectable_value(&mut self.view,v,v.label());}
                     ui.add(egui::Slider::new(&mut self.zoom,0.3..=4.).text("Zoom"));
                     if ui.small_button("Fit").clicked(){self.zoom=1.;}
                 }
             });
             ui.separator();
             if self.show_report{ui.add_enabled_ui(!busy,|ui|self.report_ui(ui));}
+            else if self.show_pose&&self.report_current&&self.pose_shaded.is_some(){
+                if let Some(pose)=self.pose_shaded.as_mut(){pose.show(ui,self.view,self.zoom,&mut self.selected,None);}
+            }
             else if self.show_shaded&&self.shaded.is_some(){
                 if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation));}
             }

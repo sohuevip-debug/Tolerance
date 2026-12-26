@@ -278,3 +278,5 @@ pub mod contact_projection;
 pub mod bounded_lm;
 
 pub mod disk_pattern;
+
+pub mod rotating_pattern;

@@ -10,9 +10,13 @@ pub fn show(ui:&mut egui::Ui,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let reviewed=item.get("common_translation_mm").is_some();
     ui.heading(if reviewed{"Reviewed pattern position"}else{"Nominal hole group"});
     if reviewed{
-        ui.label(format!("Fixed tier: {} · Common translation tier: {}",item["fixed_status"],item["floating_status"]));
+        ui.label(format!("Fixed tier: {} · Common pose tier: {}",item["fixed_status"],item["floating_status"]));
         ui.label(format!("Common translation (mm): {} · Radial excess at witness: {} mm",item["common_translation_mm"],scalar(&item["floating_maximum_radial_excess_at_witness_mm"])));
-        ui.small("Observed line segments only; least-excess common-shift numerical estimate, not a complete composite-position inspection.");
+        if let Some(r)=item.get("shared_rotation").filter(|v|!v.is_null()){
+            ui.label(format!("Common rotation: {} rad · angular evaluations {} · estimated gap {} mm",scalar(&r["angle_rad"]),r["angle_evaluations"],scalar(&r["estimated_objective_gap_mm"])));
+            if r["gap_reached"].as_bool()!=Some(true){ui.colored_label(Color32::YELLOW,"Requested global search gap not reached; unresolved remains under review.");}
+        }
+        ui.small("Observed line segments only; least-excess common-pose numerical estimate, not a complete composite-position inspection.");
     }else{
         ui.label(format!("{} · {} members",item["classification"]["kind"],members.len()));
         ui.small("Nominal pattern hypothesis. Engineering pattern intent, datum, and tolerances remain unconfirmed.");

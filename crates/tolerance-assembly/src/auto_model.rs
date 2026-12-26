@@ -20,6 +20,7 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
     // the occurrence network, functional targets, axial paths and radial drafts.
     let rank=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
     let network=relation_network::build(scene,&rank,&request.network,model.reference_length_mm)?;
+    let rigid=crate::rigid_draft::build(&scene.document_key,&network)?;
     let datums=crate::datum_draft::build(scene,&rank)?;
     let patterns=crate::hole_pattern::discover(scene,cylinders,&rank,&datums)?;
     let gaps=functional_targets::discover_ranked(scene,planes,&rank,&request.gap_policy)?;
@@ -39,6 +40,6 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
     let radial=radial_draft::draft_ranked(scene,cylinders,&request.radial,&rank,diameters,ctx)?;
     Ok(json!({"schema_version":1,"document_key":scene.document_key,"model_id":rank.model_id,
         "training_data_id":rank.training_data_id,"score_semantics":rank.score_semantics,"status":"automatic_recommendations_require_engineering_review",
-        "network":network,"datum_drafts":datums,"hole_patterns":patterns,"functional_gaps":gaps,"inferred_targets_merged":merged,"inferred_targets_omitted":omitted,
+        "network":network,"rigid_drafts":rigid,"datum_drafts":datums,"hole_patterns":patterns,"functional_gaps":gaps,"inferred_targets_merged":merged,"inferred_targets_omitted":omitted,
         "axial":axial,"radial":radial,"limitations":"No invented tolerances or functional limits, no automatic mate approval, no proven mechanical cycle or manufacturing yield"}))
 }
