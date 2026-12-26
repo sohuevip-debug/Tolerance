@@ -1,0 +1,21 @@
+{
+  "cost_model_source": "Synthetic reciprocal cost; not production quotation",
+  "variables": [
+    {
+      "id": "shift-y",
+      "unit": "mm",
+      "source": "Synthetic engineering budget",
+      "min_half_width": 0.01,
+      "max_half_width": 0.12,
+      "cost_coefficient": 1
+    },
+    {
+      "id": "tilt-z",
+      "unit": "rad",
+      "source": "Synthetic engineering budget",
+      "min_half_width": 0.0001,
+      "max_half_width": 0.003,
+      "cost_coefficient": 0.001
+    }
+  ]
+}

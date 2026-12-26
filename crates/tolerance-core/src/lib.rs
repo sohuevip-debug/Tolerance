@@ -6,6 +6,8 @@
 pub mod monte_carlo;
 pub mod allocation;
 pub mod sdt;
+pub mod multi_allocation;
+pub mod form;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceSource {
