@@ -36,6 +36,7 @@ pub mod constraint_audit;
 pub mod hole_pattern;
 pub mod pattern_position;
 pub mod rigid_draft;
+pub mod rigid_quality;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};

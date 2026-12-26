@@ -41,17 +41,22 @@ fn range(v:impl Iterator<Item=f64>)->[f64;2]{
 fn signed_angle(a:V,b:V)->f64{norm(cross(a,b)).atan2(dot(a,b))}
 enum Check<'a>{
     Plane{a:&'a contact::PlanarPatch,b:&'a contact::PlanarPatch,ia:usize,ib:usize,na:V,nb:V,limits:[f64;2],area:f64,error:f64},
-    Cylinder{a:&'a fit::CylinderPatch,b:&'a fit::CylinderPatch,ia:usize,ib:usize,na:V,nb:V,sign:f64,clearance:f64,min_gap:f64,min_overlap:f64,error:f64},
+    Cylinder{a:&'a fit::CylinderPatch,b:&'a fit::CylinderPatch,ia:usize,ib:usize,na:V,nb:V,sign:f64,hole_radius:f64,shaft_radius:f64,min_gap:f64,min_overlap:f64,error:f64},
 }
+#[derive(Clone,Copy,Debug,Default)]
+pub(crate) struct Variation{pub offset_mm:V,pub radius_delta_mm:f64}
+pub(crate) type Variations=BTreeMap<FaceKey,Variation>;
+fn variation(map:&Variations,face:&FaceKey)->Variation{map.get(face).copied().unwrap_or_default()}
 struct Eval{residuals:Vec<f64>,result:MateResult}
-fn eval(check:&Check<'_>,poses:&[Pose],s:&Scenario,verify:bool)->Result<Eval,String>{
+fn eval(check:&Check<'_>,poses:&[Pose],s:&Scenario,variations:&Variations,verify:bool)->Result<Eval,String>{
     let mut r=Vec::new();
     let result=match check{
         Check::Plane{a,b,ia,ib,na,nb,limits,area,error}=>{
             let (pa,pb)=(&poses[*ia],&poses[*ib]);
             let n=unit(pose::rotate(*na,pa.rotation_vector_rad))?;let m=unit(pose::rotate(*nb,pb.rotation_vector_rad))?;
-            let av:Vec<_>=a.vertices_mm.iter().map(|v|pose::transform(*v,pa)).collect();
-            let bv:Vec<_>=b.vertices_mm.iter().map(|v|pose::transform(*v,pb)).collect();
+            let da=variation(variations,&a.face).offset_mm;let db=variation(variations,&b.face).offset_mm;
+            let av:Vec<_>=a.vertices_mm.iter().map(|v|pose::transform(add(*v,da),pa)).collect();
+            let bv:Vec<_>=b.vertices_mm.iter().map(|v|pose::transform(add(*v,db),pb)).collect();
             r.extend(add(n,m).map(|v|v*s.rotation_scale_mm));
             let g=range(bv.iter().map(|p|dot(sub(*p,av[0]),n)).chain(av.iter().map(|p|dot(sub(*p,bv[0]),m))));
             r.push(limit(limits[0],limits[1],g[0]));r.push(limit(limits[0],limits[1],g[1]));
@@ -67,11 +72,13 @@ fn eval(check:&Check<'_>,poses:&[Pose],s:&Scenario,verify:bool)->Result<Eval,Str
                 overlap_mm2:overlap,axial_overlap_mm:None,geometry_error_sum_mm:*error,verified:verify&&angle<=s.parallel_tolerance_rad&&
                 g[0]>=limits[0]-s.residual_mm&&g[1]<=limits[1]+s.residual_mm&&overlap.is_some_and(|x|x>=*area)}
         }
-        Check::Cylinder{a,b,ia,ib,na,nb,sign,clearance,min_gap,min_overlap,error}=>{
+        Check::Cylinder{a,b,ia,ib,na,nb,sign,hole_radius,shaft_radius,min_gap,min_overlap,error}=>{
             let (pa,pb)=(&poses[*ia],&poses[*ib]);
             let n=unit(pose::rotate(*na,pa.rotation_vector_rad))?;let m=unit(pose::rotate(*nb,pb.rotation_vector_rad))?.map(|v|v*sign);
             r.extend(sub(n,m).map(|v|v*s.rotation_scale_mm));
-            let av=a.axis_endpoints_mm.map(|p|pose::transform(p,pa));let bv=b.axis_endpoints_mm.map(|p|pose::transform(p,pb));
+            let da=variation(variations,&a.face);let db=variation(variations,&b.face);
+            let clearance=hole_radius+da.radius_delta_mm-shaft_radius-db.radius_delta_mm;
+            let av=a.axis_endpoints_mm.map(|p|pose::transform(add(p,da.offset_mm),pa));let bv=b.axis_endpoints_mm.map(|p|pose::transform(add(p,db.offset_mm),pb));
             let radial=range(bv.iter().map(|p|norm(cross(sub(*p,av[0]),n))));
             let g=[clearance-radial[1],clearance-radial[0]];
             let ha=range(av.iter().map(|p|dot(sub(*p,av[0]),n)));
@@ -87,7 +94,11 @@ fn eval(check:&Check<'_>,poses:&[Pose],s:&Scenario,verify:bool)->Result<Eval,Str
     if r.iter().any(|x|!x.is_finite())||![result.angle_error_rad,result.clearance_min_mm,result.clearance_max_mm].iter().all(|x|x.is_finite()){return Err("nonfinite contact evaluation".into())}
     Ok(Eval{residuals:r,result})
 }
-pub fn evaluate(scene:&ValidatedScene,planes:&contact::TrimInput,cylinders:&fit::CylinderTrimInput,s:&Scenario)->Result<Report,String>{
+pub(crate) enum SampleSolve{Solved(Report),ImpossibleSize(Vec<usize>),NonPhysicalSize(Vec<usize>)}
+pub(crate) struct Prepared<'a>{
+    scenario:&'a Scenario,checks:Vec<Check<'a>>,initial:Vec<f64>,lower:Vec<f64>,upper:Vec<f64>,
+}
+pub(crate) fn prepare<'a>(scene:&ValidatedScene,planes:&'a contact::TrimInput,cylinders:&'a fit::CylinderTrimInput,s:&'a Scenario)->Result<Prepared<'a>,String>{
     if scene.document_key!=s.document_key||s.reviewer.trim().is_empty()||s.source.trim().is_empty()||s.parts.len()<2||s.parts.len()>16||
         s.mates.is_empty()||s.mates.len()>128||!s.rotation_scale_mm.is_finite()||s.rotation_scale_mm<=0.||s.rotation_scale_mm>1e6||
         !s.parallel_tolerance_rad.is_finite()||s.parallel_tolerance_rad<=0.||s.parallel_tolerance_rad>1e-7||
@@ -140,23 +151,48 @@ pub fn evaluate(scene:&ValidatedScene,planes:&contact::TrimInput,cylinders:&fit:
                 if dot(na,nb).abs()<0.5{return Err("nominal cylinder orientation sign ambiguous".into())}
                 let sign=if dot(na,nb)>=0.{1.}else{-1.};
                 let rh=h.radius_mm+dh;let rs=t.radius_mm+ds;
-                if !rh.is_finite()||!rs.is_finite()||rh<=0.||rs<=0.||rh-rs<*g{return Err("invalid or insufficient rigid radial budget".into())}
-                checks.push(Check::Cylinder{a,b,ia,ib,na,nb,sign,clearance:rh-rs,min_gap:*g,min_overlap:*o,error});
+                if !rh.is_finite()||!rs.is_finite()||rh<=0.||rs<=0.{return Err("invalid or insufficient rigid radial budget".into())}
+                checks.push(Check::Cylinder{a,b,ia,ib,na,nb,sign,hole_radius:rh,shaft_radius:rs,min_gap:*g,min_overlap:*o,error});
             }
         }
     }
-    let poses=|x:&[f64]|->Vec<Pose>{s.parts.iter().enumerate().map(|(i,p)|Pose{pivot_mm:p.pivot_mm,
-        translation_mm:std::array::from_fn(|j|x[6*i+j]),rotation_vector_rad:std::array::from_fn(|j|x[6*i+3+j]/s.rotation_scale_mm)}).collect()};
-    let tol=s.residual_mm.min(s.parallel_tolerance_rad*s.rotation_scale_mm*0.1);
-    let sol=bounded_lm::solve(&initial,&lower,&upper,tol,s.max_iterations,|x|{
-        let p=poses(x);let mut r=Vec::new();for c in &checks{r.extend(eval(c,&p,s,false)?.residuals);}Ok(r)
-    })?;
-    let p=poses(&sol.parameters);let mut results=Vec::new();
-    for c in &checks{results.push(eval(c,&p,s,true)?.result);}
-    let verified=sol.converged&&results.iter().all(|r|r.verified);
-    Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),source:s.source.clone(),rotation_scale_mm:s.rotation_scale_mm,
-        parts:s.parts.iter().zip(p).map(|(p,pose)|PartPose{occurrence_key:p.occurrence_key.clone(),pose}).collect(),solver:sol,mates:results,
-        verified_nominal_feasible:verified,status:if verified{"local_finite_pose_mates_verified_not_full_collision"}else{"local_search_unverified_not_infeasibility_certificate"}})
+    if initial.iter().chain(&lower).chain(&upper).any(|v|!v.is_finite()||v.abs()>1e12)||
+        lower.iter().zip(&upper).any(|(l,h)|l>h)||s.max_iterations==0||s.max_iterations>200{return Err("invalid rigid solve bounds or iteration budget".into())}
+    Ok(Prepared{scenario:s,checks,initial,lower,upper})
+}
+impl Prepared<'_>{
+    pub(crate) fn active_dof(&self)->usize{self.lower.iter().zip(&self.upper).filter(|(a,b)|a<b).count()}
+    pub(crate) fn solve(&self,variations:&Variations)->Result<SampleSolve,String>{
+        let s=self.scenario;let mut impossible=Vec::new();let mut nonphysical=Vec::new();
+        for (i,c) in self.checks.iter().enumerate(){
+            if let Check::Cylinder{a,b,hole_radius,shaft_radius,min_gap,error,..}=c{
+                let h=hole_radius+variation(variations,&a.face).radius_delta_mm;
+                let r=shaft_radius+variation(variations,&b.face).radius_delta_mm;
+                if !h.is_finite()||!r.is_finite()||h<=0.||r<=0.{nonphysical.push(i);}
+                else if h-r<min_gap-s.residual_mm-error{impossible.push(i);}
+            }
+        }
+        if !nonphysical.is_empty(){return Ok(SampleSolve::NonPhysicalSize(nonphysical))}
+        if !impossible.is_empty(){return Ok(SampleSolve::ImpossibleSize(impossible))}
+        let poses=|x:&[f64]|->Vec<Pose>{s.parts.iter().enumerate().map(|(i,p)|Pose{pivot_mm:p.pivot_mm,
+            translation_mm:std::array::from_fn(|j|x[6*i+j]),rotation_vector_rad:std::array::from_fn(|j|x[6*i+3+j]/s.rotation_scale_mm)}).collect()};
+        let tol=s.residual_mm.min(s.parallel_tolerance_rad*s.rotation_scale_mm*0.1);
+        let sol=bounded_lm::solve(&self.initial,&self.lower,&self.upper,tol,s.max_iterations,|x|{
+            let p=poses(x);let mut r=Vec::new();for c in &self.checks{r.extend(eval(c,&p,s,variations,false)?.residuals);}Ok(r)
+        })?;
+        let p=poses(&sol.parameters);let mut results=Vec::new();
+        for c in &self.checks{results.push(eval(c,&p,s,variations,true)?.result);}
+        let verified=sol.converged&&results.iter().all(|r|r.verified);
+        Ok(SampleSolve::Solved(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),source:s.source.clone(),rotation_scale_mm:s.rotation_scale_mm,
+            parts:s.parts.iter().zip(p).map(|(p,pose)|PartPose{occurrence_key:p.occurrence_key.clone(),pose}).collect(),solver:sol,mates:results,
+            verified_nominal_feasible:verified,status:if verified{"local_finite_pose_mates_verified_not_full_collision"}else{"local_search_unverified_not_infeasibility_certificate"}}))
+    }
+}
+pub fn evaluate(scene:&ValidatedScene,planes:&contact::TrimInput,cylinders:&fit::CylinderTrimInput,s:&Scenario)->Result<Report,String>{
+    match prepare(scene,planes,cylinders,s)?.solve(&Variations::new())?{
+        SampleSolve::Solved(r)=>Ok(r),SampleSolve::ImpossibleSize(_)=>Err("insufficient rigid radial budget".into()),
+        SampleSolve::NonPhysicalSize(_)=>Err("nonphysical nominal cylinder radius".into())
+    }
 }
 #[cfg(test)]
 mod tests{

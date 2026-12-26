@@ -1,6 +1,6 @@
 //! Shared-variable mixed affine / radial / clearance constraints. The linear
 //! geometry model and process data are explicitly supplied upstream.
-use crate::{material_zone,zone_sdt,multi_allocation,sdt,monte_carlo::Rng};
+use crate::{material_zone,zone_sdt,multi_allocation,sdt,process_records};
 use serde::{Deserialize,Serialize};
 use std::collections::BTreeSet;
 #[derive(Clone,Debug,Serialize)]
@@ -89,18 +89,9 @@ pub struct Report{
 fn evaluate_bounds(c:&[Constraint],b:&[(f64,f64)])->Result<Vec<ConstraintResult>,String>{
     c.iter().map(|q|{let m=q.margin(b)?;Ok(ConstraintResult{id:q.id().into(),worst_margin_mm:m,worst_case_certified_in_linear_model:m>=0.})}).collect()
 }
-fn wilson(p:f64,n:f64)->[f64;2]{
-    let z=1.959963984540054_f64;let z2=z*z;
-    let center=(p+z2/(2.*n))/(1.+z2/n);let d=z*(p*(1.-p)/n+z2/(4.*n*n)).sqrt()/(1.+z2/n);
-    [(center-d).max(0.),(center+d).min(1.)]
-}
 fn process_result(c:&[Constraint],b:&[(f64,f64)],p:&Process)->Result<Quality,String>{
-    let n=b.len();let (source,method,seed,count)=match p{
-        Process::Gaussian{model}=>{let s=model.monte_carlo.as_ref().ok_or("joint Gaussian sampling configuration required")?;
-            (model.source.as_str(),"joint_gaussian_scenario",Some(s.seed),s.samples)},
-        Process::Empirical{source,samples}=>(source.as_str(),"joint_empirical_records",None,samples.len()),
-    };
-    if source.trim().is_empty()||count==0||count>1_000_000||count.saturating_mul(n).saturating_mul(n.max(c.len()))>100_000_000{
+    let n=b.len();let meta=process_records::metadata(p)?;let count=meta.records;
+    if count>1_000_000||count.saturating_mul(n).saturating_mul(n.max(c.len()))>100_000_000{
         return Err("invalid process evidence or sample budget".into())
     }
     let mut outside=0;let mut accepted=0;let mut rejected=vec![0usize;c.len()];
@@ -112,23 +103,13 @@ fn process_result(c:&[Constraint],b:&[(f64,f64)],p:&Process)->Result<Quality,Str
             if m<0.{rejected[i]+=1;pass=false;}}
         accepted+=usize::from(pass);Ok(())
     };
-    match p{
-        Process::Empirical{samples,..}=>{for x in samples{consume(x)?;}},
-        Process::Gaussian{model}=>{
-            let l=sdt::factor(model,n)?;let mut rng=Rng::new(seed.ok_or("missing seed")?);let mut z=vec![0.;n];let mut x=vec![0.;n];
-            for _ in 0..count{
-                for v in &mut z{*v=rng.standard_normal()}
-                for i in 0..n{x[i]=model.means[i]+l[i].iter().zip(&z).map(|(a,b)|a*b).sum::<f64>();}
-                consume(&x)?;
-            }
-        }
-    }
+    process_records::visit(p,n,1_000_000,&mut consume)?;
     let valid=count-outside;let total=count as f64;
-    Ok(Quality{source:source.into(),method,seed,records:count,in_box:valid,out_of_box:outside,accepted_in_box:accepted,
+    Ok(Quality{source:meta.source,method:meta.method,seed:meta.seed,records:count,in_box:valid,out_of_box:outside,accepted_in_box:accepted,
         rejected_in_box:valid-accepted,per_constraint_rejections_in_box:rejected,
         conditional_pass_fraction:(valid>0).then(||accepted as f64/valid as f64),
         all_records_pass_fraction_bounds:[accepted as f64/total,(accepted+outside) as f64/total],
-        gaussian_wilson_95:(seed.is_some()&&outside==0).then(||wilson(accepted as f64/total,total)),
+        gaussian_wilson_95:if meta.seed.is_some()&&outside==0{process_records::wilson_95(accepted,count)}else{None},
         status:if outside>0{"outside_reviewed_box_unknown_not_counted_as_pass_or_fail"}else{"all_records_in_reviewed_linear_box_not_measured_production_yield"}})
 }
 pub fn evaluate(v:&[sdt::Variable],c:&[Constraint],process:Option<&Process>,policy:Option<&multi_allocation::Policy>)->Result<Report,String>{
