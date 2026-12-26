@@ -36,7 +36,7 @@ mod tests{
     }
     #[test]fn matches_brute_force(){
         let x=[1.,-2.,0.3,4.];let y=[-0.4,2.,-3.,0.5];let b=[(-0.5,0.3),(-0.2,0.8),(0.,0.4),(-0.1,0.1)];
-        let n=[0.3,-0.5];let mut best=0.0_f64;
+        let n:[f64;2]=[0.3,-0.5];let mut best=0.0_f64;
         for k in 0..16{let mut p=n;for i in 0..4{let v=if k&(1<<i)==0{b[i].0}else{b[i].1};p[0]+=x[i]*v;p[1]+=y[i]*v;}best=best.max(p[0].hypot(p[1]));}
         let r=radial(n,[&x,&y],&b).unwrap();assert!(r+1e-12>=best&&(r-best).abs()<1e-10);
     }

@@ -56,3 +56,24 @@ pub fn evaluate(scene:&ValidatedScene,s:Scenario)->Result<Report,String>{
         worst_zone_diameter_mm:diameter,diameter_limit_mm:s.diameter_limit_mm,worst_case_pass:diameter<=s.diameter_limit_mm,sdt:report,
         status:"first_order_nominal_reference_axis_segment_zone_explicit_stations_no_trim_or_standard_certification"})
 }
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use tolerance_drafton_bridge::exchange::Exchange;
+    fn fixture()->(ValidatedScene,Scenario){
+        let raw:Exchange=serde_json::from_str(include_str!("../../../examples/assembly.exchange.json")).unwrap();
+        let s:Scenario=serde_json::from_str(include_str!("../../../examples/assembly.position-sdt.json")).unwrap();
+        (raw.validate().unwrap(),s)
+    }
+    #[test]fn position_respects_occurrence_transform_and_lever_arm(){
+        let(scene,s)=fixture();let r=evaluate(&scene,s).unwrap();
+        assert!((r.worst_zone_diameter_mm-0.14).abs()<1e-9);
+        assert!(r.worst_case_pass&&r.sdt.gaussian_source.is_none());
+    }
+    #[test]fn position_rejects_stale_or_reports_failure(){
+        let(scene,mut s)=fixture();s.diameter_limit_mm=0.01;
+        assert!(!evaluate(&scene,s).unwrap().worst_case_pass);
+        let(_,mut s)=fixture();s.document_key="stale".into();assert!(evaluate(&scene,s).is_err());
+    }
+}
