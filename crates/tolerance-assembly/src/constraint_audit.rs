@@ -96,7 +96,10 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
     }
     let mates:Vec<_>=s.mates.iter().enumerate().map(|(i,m)|json!({"mate_index":i,"a":m.a,"b":m.b,"kind":m.kind,
         "rows":counts[i],"incremental_independent_rows":contribution[i],"incremental_dependent_rows":counts[i]-contribution[i]})).collect();
-    Ok(json!({"document_key":scene.document_key,"constraints":system,"independent_rows":independent,
+    let body_bounds:Vec<_>=system.free_occurrences.iter().map(|key|json!({"occurrence_key":key,"source":"","translation_at_reference_mm":[[null,null],[null,null],[null,null]],"rotation_rad":[[null,null],[null,null],[null,null]]})).collect();
+    let bands:Vec<_>=system.rows.iter().map(|r|json!({"row_id":r.id,"rhs_unit":r.rhs_unit,"source":"","residual_interval":[null,null],"couplings":[]})).collect();
+    let floating_template=json!({"mobility":s,"reviewer":"","source":"","confirmed_linear_model":false,"body_bounds":body_bounds,"bands":bands,"variables":[],"measurements":[],"max_linear_rotation_rad":null,"policy":{"max_nodes":512,"max_depth":24,"contraction_passes":2,"relative_box_width":0.01}});
+    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"independent_rows":independent,
         "mates":mates,"closure_equations":closures,"free_motion_modes":motion,
         "status":"confirmed_ideal_mate_linear_constraint_audit",
         "limitations":"Sequential rank contributions depend on mate order. Redundancy alone does not prove conflict. Closure equations constrain normalized RHS; modes are arbitrary basis vectors, not displacement or clearance predictions."}))

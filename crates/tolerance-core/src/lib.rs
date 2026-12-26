@@ -284,3 +284,5 @@ pub mod rotating_pattern;
 pub mod process_records;
 
 pub mod pareto;
+
+pub mod bounded_envelope;

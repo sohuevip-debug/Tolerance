@@ -12,6 +12,7 @@ mod optimization_view;
 mod native_view;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
+mod floating_view;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
 use tolerance_workbench::{self as wb,Geometry,GeometryFiles,Job,Project,Report};
 use tolerance_drafton_bridge::exchange::{FaceKey,AnalyticSurface};
@@ -283,6 +284,7 @@ impl Workbench{
             }
             if ui.button("Export raw JSON").clicked(){match self.project.report_current().and_then(|ok|if ok{save_json("analysis.json",content)}else{Err("report inputs changed; rerun analysis".into())}){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
         });
+        if r.job==Job::FloatingEnvelope{floating_view::show(ui,content);}
         if r.job==Job::RigidContact{
             let verified=content["verified_nominal_feasible"].as_bool()==Some(true);
             ui.label(format!("Analytic mate verification: {}",if verified{"verified in reviewed local model"}else{"unverified candidate"}));
@@ -340,7 +342,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }

@@ -62,17 +62,17 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{AutoModel,ConstraintAudit,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
+pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
 impl Job{
-    pub const ALL:[Self;20]=[Self::AutoModel,Self::ConstraintAudit,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
+    pub const ALL:[Self;21]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
     pub fn label(self)->&'static str{match self{
-        Self::AutoModel=>"AI unified model generation",Self::ConstraintAudit=>"Constraint audit / free DOF",Self::Gdt=>"Confirmed GD&T checks",Self::PatternPosition=>"Reviewed hole pattern position",Self::RigidContact=>"Nonlinear rigid assembly contact",Self::RigidQuality=>"Nonlinear process quality",Self::OptimizeRigid=>"Optimize nonlinear process options",Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
+        Self::AutoModel=>"AI unified model generation",Self::ConstraintAudit=>"Constraint audit / free DOF",Self::FloatingEnvelope=>"Bounded floating assembly envelope",Self::Gdt=>"Confirmed GD&T checks",Self::PatternPosition=>"Reviewed hole pattern position",Self::RigidContact=>"Nonlinear rigid assembly contact",Self::RigidQuality=>"Nonlinear process quality",Self::OptimizeRigid=>"Optimize nonlinear process options",Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
         Self::Discover=>"Discover functional gaps",Self::DraftAxial=>"AI axial model draft",Self::ApprovedAxial=>"Approved axial analysis",
         Self::DraftRadial=>"AI radial model draft",Self::ApprovedRadial=>"Approved radial analysis",Self::DraftSpatial=>"Spatial model draft",
         Self::Shared=>"Shared stack-ups",Self::OptimizeShared=>"Optimize shared stack-ups",Self::JointFit=>"Joint fit & quality",Self::OptimizeJointFit=>"Optimize joint fit",
     }}
     pub fn roles(self)->&'static [&'static str]{match self{
-        Self::ConstraintAudit=>&["Confirmed mobility scenario"],Self::Gdt=>&["Confirmed GD&T scenario"],Self::PatternPosition=>&["Reviewed pattern scenario"],Self::RigidContact=>&["Reviewed rigid contact scenario"],Self::RigidQuality=>&["Reviewed nonlinear process scenario"],Self::OptimizeRigid=>&["Reviewed process option scenario"],
+        Self::ConstraintAudit=>&["Confirmed mobility scenario"],Self::FloatingEnvelope=>&["Reviewed floating assembly scenario"],Self::Gdt=>&["Confirmed GD&T scenario"],Self::PatternPosition=>&["Reviewed pattern scenario"],Self::RigidContact=>&["Reviewed rigid contact scenario"],Self::RigidQuality=>&["Reviewed nonlinear process scenario"],Self::OptimizeRigid=>&["Reviewed process option scenario"],
         Self::AutoModel=>&["Automatic model request","Semantic model","Axial catalog","Diameter catalogs","Process context"],
         Self::Inspect|Self::Contacts|Self::Fits=>&[],
         Self::Discover=>&["Semantic model","Target policy"],
@@ -90,7 +90,7 @@ impl Job{
         if self==Self::Inspect{return Ok([OsString::from("--inspect-export"),g.exchange.as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
         if self==Self::RigidContact{return Ok([OsString::from("--brep"),g.exchange.as_os_str().into(),OsString::from("--rigid-contact"),extra[0].as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
         let (flag,planar,cyl)=match self{
-            Self::AutoModel=>("--auto-model",true,true),Self::RigidQuality=>("--rigid-quality",true,true),Self::OptimizeRigid=>("--optimize-rigid",true,true),Self::ConstraintAudit=>("--constraint-audit",true,true),Self::Gdt=>("--gdt",false,false),Self::PatternPosition=>("--pattern-position",false,true),Self::Inspect|Self::RigidContact=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
+            Self::AutoModel=>("--auto-model",true,true),Self::RigidQuality=>("--rigid-quality",true,true),Self::OptimizeRigid=>("--optimize-rigid",true,true),Self::ConstraintAudit=>("--constraint-audit",true,true),Self::FloatingEnvelope=>("--floating-envelope",true,true),Self::Gdt=>("--gdt",false,false),Self::PatternPosition=>("--pattern-position",false,true),Self::Inspect|Self::RigidContact=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
             Self::Discover=>("--discover-targets",true,true),Self::DraftAxial=>("--draft-model",true,true),
             Self::ApprovedAxial=>("--approved-stackup",true,false),Self::DraftRadial=>("--draft-radial",true,true),
             Self::ApprovedRadial=>("--approved-radial",false,true),Self::DraftSpatial=>("--draft-spatial",true,true),

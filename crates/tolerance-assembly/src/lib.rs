@@ -38,6 +38,7 @@ pub mod pattern_position;
 pub mod rigid_draft;
 pub mod rigid_quality;
 pub mod rigid_optimization;
+pub mod floating_envelope;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};
