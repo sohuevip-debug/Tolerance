@@ -3,6 +3,8 @@
 //! Probability is unavailable until every contributor has a validated independent
 //! normal distribution. Real production quality must not be inferred from B-Rep alone.
 
+pub mod monte_carlo;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvidenceSource {
     DesignPmi,
