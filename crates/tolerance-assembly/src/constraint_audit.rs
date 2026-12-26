@@ -1,0 +1,103 @@
+//! Audit confirmed ideal-mate equations using the existing mobility Jacobian.
+//! Null modes are infinitesimal motions, not finite displacements. Left-null
+//! equations describe coupled RHS compatibility, not inferred process errors.
+use crate::{contact::TrimInput,fit::CylinderTrimInput,mobility::{self,MobilityScenario}};
+use serde_json::{json,Value};
+use tolerance_drafton_bridge::exchange::ValidatedScene;
+
+const EPS:f64=1e-9;
+fn inner(a:&[f64],b:&[f64])->f64{a.iter().zip(b).map(|(x,y)|x*y).sum()}
+fn length(a:&[f64])->f64{inner(a,a).sqrt()}
+fn subtract(a:&mut [f64],b:&[f64],factor:f64){for (x,y) in a.iter_mut().zip(b){*x-=factor*y}}
+struct Basis{v:Vec<f64>,coefficients:Vec<f64>}
+
+/// Each row is unit-normalized before orthogonalization. Coefficients are
+/// carried through the same operations, then mapped to the original
+/// dimensionless equations A q = b (q=[t/L,rotation], b=[mm/L,rad]).
+pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&MobilityScenario)->Result<Value,String>{
+    let system=mobility::system(scene,planes,cylinders,s)?;
+    let a=&system.normalized_jacobian;let d=system.free_occurrences.len()*6;let m=a.len();
+    if d>192||m>256{return Err("constraint audit budget exceeded (192 columns, 256 rows)".into())}
+    if a.iter().any(|r|r.len()!=d||r.iter().any(|v|!v.is_finite())){return Err("invalid constraint matrix".into())}
+    let scales:Vec<f64>=a.iter().map(|r|r.iter().map(|x|x.abs()).fold(0.0_f64,f64::max)).collect();
+    let mut basis=Vec::<Basis>::new();let mut independent=Vec::new();let mut closures=Vec::new();
+    let mut contribution=vec![0usize;s.mates.len()];let mut counts=vec![0usize;s.mates.len()];
+    for (i,row) in a.iter().enumerate(){
+        let mate=system.rows[i].mate_index;counts[mate]+=1;
+        let mut v=if scales[i]>0.{row.iter().map(|x|x/scales[i]).collect::<Vec<_>>()}else{vec![0.;d]};
+        let mut c=vec![0.;m];c[i]=1.;
+        let l=length(&v);if l>0.{for x in &mut v{*x/=l}c[i]/=l;}
+        for _ in 0..2{for b in &basis{
+            let p=inner(&v,&b.v);subtract(&mut v,&b.v,p);subtract(&mut c,&b.coefficients,p);
+        }}
+        let l=length(&v);
+        if !l.is_finite()||c.iter().any(|x|!x.is_finite()){return Err("constraint factorization overflow".into())}
+        if l>EPS{
+            for x in &mut v{*x/=l}for x in &mut c{*x/=l}
+            basis.push(Basis{v,coefficients:c});independent.push(system.rows[i].id.clone());contribution[mate]+=1;
+        }else{
+            // Map to the original dimensionless Jacobian, normalize largest
+            // coefficient to one. A zero row itself imposes b_i=0.
+            for (x,scale) in c.iter_mut().zip(&scales){if *scale>0.{*x/=scale}}
+            let scale=c.iter().map(|x|x.abs()).fold(0.0_f64,f64::max);
+            if !scale.is_finite()||scale==0.{return Err("invalid closure coefficient scaling".into())}
+            for x in &mut c{*x/=scale}
+            let mut max_relative_residual=0.0_f64;
+            for j in 0..d{
+                let predicted:f64=c.iter().zip(a).map(|(x,r)|x*r[j]).sum();
+                let magnitude:f64=c.iter().zip(a).map(|(x,r)|(x*r[j]).abs()).sum();
+                if !predicted.is_finite()||!magnitude.is_finite(){return Err("closure residual overflow".into())}
+                // Use a global row coefficient scale as the absolute floor so
+                // nominally zero coordinates do not dominate the diagnostic.
+                let global:f64=c.iter().zip(&scales).map(|(x,s)|x.abs()*s).sum();
+                if !global.is_finite(){return Err("closure scale overflow".into())}
+                max_relative_residual=max_relative_residual.max(predicted.abs()/magnitude.max(global).max(f64::MIN_POSITIVE));
+            }
+            if max_relative_residual>1e-8{return Err("closure reconstruction residual exceeds numerical policy".into())}
+            let terms:Vec<_>=c.iter().enumerate().filter(|(_,x)|**x!=0.).map(|(j,x)|json!({
+                "row_id":system.rows[j].id,"coefficient":x,"rhs_unit":system.rows[j].rhs_unit,
+                "physical_rhs_multiplier":if system.rows[j].rhs_unit=="mm"{*x/system.reference_length_mm}else{*x}
+            })).collect();
+            if terms.iter().any(|t|t["physical_rhs_multiplier"].is_null()){return Err("closure physical multiplier overflow".into())}
+            closures.push(json!({"dependent_row_id":system.rows[i].id,"terms":terms,"max_relative_residual":max_relative_residual,
+                "equation":"sum(coefficient * normalized_rhs) = 0"}));
+        }
+    }
+    if basis.len()!=system.mobility.independent_constraint_rank{return Err("audit and mobility rank disagree".into())}
+    // Orthogonal projection into nullspace, with reorthogonalization against
+    // both the row space and previously accepted modes.
+    let mut modes=Vec::<Vec<f64>>::new();
+    for j in 0..d{
+        let mut v=vec![0.;d];v[j]=1.;
+        for _ in 0..2{
+            for b in &basis{let p=inner(&v,&b.v);subtract(&mut v,&b.v,p)}
+            for b in &modes{let p=inner(&v,b);subtract(&mut v,b,p)}
+        }
+        let l=length(&v);if !l.is_finite(){return Err("nullspace norm overflow".into())}
+        if l>EPS{for x in &mut v{*x/=l}modes.push(v)}
+    }
+    if modes.len()!=system.mobility.remaining_infinitesimal_dof{return Err("nullspace dimension disagreement".into())}
+    let mut motion=Vec::new();
+    for (i,v) in modes.iter().enumerate(){
+        let mut residual=0.0_f64;
+        for (r,scale) in a.iter().zip(&scales){
+            if *scale>0.{let u:Vec<_>=r.iter().map(|x|x/scale).collect();residual=residual.max(inner(&u,v).abs()/length(&u))}
+        }
+        if !residual.is_finite()||residual>1e-8{return Err("nullspace residual exceeds numerical policy".into())}
+        let mut bodies=Vec::new();
+        for (j,key) in system.free_occurrences.iter().enumerate(){
+            let p=&v[6*j..6*j+6];
+            let t=[p[0],p[1],p[2]].map(|x|x*system.reference_length_mm);
+            if t.iter().any(|x|!x.is_finite()){return Err("mode translation overflow".into())}
+            bodies.push(json!({"occurrence_key":key,"translation_at_reference_mm_per_amplitude":t,
+                "rotation_vector_rad_per_amplitude":[p[3],p[4],p[5]],"normalized_twist":p}));
+        }
+        motion.push(json!({"mode_id":i,"bodies":bodies,"max_normalized_equation_residual":residual}));
+    }
+    let mates:Vec<_>=s.mates.iter().enumerate().map(|(i,m)|json!({"mate_index":i,"a":m.a,"b":m.b,"kind":m.kind,
+        "rows":counts[i],"incremental_independent_rows":contribution[i],"incremental_dependent_rows":counts[i]-contribution[i]})).collect();
+    Ok(json!({"document_key":scene.document_key,"constraints":system,"independent_rows":independent,
+        "mates":mates,"closure_equations":closures,"free_motion_modes":motion,
+        "status":"confirmed_ideal_mate_linear_constraint_audit",
+        "limitations":"Sequential rank contributions depend on mate order. Redundancy alone does not prove conflict. Closure equations constrain normalized RHS; modes are arbitrary basis vectors, not displacement or clearance predictions."}))
+}

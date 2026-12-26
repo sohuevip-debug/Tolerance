@@ -5,6 +5,7 @@ mod review;
 mod charts;
 mod annotation;
 mod network;
+mod constraint_view;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
 use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{Duration,SystemTime,UNIX_EPOCH}};
@@ -229,12 +230,13 @@ impl Workbench{
         });
         let content=if r.job==Job::AutoModel{
             let old=self.report_section;
-            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
+            ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});
             if old!=self.report_section{self.report_item=0;self.editor.clear();self.editor_title.clear();}
-            let section=["network","axial","radial","functional_gaps"][self.report_section.min(3)];
+            let section=["network","axial","radial","functional_gaps","datum_drafts"][self.report_section.min(4)];
             if self.report_section==0&&network::show(ui,&content[section],&mut self.network_state,&mut self.selected){self.show_report=false;}
             &content[section]
         }else{content};
+        if r.job==Job::ConstraintAudit&&constraint_view::show(ui,content,&mut self.selected){self.show_report=false;}
         let list=["targets","candidates","edges","pairs","outputs","fit_bindings"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
@@ -244,6 +246,7 @@ impl Workbench{
         for key in ["nominal_mm","worst_min_mm","worst_max_mm","nominal_radial_clearance_mm","worst_case_pass","worst_margin_mm","status"]{
             if let Some(v)=item.get(key){ui.label(format!("{key}: {v}"));}
         }
+        if r.job==Job::AutoModel&&self.report_section==4&&constraint_view::datum(ui,item,&mut self.selected){self.show_report=false;}
         review::chain(ui,item,&mut self.selected);
         charts::show(ui,item,content);
         let mut keys=Vec::new();let mut budget=10_000;face_keys(item,&mut keys,&mut budget);
@@ -254,7 +257,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }

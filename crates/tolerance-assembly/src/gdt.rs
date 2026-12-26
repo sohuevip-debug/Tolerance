@@ -47,6 +47,11 @@ pub enum Zone{
     /// Diameter of cylinder about nominal target axis needed to contain an
     /// explicitly observed LINE SEGMENT (not the actual entire manufactured axis).
     AxisPosition{observed_axis_endpoints_mm:[V;2],bonus:Option<Bonus>},
+    /// Floating cylinder parallel to the confirmed nominal datum direction,
+    /// evaluated on an explicitly observed straight segment only.
+    AxisParallelism{datum_axis:Axis,observed_axis_endpoints_mm:[V;2]},
+    /// Symmetric, fixed-center zone about the nominal plane for sampled points.
+    PlaneProfileFixed{points_mm:Vec<V>},
 }
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,10 +95,8 @@ fn compute_bonus(b:&Bonus)->Result<(f64,bool),String>{
     let bonus=if !within{0.}else if distance_from_lower{b.observed_size_mm-b.lower_size_mm}else{b.upper_size_mm-b.observed_size_mm};
     Ok((bonus,within))
 }
-pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
-    if s.document_key!=scene.document_key||s.reviewer.trim().is_empty()||s.checks.is_empty()||s.checks.len()>1000{
-        return Err("stale or incomplete geometric zone scenario".into())
-    }
+/// Shared nominal orthogonal plane frame for draft preview and confirmed checks.
+pub fn nominal_frame(scene:&ValidatedScene,datum:&DatumSpec)->Result<Frame,String>{
     let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     let mut datum_keys=BTreeSet::new();
     let plane=|d:&Datum|->Result<(V,V),String>{
@@ -101,17 +104,24 @@ pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
         let AnalyticSurface::Plane(p)=&f.surface else{return Err("nominal datum must be planar".into())};
         let n=unit(p.normal.map(|x|if d.reverse_normal{-x}else{x}))?;Ok((p.point_mm,n))
     };
-    for d in [&s.datum.primary,&s.datum.secondary,&s.datum.tertiary]{
-        if d.face.occurrence_key!=s.datum.primary.face.occurrence_key||!datum_keys.insert(&d.face){return Err("three distinct datum planes on one occurrence required".into())}
+    for d in [&datum.primary,&datum.secondary,&datum.tertiary]{
+        if d.face.occurrence_key!=datum.primary.face.occurrence_key||!datum_keys.insert(&d.face){return Err("three distinct datum planes on one occurrence required".into())}
     }
-    let (pz,z)=plane(&s.datum.primary)?;let(px,x)=plane(&s.datum.secondary)?;let(py,y_hint)=plane(&s.datum.tertiary)?;
+    let (pz,z)=plane(&datum.primary)?;let(px,x)=plane(&datum.secondary)?;let(py,y_hint)=plane(&datum.tertiary)?;
     if dot(x,z).abs()>1e-10||dot(y_hint,x).abs()>1e-10||dot(y_hint,z).abs()>1e-10{return Err("nominal datum planes must be mutually orthogonal".into())}
     let y=unit(cross(z,x))?;
     if dot(y,y_hint)<1.-1e-10{return Err("datum signs must yield a right-handed frame".into())}
     let x=unit(cross(y,z))?;
     let origin_mm=std::array::from_fn(|j|dot(px,x)*x[j]+dot(py,y)*y[j]+dot(pz,z)*z[j]);
     if !finite(origin_mm){return Err("datum origin overflow".into())}
-    let frame=Frame{origin_mm,x,y,z};
+    Ok(Frame{origin_mm,x,y,z})
+}
+pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
+    if s.document_key!=scene.document_key||s.reviewer.trim().is_empty()||s.checks.is_empty()||s.checks.len()>1000{
+        return Err("stale or incomplete geometric zone scenario".into())
+    }
+    let frame=nominal_frame(scene,&s.datum)?;
+    let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     let mut seen=BTreeSet::new();let mut results=Vec::new();
     for c in &s.checks{
         if !c.confirmed||c.id.trim().is_empty()||!seen.insert(&c.id)||c.source.trim().is_empty()||
@@ -135,6 +145,29 @@ pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
                 let a=frame_axis(&frame,*datum_axis);let n=frame_axis(&frame,*zone_normal_axis);
                 if dot(a,n).abs()>1e-10||dot(p.normal,n).abs()<1.-1e-10{return Err("zone normal must be perpendicular to datum normal and parallel to nominal normal".into())}
                 ("fixed_perpendicular_observation_slab",slab(points_mm,n)?,0.,None)
+            }
+            Zone::PlaneProfileFixed{points_mm}=>{
+                let AnalyticSurface::Plane(p)=&f.surface else{return Err("plane profile requires nominal plane".into())};
+                if points_mm.len()<3||points_mm.len()>100_000||points_mm.iter().any(|v|!finite(*v)){
+                    return Err("plane profile requires 3..100000 finite sample points".into())
+                }
+                let mut max_error=0.0_f64;
+                for point in points_mm{
+                    let d=dot(sub(*point,p.point_mm),p.normal).abs();
+                    if !d.is_finite(){return Err("profile distance overflow".into())}
+                    max_error=max_error.max(d);
+                }
+                ("symmetric_fixed_nominal_plane_profile_samples",2.*max_error,0.,None)
+            }
+            Zone::AxisParallelism{datum_axis,observed_axis_endpoints_mm:p}=>{
+                let AnalyticSurface::Cylinder(q)=&f.surface else{return Err("axis parallelism requires nominal cylinder".into())};
+                let n=frame_axis(&frame,*datum_axis);
+                if dot(q.axis_direction,n).abs()<1.-1e-10{return Err("nominal axis is not parallel to selected datum direction".into())}
+                let delta=sub(p[1],p[0]);let span=norm(delta);
+                if p.iter().any(|v|!finite(*v))||!span.is_finite()||span<=1e-12{return Err("invalid observed axis segment".into())}
+                // Free radial centering of a diameter zone: the projected
+                // segment endpoints are separated by this diameter.
+                ("floating_parallel_axis_diameter_zone_observed_segment",norm(cross(delta,n)),0.,None)
             }
             Zone::AxisPosition{observed_axis_endpoints_mm:p,bonus}=>{
                 let AnalyticSurface::Cylinder(q)=&f.surface else{return Err("axis position requires nominal cylinder".into())};

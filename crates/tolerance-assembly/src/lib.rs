@@ -31,6 +31,8 @@ pub mod joint_fit;
 pub mod relation_network;
 pub mod auto_model;
 pub mod selected_target;
+pub mod datum_draft;
+pub mod constraint_audit;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use tolerance_core::{Deviation, DimensionTerm, EvidenceSource, Stackup};
