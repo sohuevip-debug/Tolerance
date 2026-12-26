@@ -34,8 +34,7 @@ solid. Only native-mm rigid occurrences with complete face/edge identity and
 containment capability are considered. A single closed outer convex straight-edge
 loop is cross-checked against OCCT edge IDs, exact degree-one two-pole curves,
 endpoints, plane and area. Material side is checked by native solid containment at
-interior points and two offsets. Unsupported faces abstain. Cylindrical trim,
-holes/concave/curved planar boundaries and non-mm native parity are deferred.
+interior points and two offsets. Unsupported faces abstain. Holes/concave/curved planar boundaries and non-mm native parity are deferred.
 The adapter source is staged here and has **not** been compiled in Drafton or
 validated against a real STEP file. No changes were pushed to Drafton.
 
@@ -46,3 +45,17 @@ The directory must not exist; the runner keeps export files for diagnosis, verif
 revision and checks the planar trim contract, then writes inspection.json. Existing
 exports can be checked by `tolerance --inspect-export exchange.json planar-trim.json`.
 An incomplete geometry/trim coverage report is not a successful full assembly analysis.
+
+## Full cylindrical bands (experimental staged source)
+```sh
+drafton --tolerance-export model.step exchange.json revision-key planar-trim.json cylinder-trim.json
+tolerance --drafton-step-full <drafton-exe> <model.step> <new-output-dir> <revision-key>
+tolerance --inspect-export exchange.json planar-trim.json cylinder-trim.json
+```
+Only full bands with two unique closed circular boundaries and one seam used
+twice, canonical periodic U and native exact rectangular UV p-curve bases,
+mapped edge identities, comparable cylinder axis/radius/area, and consistent
+multi-position native containment material-side evidence qualify. This is a
+conservative first extractor, not a general trimmed-cylinder solution. Native
+Drafton compilation and real STEP verification are still pending; the standalone
+Tolerance CI tests only the sidecar consumer using synthetic fixtures.
