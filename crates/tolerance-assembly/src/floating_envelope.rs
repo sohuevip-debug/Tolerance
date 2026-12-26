@@ -30,6 +30,15 @@ pub struct Measurement{
 }
 #[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct AxisMaterialPolicy{
+    pub feature_type:crate::gdt::FeatureType,pub condition:crate::gdt::MaterialCondition,
+    pub size_limits_mm:be::Interval,pub source:String,pub confirmed:bool,
+    #[serde(default)]pub fixed_nominal_size_confirmed:bool,
+    /// Diameter change (not radius change) in mm per shared variable unit.
+    pub size_effects_mm_per_unit:Vec<Coupling>,
+}
+#[derive(Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AxisPosition{
     pub id:String,pub target:FaceKey,pub reference:FaceKey,pub source:String,pub confirmed:bool,
     pub diameter_limit_mm:f64,
@@ -38,13 +47,14 @@ pub struct AxisPosition{
     /// Optional direct effects per target endpoint and transverse basis component.
     /// Endpoint order follows the validated native trim, not arbitrary CAD order.
     #[serde(default)]pub direct_effects_mm_per_unit:[[Vec<Coupling>;2];2],
+    #[serde(default)]pub material:Option<AxisMaterialPolicy>,
 }
 #[derive(Debug,Serialize)]
 pub struct AxisTrace{
     pub id:String,pub target_endpoints_mm:[V;2],pub reference_axis_points_mm:[V;2],
     pub radial_basis_world:[V;2],pub nominal_radial_mm:[[f64;2];2],
     pub coefficients_mm_per_unit:[[Vec<f64>;2];2],
-    pub geometry_error_sum_mm:f64,
+    pub geometry_error_sum_mm:f64,pub nominal_size_mm:Option<f64>,pub size_coefficients_mm_per_unit:Option<Vec<f64>>,
 }
 #[derive(Debug,Deserialize,Serialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
@@ -219,11 +229,28 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
                     apply(&q.direct_effects_mm_per_unit[i][k],&mut c.coefficients,&vars,d,1.,&mut used)?;
                 }
             }
+            let material=if let Some(m)=&q.material{
+                use crate::gdt::{FeatureType,MaterialCondition};
+                use crate::fit::MaterialSide;
+                if !m.confirmed||!evidence(&m.source)||!interval(m.size_limits_mm)||m.size_limits_mm.0<=0.||
+                    (m.size_effects_mm_per_unit.is_empty()!=m.fixed_nominal_size_confirmed){
+                    return Err("material condition requires reviewed size limits and explicit diameter effects or fixed-size confirmation".into())
+                }
+                let side_matches=matches!((m.feature_type,target.p.material_side),
+                    (FeatureType::Internal,MaterialSide::OutsideRadius)|(FeatureType::External,MaterialSide::InsideRadius));
+                if !side_matches{return Err("material feature type disagrees with native cylinder material side".into())}
+                let bonus_from_lower=matches!((m.feature_type,m.condition),
+                    (FeatureType::Internal,MaterialCondition::Maximum)|(FeatureType::External,MaterialCondition::Minimum));
+                let mut coefficients=vec![0.;n];apply(&m.size_effects_mm_per_unit,&mut coefficients,&vars,d,1.,&mut used)?;
+                Some(be::AxisMaterial{size:be::Affine{coefficients,nominal:2.*target.c.radius_mm},
+                    size_limits_mm:m.size_limits_mm,bonus_from_lower})
+            }else{None};
             axis_traces.push(AxisTrace{id:q.id.clone(),target_endpoints_mm:endpoints,reference_axis_points_mm:reference_points,
                 radial_basis_world:directions,nominal_radial_mm:std::array::from_fn(|i|std::array::from_fn(|j|stations[i][j].nominal)),
                 coefficients_mm_per_unit:std::array::from_fn(|i|std::array::from_fn(|j|stations[i][j].coefficients.clone())),
-                geometry_error_sum_mm:error_sum});
-            zones.push(be::AxisZone{stations,diameter_limit_mm:q.diameter_limit_mm});
+                geometry_error_sum_mm:error_sum,nominal_size_mm:material.as_ref().map(|m|m.size.nominal),
+                size_coefficients_mm_per_unit:material.as_ref().map(|m|m.size.coefficients.clone())});
+            zones.push(be::AxisZone{stations,diameter_limit_mm:q.diameter_limit_mm,material});
         }
     }
     let mut slabs=Vec::new();let mut slab_traces=Vec::new();let mut pair_count=0usize;
@@ -316,5 +343,5 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
         measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T, datum mobility or material-condition bonus. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }

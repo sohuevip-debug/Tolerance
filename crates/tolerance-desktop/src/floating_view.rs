@@ -48,7 +48,24 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
                 ui.strong(q["id"].as_str().unwrap_or("Axis position"));
                 ui.label(format!("Outer diameter: {} · limit: {} mm",interval(&o["outer_diameter_mm"]),o["diameter_limit_mm"]));
                 ui.label(format!("Largest witnessed diameter enclosure: {}",interval(&o["strongest_witness_diameter_mm"])));
-                if o["witnessed_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness exceeds zone");}
+                if let Some(mat)=o.get("material").filter(|v|!v.is_null()){
+                    let condition=q["material"]["condition"].as_str().unwrap_or("unknown");
+                    ui.strong(format!("Material condition: {condition}"));
+                    ui.label(format!("Size envelope: {} · size limits: {}",interval(&mat["outer_size_mm"]),interval(&mat["size_limits_mm"])));
+                    ui.label(format!("Bonus envelope: {} · diameter minus allowance: {}",interval(&mat["outer_bonus_mm"]),interval(&mat["outer_margin_mm"])));
+                    if mat["witnessed_size_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness outside size limits");}
+                    if mat["witnessed_zone_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness exceeds effective zone");}
+                    if mat["witnessed_size_violation"].as_bool()!=Some(true)&&mat["witnessed_zone_violation"].as_bool()!=Some(true){
+                        if mat["outer_joint_within_limits"].as_bool()==Some(true){
+                            ui.colored_label(Color32::GREEN,if e["feasible_midpoints"].as_u64().unwrap_or(0)>0||e["fully_feasible_boxes"].as_u64().unwrap_or(0)>0{"Size and effective zone in limits"}else{"Conditional inclusion"});
+                        }else{ui.colored_label(Color32::YELLOW,"Joint size / zone verdict unresolved");}
+                    }
+                    ui.collapsing("Strongest joint margin witness",|ui|{
+                        ui.label(format!("Diameter: {} · size: {} · bonus: {}",
+                            interval(&mat["strongest_margin_witness_diameter_mm"]),interval(&mat["strongest_margin_witness_size_mm"]),interval(&mat["strongest_margin_witness_bonus_mm"])));
+                        ui.label(format!("Diameter minus allowance: {}",interval(&mat["strongest_margin_witness_mm"])));
+                    });
+                }else if o["witnessed_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness exceeds zone");}
                 else if o["outer_bounds_within_limit"].as_bool()==Some(true){
                     ui.colored_label(Color32::GREEN,if e["feasible_midpoints"].as_u64().unwrap_or(0)>0||e["fully_feasible_boxes"].as_u64().unwrap_or(0)>0{"Envelope in zone"}else{"Conditional inclusion"});
                 }else{ui.colored_label(Color32::YELLOW,"Zone verdict unresolved");}

@@ -322,6 +322,17 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["axis_material_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft MMC / LMC axis candidates",|ui|{
+                    ui.small("Native material side determines hole/shaft type, not design intent. Choose a condition and provide size limits and source.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit floating envelope with {}",candidate["id"].as_str().unwrap_or("material candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["axis_positions"]=serde_json::json!([candidate]);
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-material-draft.json".into();
+                        }
+                    }
+                });
+            }
             if let Some(candidates)=content["planar_slab_candidates"].as_array().filter(|v|!v.is_empty()){
                 ui.collapsing("Draft planar orientation / form candidates",|ui|{
                     ui.small("Reference assignments and form variation require review. No nominal face implies real flatness.");

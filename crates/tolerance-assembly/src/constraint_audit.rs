@@ -98,15 +98,27 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
         "rows":counts[i],"incremental_independent_rows":contribution[i],"incremental_dependent_rows":counts[i]-contribution[i]})).collect();
     let body_bounds:Vec<_>=system.free_occurrences.iter().map(|key|json!({"occurrence_key":key,"source":"","translation_at_reference_mm":[[null,null],[null,null],[null,null]],"rotation_rad":[[null,null],[null,null],[null,null]]})).collect();
     let bands:Vec<_>=system.rows.iter().map(|r|json!({"row_id":r.id,"rhs_unit":r.rhs_unit,"source":"","residual_interval":[null,null],"couplings":[]})).collect();
-    let mut axis_candidates=Vec::new();
+    let mut axis_candidates=Vec::new();let mut axis_material_candidates=Vec::new();
     for (i,m) in s.mates.iter().enumerate(){
         if m.kind!=mobility::MateKind::IdealCylindrical{continue}
         // Both assignments are candidates only; B-Rep does not determine
         // which occurrence is the engineering datum.
         for (side,target,reference) in [("a",&m.a,&m.b),("b",&m.b,&m.a)]{
-            axis_candidates.push(json!({"id":format!("mate-{i}-axis-{side}"),"target":target,"reference":reference,
+            let draft=json!({"id":format!("mate-{i}-axis-{side}"),"target":target,"reference":reference,
                 "source":"","confirmed":false,"reference_axis_extension_confirmed":false,"diameter_limit_mm":null,
-                "direct_effects_mm_per_unit":[[[],[]],[[],[]]]}));
+                "direct_effects_mm_per_unit":[[[],[]],[[],[]]],"material":null});
+            if let Some(patch)=cylinders.cylinders.iter().find(|p|&p.face==target&&p.exact_full_band){
+                let feature=match patch.material_side{
+                    crate::fit::MaterialSide::OutsideRadius=>"internal",crate::fit::MaterialSide::InsideRadius=>"external",
+                };
+                for condition in ["maximum","minimum"]{
+                    let mut candidate=draft.clone();candidate["id"]=json!(format!("mate-{i}-axis-{side}-{condition}"));
+                    candidate["material"]=json!({"feature_type":feature,"condition":condition,"size_limits_mm":[null,null],
+                        "source":"","confirmed":false,"fixed_nominal_size_confirmed":false,"size_effects_mm_per_unit":[]});
+                    axis_material_candidates.push(candidate);
+                }
+            }
+            axis_candidates.push(draft);
         }
     }
     let mut planar_candidates=Vec::new();let mut form_faces=std::collections::BTreeSet::new();
@@ -127,7 +139,7 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
         }
     }
     let floating_template=json!({"mobility":s,"reviewer":"","source":"","confirmed_linear_model":false,"body_bounds":body_bounds,"bands":bands,"variables":[],"measurements":[],"axis_positions":[],"planar_slabs":[],"max_linear_rotation_rad":null,"policy":{"max_nodes":512,"max_depth":24,"contraction_passes":2,"relative_box_width":0.01}});
-    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"axis_position_candidates":axis_candidates,"planar_slab_candidates":planar_candidates,"independent_rows":independent,
+    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"axis_position_candidates":axis_candidates,"axis_material_candidates":axis_material_candidates,"planar_slab_candidates":planar_candidates,"independent_rows":independent,
         "mates":mates,"closure_equations":closures,"free_motion_modes":motion,
         "status":"confirmed_ideal_mate_linear_constraint_audit",
         "limitations":"Sequential rank contributions depend on mate order. Redundancy alone does not prove conflict. Closure equations constrain normalized RHS; modes are arbitrary basis vectors, not displacement or clearance predictions."}))
