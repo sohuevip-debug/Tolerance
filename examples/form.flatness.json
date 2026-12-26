@@ -1,0 +1,51 @@
+{
+  "observation_source": "Synthetic plate samples",
+  "limit_mm": 0.12,
+  "geometry": {
+    "kind": "flatness3d",
+    "points_mm": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        0,
+        0
+      ],
+      [
+        2,
+        2,
+        0
+      ],
+      [
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        0,
+        0.1
+      ],
+      [
+        2,
+        0,
+        0.1
+      ],
+      [
+        2,
+        2,
+        0.1
+      ],
+      [
+        0,
+        2,
+        0.1
+      ]
+    ],
+    "error_mm": 0.001,
+    "max_cells": 10000
+  }
+}

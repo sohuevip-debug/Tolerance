@@ -6,6 +6,8 @@ type V=[f64;3];
 #[derive(Debug,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum Geometry{
+    Flatness3d{points_mm:Vec<V>,error_mm:f64,max_cells:usize},
+    BoundedAxisCylindricity{points_mm:Vec<V>,origin_mm:V,center_box_mm:[P;2],slope_box:[P;2],error_mm:f64,max_cells:usize},
     Straightness2d{points_mm:Vec<P>},
     Circularity{points_mm:Vec<V>,frame_origin_mm:V,axis_direction:V,section_tolerance_mm:f64,center_box_mm:[P;2],error_mm:f64,max_cells:usize},
     ParallelAxisCylindricity{points_mm:Vec<V>,frame_origin_mm:V,axis_direction:V,center_box_mm:[P;2],error_mm:f64,max_cells:usize},
@@ -17,7 +19,7 @@ pub struct Scenario{pub observation_source:String,pub limit_mm:f64,pub geometry:
 pub struct Report{
     pub observation_source:String,pub method:&'static str,pub sample_count:usize,
     pub sampled_width_lower_mm:f64,pub sampled_width_upper_mm:f64,pub limit_mm:f64,
-    pub search_center_mm:Option<P>,pub strip_normal:Option<P>,pub evaluated_cells:usize,
+    pub search_center_mm:Option<P>,pub strip_normal:Option<P>,pub axis_anchor_mm:Option<V>,pub direction_3d:Option<V>,pub evaluated_cells:usize,
     pub converged:bool,pub status:&'static str,
 }
 fn bounded(x:f64)->bool{x.is_finite()&&x.abs()<=1e12}
@@ -106,7 +108,16 @@ fn annulus(points:&[P],bounds:[P;2],error:f64,max_cells:usize)->Result<(f64,f64,
 }
 pub fn evaluate(s:&Scenario)->Result<Report,String>{
     if s.observation_source.trim().is_empty()||!s.limit_mm.is_finite()||s.limit_mm<0.{return Err("explicit observation evidence and limit required".into())}
+    let mut direction_3d=None;let mut axis_anchor_mm=None;
     let (method,n,lo,hi,center,normal,cells,converged)=match &s.geometry{
+        Geometry::Flatness3d{points_mm,error_mm,max_cells}=>{
+            let r=crate::form3d::flatness(points_mm,*error_mm,*max_cells)?;direction_3d=Some(r.direction);
+            ("sampled_minimum_slab_all_normal_charts",points_mm.len(),r.lower,r.upper,None,None,r.cells,r.converged)
+        }
+        Geometry::BoundedAxisCylindricity{points_mm,origin_mm,center_box_mm,slope_box,error_mm,max_cells}=>{
+            let r=crate::form3d::cylinder(points_mm,*origin_mm,*center_box_mm,*slope_box,*error_mm,*max_cells)?;direction_3d=Some(r.direction);axis_anchor_mm=r.center;
+            ("sampled_minimum_cylindrical_zone_bounded_axis_domain",points_mm.len(),r.lower,r.upper,None,None,r.cells,r.converged)
+        }
         Geometry::Straightness2d{points_mm}=>{
             let (w,n)=strip(points_mm)?;
             let scale=points_mm.iter().flatten().fold(1.0_f64,|s,x|s.max(x.abs()));
@@ -125,7 +136,7 @@ pub fn evaluate(s:&Scenario)->Result<Report,String>{
         }
     };
     let status=if hi<=s.limit_mm{"sampled_zone_within_limit"}else if lo>s.limit_mm{"sampled_bounded_zone_exceeds_limit"}else{"indeterminate_numerical_interval"};
-    Ok(Report{observation_source:s.observation_source.clone(),method,sample_count:n,sampled_width_lower_mm:lo,sampled_width_upper_mm:hi,limit_mm:s.limit_mm,search_center_mm:center,strip_normal:normal,evaluated_cells:cells,converged,status})
+    Ok(Report{observation_source:s.observation_source.clone(),method,sample_count:n,sampled_width_lower_mm:lo,sampled_width_upper_mm:hi,limit_mm:s.limit_mm,search_center_mm:center,strip_normal:normal,axis_anchor_mm,direction_3d,evaluated_cells:cells,converged,status})
 }
 #[cfg(test)]
 mod tests{
