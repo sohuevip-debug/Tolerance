@@ -1,0 +1,151 @@
+{
+  "dataset_id": "synthetic-only",
+  "model_id": "synthetic-training-test",
+  "reference_length_mm": 10,
+  "train": [
+    {
+      "family_id": "family-a",
+      "label_source": "Synthetic regression labels, not engineering annotations",
+      "batch": {
+        "document_key": "train-demo",
+        "feature_schema": "tolerance.relation_features.v1",
+        "feature_names": [
+          "planar",
+          "cylindrical",
+          "relative_overlap_area",
+          "relative_axial_overlap",
+          "relative_absolute_offset",
+          "relative_signed_radial_clearance",
+          "relative_combined_geometric_error",
+          "distinct_occurrences"
+        ],
+        "reference_length_mm": 10,
+        "rows": [
+          {
+            "a": {
+              "occurrence_key": "A",
+              "geometry_id": 1,
+              "topology_id": 1
+            },
+            "b": {
+              "occurrence_key": "B",
+              "geometry_id": 2,
+              "topology_id": 1
+            },
+            "relation_kind": "finite_planar_contact",
+            "values": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "a": {
+              "occurrence_key": "A",
+              "geometry_id": 1,
+              "topology_id": 2
+            },
+            "b": {
+              "occurrence_key": "B",
+              "geometry_id": 2,
+              "topology_id": 2
+            },
+            "relation_kind": "finite_cylindrical_fit_hole_then_shaft",
+            "values": [
+              0,
+              1,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "labels": [
+        true,
+        false
+      ]
+    }
+  ],
+  "test": [
+    {
+      "family_id": "family-b",
+      "label_source": "Synthetic regression labels, not engineering annotations",
+      "batch": {
+        "document_key": "test-demo",
+        "feature_schema": "tolerance.relation_features.v1",
+        "feature_names": [
+          "planar",
+          "cylindrical",
+          "relative_overlap_area",
+          "relative_axial_overlap",
+          "relative_absolute_offset",
+          "relative_signed_radial_clearance",
+          "relative_combined_geometric_error",
+          "distinct_occurrences"
+        ],
+        "reference_length_mm": 10,
+        "rows": [
+          {
+            "a": {
+              "occurrence_key": "A",
+              "geometry_id": 1,
+              "topology_id": 1
+            },
+            "b": {
+              "occurrence_key": "B",
+              "geometry_id": 2,
+              "topology_id": 1
+            },
+            "relation_kind": "finite_planar_contact",
+            "values": [
+              1,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "a": {
+              "occurrence_key": "A",
+              "geometry_id": 1,
+              "topology_id": 2
+            },
+            "b": {
+              "occurrence_key": "B",
+              "geometry_id": 2,
+              "topology_id": 2
+            },
+            "relation_kind": "finite_cylindrical_fit_hole_then_shaft",
+            "values": [
+              0,
+              1,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "labels": [
+        true,
+        false
+      ]
+    }
+  ]
+}

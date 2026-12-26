@@ -8,17 +8,19 @@ use std::collections::BTreeMap;
 use tolerance_drafton_bridge::exchange::{FaceKey,ValidatedScene};
 pub const FEATURE_SCHEMA:&str="tolerance.relation_features.v1";
 pub const FEATURE_NAMES:[&str;8]=["planar","cylindrical","relative_overlap_area","relative_axial_overlap","relative_absolute_offset","relative_signed_radial_clearance","relative_combined_geometric_error","distinct_occurrences"];
-#[derive(Clone,Debug,Serialize)]
+#[derive(Clone,Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FeatureRow{
-    pub a:FaceKey,pub b:FaceKey,pub relation_kind:&'static str,
+    pub a:FaceKey,pub b:FaceKey,pub relation_kind:String,
     pub values:[f64;8],
 }
-#[derive(Debug,Serialize)]
+#[derive(Debug,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FeatureBatch{
-    pub document_key:String,pub feature_schema:&'static str,pub feature_names:[&'static str;8],
+    pub document_key:String,pub feature_schema:String,pub feature_names:[String;8],
     pub reference_length_mm:f64,pub rows:Vec<FeatureRow>,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinearRanker{
     pub feature_schema:String,
@@ -55,18 +57,18 @@ pub fn features(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
     let mut rows=Vec::new();
     for x in p.candidates{
         let v=[1.,0.,x.projected_overlap_mm2/l/l,0.,x.max_absolute_separation_mm/l,0.,error(&x.a,&x.b)?,1.];
-        rows.push(FeatureRow{a:x.a,b:x.b,relation_kind:"finite_planar_contact",values:v})
+        rows.push(FeatureRow{a:x.a,b:x.b,relation_kind:"finite_planar_contact".into(),values:v})
     }
     for x in c.candidates{
         let v=[0.,1.,0.,x.axial_overlap_mm/l,x.maximum_axis_offset_mm/l,x.nominal_radial_clearance_mm/l,error(&x.hole,&x.shaft)?,1.];
-        rows.push(FeatureRow{a:x.hole,b:x.shaft,relation_kind:"finite_cylindrical_fit_hole_then_shaft",values:v})
+        rows.push(FeatureRow{a:x.hole,b:x.shaft,relation_kind:"finite_cylindrical_fit_hole_then_shaft".into(),values:v})
     }
     if rows.iter().any(|r|r.values.iter().any(|v|!v.is_finite())){return Err("feature arithmetic overflow".into())}
-    rows.sort_by(|a,b|a.relation_kind.cmp(b.relation_kind).then(a.a.cmp(&b.a)).then(a.b.cmp(&b.b)));
-    Ok(FeatureBatch{document_key:scene.document_key.clone(),feature_schema:FEATURE_SCHEMA,feature_names:FEATURE_NAMES,reference_length_mm,rows})
+    rows.sort_by(|a,b|a.relation_kind.cmp(&b.relation_kind).then(a.a.cmp(&b.a)).then(a.b.cmp(&b.b)));
+    Ok(FeatureBatch{document_key:scene.document_key.clone(),feature_schema:FEATURE_SCHEMA.into(),feature_names:FEATURE_NAMES.map(str::to_owned),reference_length_mm,rows})
 }
 pub fn rank(batch:FeatureBatch,model:&LinearRanker)->Result<RankReport,String>{
-    if batch.feature_schema!=FEATURE_SCHEMA||model.feature_schema!=FEATURE_SCHEMA||model.reference_length_mm!=batch.reference_length_mm||
+    if batch.feature_schema!=FEATURE_SCHEMA||batch.feature_names.iter().map(String::as_str).ne(FEATURE_NAMES)||model.feature_schema!=FEATURE_SCHEMA||model.reference_length_mm!=batch.reference_length_mm||
         model.model_id.trim().is_empty()||model.training_data_id.trim().is_empty()||
         !model.weights.iter().all(|v|v.is_finite())||!model.intercept.is_finite()||!model.abstain_below_score.is_finite(){
         return Err("incompatible or invalid semantic model".into())
