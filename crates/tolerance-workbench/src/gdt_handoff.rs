@@ -10,24 +10,25 @@ use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as 
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,IndividualProcess,PatternProcess,Intake,Evaluate}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate}
 impl Stage{
-    pub const ALL:[Self;8]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate];
+    pub const ALL:[Self;9]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate];
     pub fn source(self)->Job{match self{
         Self::Joint=>Job::ParametricPropagation,
         Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess=>Job::ParametricJointGdt,
         Self::PatternProcess=>Job::ParametricJointPattern,
+        Self::RouteSpecification=>Job::ParametricGdtProcessOptions,
         Self::Intake=>Job::ParametricGdtProcessPlan,Self::Evaluate=>Job::ParametricGdtObservationIntake,
     }}
     pub fn destination(self)->Job{match self{
         Self::Joint=>Job::ParametricJointGdt,Self::CommonDatum=>Job::ParametricJointGdtPolicy,
-        Self::Pattern=>Job::ParametricJointPattern,Self::Specification=>Job::ParametricGdtSpecOptions,
+        Self::Pattern=>Job::ParametricJointPattern,Self::Specification|Self::RouteSpecification=>Job::ParametricGdtSpecOptions,
         Self::IndividualProcess|Self::PatternProcess=>Job::ParametricGdtProcessPlan,
         Self::Intake=>Job::ParametricGdtObservationIntake,Self::Evaluate=>Job::ParametricGdtProcessOptions,
     }}
     pub fn label(self)->&'static str{match self{
         Self::Joint=>"Define reviewed GD&T and same-case observations",Self::CommonDatum=>"Common datum qualification policy",
-        Self::Pattern=>"Reviewed movable pattern policy",Self::Specification=>"Compare specification alternatives",
+        Self::Pattern=>"Reviewed movable pattern policy",Self::Specification=>"Compare specification alternatives",Self::RouteSpecification=>"Compare specifications on observed route records",
         Self::IndividualProcess=>"Plan independent process records (individual zones)",Self::PatternProcess=>"Plan independent process records (with pattern)",
         Self::Intake=>"Join external route observations",Self::Evaluate=>"Evaluate observed process routes",
     }}
@@ -44,14 +45,14 @@ pub struct Handoff{
     /// Only fields here may be completed; no inferred limits or observations.
     pub editable:Value,
 }
-fn current(project:&Project,job:Job)->Result<&Report,String>{
+pub(crate) fn current(project:&Project,job:Job)->Result<&Report,String>{
     let r=project.report.iter().chain(project.report_history.iter()).find(|r|r.job==job)
         .ok_or("source calculation unavailable; rerun the preceding GD&T stage")?;
     if !project.report_is_current(r)?{return Err("source calculation is stale; rerun the preceding stage".into())}
     if r.payload["document_key"].as_str()!=Some(r.document_key.as_str()){return Err("source report revision mismatch".into())}
     Ok(r)
 }
-fn source_request(r:&Report)->Result<Value,String>{
+pub(crate) fn source_request(r:&Report)->Result<Value,String>{
     let input=r.inputs.get(3).ok_or("missing reviewed source request")?;
     if r.inputs.len()!=4||stamp(&input.path)?!=*input{return Err("source request changed".into())}
     let v=read_json(&input.path,MAX_JSON)?;
@@ -65,7 +66,14 @@ fn parse<T:serde::de::DeserializeOwned>(v:&Value)->Result<T,String>{
     serde_json::from_value(v.clone()).map_err(|e|e.to_string())
 }
 pub fn available(project:&Project)->impl Iterator<Item=Stage>+'_{
-    Stage::ALL.into_iter().filter(move |s|project.report.iter().chain(project.report_history.iter()).any(|r|r.job==s.source()))
+    Stage::ALL.into_iter().filter(move |s|project.report.iter().chain(project.report_history.iter()).any(|r|r.job==s.source()&&(s!=&Stage::RouteSpecification||r.payload["analysis"]["kind"].as_str()==Some("individual"))))
+}
+fn specification_fields(analysis:Value)->Result<(Value,Value),String>{
+    let a:joint::Request=parse(&analysis)?;
+    let bounds:Vec<_>=a.checks.iter().map(|c|json!({"check_id":c.id,"allowed_base_mm":[null,null],"change_weight_per_mm":null,"source":""})).collect();
+    let limits:Vec<_>=a.checks.iter().map(|c|json!({"check_id":c.id,"base_mm":null})).collect();
+    Ok((json!({"analysis":analysis}),json!({"reviewer":"","policy_source":"","minimum_finite_pass_fraction":null,"maximum_unknown_fraction":null,
+        "bounds":bounds,"candidates":[{"id":"","source":"","limits":limits}]})))
 }
 pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
     let r=current(project,stage.source())?;
@@ -74,6 +82,12 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
             let model=source_request(r)?;let typed:prop::Scenario=parse(&model)?;
             if typed.cases.is_empty(){return Err("joint analysis requires explicit manufacturing cases".into())}
             (json!({"model":model}),json!({"datum_systems":[],"checks":[],"observations":[]}))
+        }
+        Stage::RouteSpecification=>{
+            let source=source_request(r)?;
+            let typed:routes::Request=parse(&source)?;
+            if !matches!(typed.analysis,routes::Analysis::Individual{..}){return Err("route specification comparison supports individual zones only, not mutable pattern groups".into())}
+            specification_fields(source["analysis"]["request"].clone())?
         }
         Stage::CommonDatum|Stage::Pattern|Stage::Specification|Stage::IndividualProcess|Stage::PatternProcess=>{
             let mut analysis=source_request(r)?;
@@ -88,13 +102,7 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
                     (json!({"analysis":analysis}),json!({"reviewer":"","groups":candidates}))
                 }
                 Stage::Pattern=>(json!({"analysis":analysis}),json!({"patterns":[]})),
-                Stage::Specification=>{
-                    let a:joint::Request=parse(&analysis)?;
-                    let bounds:Vec<_>=a.checks.iter().map(|c|json!({"check_id":c.id,"allowed_base_mm":[null,null],"change_weight_per_mm":null,"source":""})).collect();
-                    let limits:Vec<_>=a.checks.iter().map(|c|json!({"check_id":c.id,"base_mm":null})).collect();
-                    (json!({"analysis":analysis}),json!({"reviewer":"","policy_source":"","minimum_finite_pass_fraction":null,"maximum_unknown_fraction":null,
-                        "bounds":bounds,"candidates":[{"id":"","source":"","limits":limits}]}))
-                }
+                Stage::Specification=>specification_fields(analysis)?,
                 Stage::IndividualProcess|Stage::PatternProcess=>{
                     // Explicitly new independent process records; never reuse or rescale old observations.
                     let j=if stage==Stage::PatternProcess{&mut analysis["analysis"]}else{&mut analysis};
@@ -135,7 +143,7 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::Joint=>{let _:joint::Request=parse(&request)?;}
         Stage::CommonDatum=>{let _:groups::Request=parse(&request)?;}
         Stage::Pattern=>{let _:pattern::Request=parse(&request)?;}
-        Stage::Specification=>{let _:specs::Request=parse(&request)?;}
+        Stage::Specification|Stage::RouteSpecification=>{let _:specs::Request=parse(&request)?;}
         Stage::IndividualProcess|Stage::PatternProcess=>{let _:plan::Request=parse(&request)?;}
         Stage::Intake=>{let _:intake::Request=parse(&request)?;}
         Stage::Evaluate=>{let _:routes::Request=parse(&request)?;}
