@@ -27,11 +27,11 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
-    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,worker:Option<Receiver<Result<Finished,String>>>,
+    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,overview:Option<wb::guided::Overview>,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
@@ -39,7 +39,7 @@ struct Workbench{
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
-    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
+    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
     report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
@@ -74,7 +74,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
 }
 impl Workbench{
     fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
-    fn invalidate_report(&mut self){self.acknowledged=false;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn invalidate_report(&mut self){self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
@@ -92,7 +92,7 @@ impl Workbench{
         self.worker=Some(rx);self.status="Working in background…".into();
     }
     fn load(&mut self,ctx:&egui::Context){
-        let p=self.project.clone();self.acknowledged=false;self.report_current=false;self.native_current=false;self.native_pair=None;
+        let p=self.project.clone();self.acknowledged=false;self.overview=None;self.report_current=false;self.native_current=false;self.native_pair=None;
         self.start(ctx,move||{let g=wb::load_geometry(&p.geometry)?;let current=p.report_current().unwrap_or(false);let native=p.native_check_current().unwrap_or(false);Ok(Finished::Geometry(g,current,native))});
     }
     fn poll(&mut self,ctx:&egui::Context){
@@ -110,6 +110,7 @@ impl Workbench{
                 self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.project.native_origin=Some(origin);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
                 self.status=format!("Drafton export loaded: {} analytic and {} reviewed parametric faces",g.scene.faces.len(),g.parametric_patches.len());self.geometry=Some(g);self.selected=None;
             }
+            Ok(Finished::Overview(v))=>{self.overview=Some(v);self.status="Evidence inventory refreshed; current means source stamps matched, not engineering approval.".into();}
             Ok(Finished::Guided(reports))=>{
                 let count=reports.len();for r in reports{self.project.record_report(r);}
                 self.status=format!("{count} workflow stages completed; inspect evidence and limitations.");
@@ -125,6 +126,7 @@ impl Workbench{
         }
     }
     fn finish_report(&mut self){
+        self.overview=None;
         if self.project.native_check.as_ref().is_some_and(|c|c.scope!=wb::NativeScope::Nominal){self.native_current=false;self.native_pair=None;}
         self.show_native=false;self.report_current=self.project.report.is_some();self.refresh_pose_preview();
         self.report_item=0;self.report_section=0;self.network_state=network::State::default();
@@ -210,7 +212,7 @@ impl Workbench{
             if let Some(path)=&d.path{ui.label(format!("{} nominal chain edges",path.edges.len()));}else{ui.small(d.path_error.as_deref().unwrap_or("No path"));}
             if ui.button("Export target JSON").clicked(){match serde_json::to_value(&d.target).map_err(|e|e.to_string()).and_then(|v|save_json("target.json",&v)){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
             if ui.button("Save AI axial request").clicked(){match save_json("selected-target-request.json",&d.draft_request){
-                Ok(Some(p))=>{self.job=Job::DraftAxial;self.goal=Goal::Axial;self.phase=Phase::Draft;self.page=Page::Analyze;self.family=self.job.family();self.acknowledged=false;self.project.args_mut(self.job)[0]=p;self.status="Selected target request attached. Choose model, catalog and context.".into();self.project.report=None;self.report_current=false;},
+                Ok(Some(p))=>{self.job=Job::DraftAxial;self.goal=Goal::Axial;self.phase=Phase::Draft;self.page=Page::Analyze;self.family=self.job.family();self.acknowledged=false;self.project.args_mut(self.job)[0]=p;self.status="Selected target request attached. Choose model, catalog and context.".into();self.project.invalidate();self.report_current=false;self.overview=None;self.native_current=false;self.native_pair=None;},
                 Ok(None)=>{},Err(e)=>self.status=e}}
         }
         if let Some(key)=&self.project.document_key{
@@ -274,7 +276,7 @@ impl Workbench{
         egui::ComboBox::from_id_salt("guided_goal").selected_text(self.goal.label()).show_ui(ui,|ui|{
             for goal in Goal::ALL{ui.selectable_value(&mut self.goal,goal,goal.label());}
         });
-        if previous!=self.goal{self.acknowledged=false;}
+        if previous!=self.goal{self.acknowledged=false;self.overview=None;}
     }
     fn guided_controls(&mut self,ui:&mut egui::Ui,optimization:bool){
         self.goal_picker(ui);
@@ -305,6 +307,44 @@ impl Workbench{
             self.start(&ctx,move||wb::guided::run_guided(&p,goal,phase,ack).map(Finished::Guided));
         }
     }
+    fn route_evidence(&mut self,ui:&mut egui::Ui){
+        self.goal_picker(ui);
+        if ui.button("Refresh route evidence").clicked(){
+            let p=self.project.clone();let goal=self.goal;let ctx=ui.ctx().clone();
+            self.overview=None;
+            self.start(&ctx,move||Ok(Finished::Overview(wb::guided::overview(&p,goal))));
+        }
+        let mut open=None;
+        if let Some(v)=&self.overview{
+            ui.small("Snapshot: input stamps checked at refresh; refresh again after external edits.");
+            if let Some(key)=&v.document_key{ui.small(key);}
+            for row in &v.rows{
+                use wb::guided::EvidenceState::*;
+                ui.label(format!("{} · {}",row.phase.label(),row.job.label()));
+                let (color,label)=match &row.state{
+                    Missing=>(Color32::GRAY,"No retained report"),
+                    Current=>(Color32::GREEN,"Source stamps matched"),
+                    Stale=>(Color32::YELLOW,"Stale"),
+                    Unreadable=>(Color32::YELLOW,"Could not verify"),
+                };
+                ui.colored_label(color,label);
+                if let Some(s)=&row.reported_status{ui.small(s);}
+                if let Some(s)=&row.detail{ui.small(s);}
+                if row.state==Current&&ui.small_button("View evidence").clicked(){open=Some(row.job);}
+            }
+        }
+        if let Some(job)=open{
+            let result=if self.project.report.as_ref().is_some_and(|r|r.job==job){
+                self.project.report_current().and_then(|ok|if ok{Ok(())}else{Err("Report changed; refresh evidence".into())})
+            }else if let Some(i)=self.project.report_history.iter().position(|r|r.job==job){
+                self.project.restore_report(i)
+            }else{Err("Report no longer retained".into())};
+            match result{
+                Ok(())=>{self.finish_report();self.native_current=self.project.native_check_current().unwrap_or(false);self.native_pair=None;},
+                Err(e)=>{self.status=e;self.overview=None;}
+            }
+        }
+    }
     fn expert_controls(&mut self,ui:&mut egui::Ui){
         let old=self.family;
         egui::ComboBox::from_id_salt("expert_family").selected_text(self.family.label()).show_ui(ui,|ui|{
@@ -332,6 +372,7 @@ impl Workbench{
             Page::Report=>{
                 if self.report_current{ui.label("Current calculation evidence available.");}else{ui.label("No current calculation evidence.");}
                 ui.small("Review source, limitations and approval state in the report view.");
+                self.route_evidence(ui);
                 if ui.button("Show report").clicked(){self.show_report=true;self.show_native=false;}
             }
         }
@@ -407,6 +448,7 @@ impl Workbench{
         let content=&r.payload;
         ui.heading(r.job.label());ui.label(format!("Revision: {}",r.document_key));
         ui.small("Input digests checked at load / run. External edits require reloading; export checks again.");
+        ui.small(format!("Analysis category: {}",r.job.family().label()));
         if let Some(s)=content["status"].as_str(){ui.label(s);}
         ui.horizontal(|ui|{
             if ui.button("Export report + provenance").clicked(){

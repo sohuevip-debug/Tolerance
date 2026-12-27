@@ -85,3 +85,35 @@ pub fn run_guided(project:&Project,goal:Goal,phase:Phase,acknowledged:bool)->Res
     }
     Ok(reports)
 }
+
+/// Status describes retained evidence, never a product pass or engineering sign-off.
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub enum EvidenceState { Missing, Current, Stale, Unreadable }
+#[derive(Clone,Debug)]
+pub struct EvidenceRow {
+    pub phase:Phase,pub job:Job,pub state:EvidenceState,
+    pub reported_status:Option<String>,pub detail:Option<String>,
+}
+#[derive(Clone,Debug)]
+pub struct Overview { pub goal:Goal,pub document_key:Option<String>,pub rows:Vec<EvidenceRow> }
+/// Explicit refresh; hashing potentially large B-Rep inputs must not happen every UI frame.
+/// History is bounded, therefore missing means no retained report, not never executed.
+pub fn overview(project:&Project,goal:Goal)->Overview{
+    let mut rows=Vec::new();
+    for phase in [Phase::Discovery,Phase::Draft,Phase::Analysis,Phase::Optimization]{
+        for &job in goal.jobs(phase){
+            let retained=project.report.as_ref().filter(|r|r.job==job)
+                .or_else(||project.report_history.iter().find(|r|r.job==job));
+            let (state,reported_status,detail)=match retained{
+                None=>(EvidenceState::Missing,None,None),
+                Some(r)=>match project.report_is_current(r){
+                    Ok(true)=>(EvidenceState::Current,r.payload.get("status").and_then(|s|s.as_str()).map(str::to_owned),None),
+                    Ok(false)=>(EvidenceState::Stale,None,Some("Geometry, scenario or executable stamp changed".into())),
+                    Err(e)=>(EvidenceState::Unreadable,None,Some(e)),
+                }
+            };
+            rows.push(EvidenceRow{phase,job,state,reported_status,detail});
+        }
+    }
+    Overview{goal,document_key:project.document_key.clone(),rows}
+}
