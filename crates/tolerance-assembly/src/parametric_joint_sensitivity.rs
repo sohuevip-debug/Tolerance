@@ -30,6 +30,9 @@ pub struct Target{
     pub cells:Vec<Cell>,pub complete_stable_linearization:bool,
     pub local_linearized_range_mm:Option<[f64;2]>,
     pub local_box_projection_within_limits:Option<bool>,
+    pub local_linearized_lower_margin_mm:Option<f64>,pub local_linearized_upper_margin_mm:Option<f64>,
+    pub controlling_local_limit:Option<&'static str>,
+    pub local_minimum_corner:Option<Vec<f64>>,pub local_maximum_corner:Option<Vec<f64>>,
 }
 #[derive(Debug,Serialize)]
 pub struct Shared{
@@ -38,9 +41,17 @@ pub struct Shared{
     pub same_sign_candidates:Vec<String>,pub opposing_sign_candidates:Vec<String>,
 }
 #[derive(Debug,Serialize)]
+pub struct CornerCoupling{
+    pub a_measurement_id:String,pub b_measurement_id:String,
+    pub a_controlling_limit:&'static str,pub b_controlling_limit:&'static str,
+    pub shared_nonzero_stable_variable_ids:Vec<String>,pub same_controlling_endpoint_ids:Vec<String>,
+    pub opposing_controlling_endpoint_ids:Vec<String>,
+}
+#[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub basis:&'static str,pub columns:Vec<Column>,pub targets:Vec<Target>,
     pub shared_candidates:Vec<Shared>,pub complete_stable_matrix:bool,pub local_scaled_matrix_rank:Option<usize>,
+    pub controlling_corner_couplings:Vec<CornerCoupling>,pub all_local_linearized_box_projections_within_limits:Option<bool>,
     pub sensitivity:sensitivity::Report,
 }
 pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
@@ -59,7 +70,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     for (j,m) in s.measurements.iter().enumerate(){
         let value=nominal[j].value_mm;if nominal[j].id!=m.id{return Err("sensitivity target identity mismatch".into())}
         let mut cells=Vec::new();let mut row=Vec::new();let mut complete=true;
-        let mut lo=value;let mut hi=value;
+        let mut lo=value;let mut hi=value;let mut low_corner=Vec::new();let mut high_corner=Vec::new();
         for v in &s.variables{
             let probe=solved.variables.iter().find(|q|q.variable_id==v.id);
             let q=probe.and_then(|q|q.slopes.iter().find(|x|x.measurement_id==m.id));
@@ -71,6 +82,13 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             })};
             let excursion=interval.map(|v|v[0].abs().max(v[1].abs()));
             if let Some([a,b])=interval{lo+=a;hi+=b;}else{complete=false;}
+            // Extremizing endpoints of this local affine row only.
+            let (min_x,max_x)=if fixed{(0.,0.)}else{match slope{
+                Some(q) if q > 0.0 => (v.lower,v.upper),
+                Some(q) if q < 0.0 => (v.upper,v.lower),
+                _=>(0.,0.),
+            }};
+            low_corner.push(min_x);high_corner.push(max_x);
             // Scale columns by reviewed signed offset span, not unitless
             // raw derivatives of unlike units. Fixed columns contribute zero.
             row.push(if fixed{0.0}else{slope.unwrap_or(0.0)*(v.upper-v.lower)*0.5});
@@ -93,10 +111,15 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             }
         }
         matrix.push(row);
+        let (low_margin,high_margin)=(lo-m.limits_mm[0],m.limits_mm[1]-hi);
+        if !low_margin.is_finite()||!high_margin.is_finite(){return Err("linearized limit margin overflow".into())}
+        let controlling=if low_margin<high_margin{"lower"}else if high_margin<low_margin{"upper"}else{"tie"};
         targets.push(Target{measurement_id:m.id.clone(),nominal_mm:value,limits_mm:m.limits_mm,
             nominal_signed_margin_mm:(value-m.limits_mm[0]).min(m.limits_mm[1]-value),
             cells,complete_stable_linearization:complete,local_linearized_range_mm:complete.then_some([lo,hi]),
-            local_box_projection_within_limits:complete.then_some(lo>=m.limits_mm[0]&&hi<=m.limits_mm[1])});
+            local_box_projection_within_limits:complete.then_some(lo>=m.limits_mm[0]&&hi<=m.limits_mm[1]),
+            local_linearized_lower_margin_mm:complete.then_some(low_margin),local_linearized_upper_margin_mm:complete.then_some(high_margin),
+            controlling_local_limit:complete.then_some(controlling),local_minimum_corner:complete.then_some(low_corner),local_maximum_corner:complete.then_some(high_corner)});
     }
     let mut shared_candidates=Vec::new();
     for i in 0..targets.len(){for j in i+1..targets.len(){
@@ -112,8 +135,31 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         if !common.is_empty(){shared_candidates.push(Shared{a_measurement_id:a.measurement_id.clone(),b_measurement_id:b.measurement_id.clone(),
             common_screening_candidates:common,same_sign_candidates:same,opposing_sign_candidates:opposing});}
     }}
+    // Complete stable rows only. Equal controlling margins stay ambiguous.
+    // Include stable nonzero variables below the review-screening threshold.
+    fn controlling_corner(t:&Target)->Option<&Vec<f64>>{match t.controlling_local_limit{
+        Some("lower")=>t.local_minimum_corner.as_ref(),Some("upper")=>t.local_maximum_corner.as_ref(),_=>None,
+    }}
+    let mut corner_couplings=Vec::new();
+    for i in 0..targets.len(){for j in i+1..targets.len(){
+        let (a,b)=(&targets[i],&targets[j]);
+        let (Some(ac),Some(bc))=(controlling_corner(a),controlling_corner(b))else{continue};
+        let mut shared=Vec::new();let mut same=Vec::new();let mut opposing=Vec::new();
+        for (k,(x,y)) in a.cells.iter().zip(&b.cells).enumerate(){
+            if x.stable_excursion_mm.is_some_and(|v|v>0.)&&y.stable_excursion_mm.is_some_and(|v|v>0.){
+                shared.push(x.variable_id.clone());
+                if ac[k]==bc[k]{same.push(x.variable_id.clone())}else{opposing.push(x.variable_id.clone())}
+            }
+        }
+        if !shared.is_empty(){
+            corner_couplings.push(CornerCoupling{a_measurement_id:a.measurement_id.clone(),b_measurement_id:b.measurement_id.clone(),
+                a_controlling_limit:a.controlling_local_limit.unwrap_or("tie"),b_controlling_limit:b.controlling_local_limit.unwrap_or("tie"),
+                shared_nonzero_stable_variable_ids:shared,same_controlling_endpoint_ids:same,opposing_controlling_endpoint_ids:opposing});
+        }
+    }}
     let complete=targets.iter().all(|t|t.complete_stable_linearization);
+    let joint_projection=if targets.iter().any(|t|t.local_box_projection_within_limits==Some(false)){Some(false)}else if complete{Some(true)}else{None};
     let local_scaled_matrix_rank=if complete{Some(crate::mobility::rank(&matrix)?)}else{None};
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local two-scale nonlinear manufacturing sensitivity, screened by each variable's reviewed signed interval. Unknown derivatives remain absent; complete linear box projections are diagnostic only and cannot bound nonlinear errors. Shared signs refer to measured value, not quality improvement or process correlation. No variable is automatically excluded.",
-        columns,targets,shared_candidates,complete_stable_matrix:complete,local_scaled_matrix_rank,sensitivity:solved})
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local two-scale nonlinear manufacturing sensitivity, screened by each variable's reviewed signed interval. Unknown derivatives remain absent; complete linear box projections are diagnostic only and cannot bound nonlinear errors. Shared signs refer to measured value, not quality improvement or process correlation. Controlling local corners describe only complete affine rows and may not be the true nonlinear extrema. No variable is automatically excluded.",
+        columns,targets,shared_candidates,complete_stable_matrix:complete,local_scaled_matrix_rank,controlling_corner_couplings:corner_couplings,all_local_linearized_box_projections_within_limits:joint_projection,sensitivity:solved})
 }
