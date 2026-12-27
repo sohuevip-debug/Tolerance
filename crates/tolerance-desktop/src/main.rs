@@ -191,7 +191,7 @@ impl Workbench{
             }
             Ok(Finished::GdtHandoff(c))=>{
                 self.project.casebook.active=None;
-                self.project.jobs.insert(c.job,vec![c.request_path]);
+                self.project.jobs.insert(c.job,c.paths);
                 self.job=c.job;self.family=c.job.family();
                 self.project.record_report(c.report);self.finish_report();
                 self.status=format!("{} completed; handoff archive: {}. Calculation only, not engineering release.",c.job.label(),c.directory.display());
@@ -620,7 +620,7 @@ impl Workbench{
         ui.collapsing("Reviewed analysis workflow",|ui|{
             ui.small("Reuse current source reports and exact request bytes. Geometry, cases and specifications stay locked except for the explicitly editable fields.");
             ui.menu_button("Export next reviewed handoff",|ui|{
-                for category in ["Functional targets and GD&T","Sensitivity and follow-up","Dimensional process allocation","Quality, capability and replay","GD&T acquisition and route comparison"]{
+                for category in ["Functional targets and GD&T","AI semantic review","Sensitivity and follow-up","Dimensional process allocation","Quality, capability and replay","GD&T acquisition and route comparison"]{
                     if stages.iter().any(|s|s.category()==category){
                         ui.menu_button(category,|ui|{
                             for stage in stages.iter().filter(|s|s.category()==category){

@@ -10,16 +10,17 @@ use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as 
     parametric_joint_sensitivity as sensitivity,parametric_contribution as contribution,
     parametric_allocation as allocation,parametric_continuous_allocation as continuous,
     parametric_allocation_compare as compare,parametric_allocation_review as allocation_review,parametric_route_allocation as route_allocation,
-    parametric_quality as quality,parametric_risk as risk,parametric_process_uncertainty as uncertainty,parametric_replay as replay};
+    parametric_quality as quality,parametric_risk as risk,parametric_process_uncertainty as uncertainty,parametric_replay as replay,parametric_review_round as round};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview,AllocationGdtPlan,AllocationPatternPlan,RouteAllocation,WorkflowPropagation,WorkflowSensitivity,WorkflowQuality,PropagationQuality,QualityRisk,QualityUncertainty,QualityReplay,RiskReplay,UncertaintyReplay}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview,AllocationGdtPlan,AllocationPatternPlan,RouteAllocation,WorkflowPropagation,WorkflowSensitivity,WorkflowQuality,PropagationQuality,QualityRisk,QualityUncertainty,QualityReplay,RiskReplay,UncertaintyReplay,WorkflowReviewPacket,SemanticCapture}
 impl Stage{
-    pub const ALL:[Self;34]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview,Self::AllocationGdtPlan,Self::AllocationPatternPlan,Self::RouteAllocation,Self::WorkflowPropagation,Self::WorkflowSensitivity,Self::WorkflowQuality,Self::PropagationQuality,Self::QualityRisk,Self::QualityUncertainty,Self::QualityReplay,Self::RiskReplay,Self::UncertaintyReplay];
+    pub const ALL:[Self;36]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview,Self::AllocationGdtPlan,Self::AllocationPatternPlan,Self::RouteAllocation,Self::WorkflowPropagation,Self::WorkflowSensitivity,Self::WorkflowQuality,Self::PropagationQuality,Self::QualityRisk,Self::QualityUncertainty,Self::QualityReplay,Self::RiskReplay,Self::UncertaintyReplay,Self::WorkflowReviewPacket,Self::SemanticCapture];
     pub fn source(self)->Job{match self{
         Self::Joint|Self::PropagationSensitivity|Self::PropagationQuality=>Job::ParametricPropagation,
-        Self::WorkflowPropagation|Self::WorkflowSensitivity|Self::WorkflowQuality=>Job::ParametricWorkflow,
+        Self::WorkflowPropagation|Self::WorkflowSensitivity|Self::WorkflowQuality|Self::WorkflowReviewPacket=>Job::ParametricWorkflow,
+        Self::SemanticCapture=>Job::ParametricReviewPacket,
         Self::QualityRisk|Self::QualityUncertainty|Self::QualityReplay=>Job::ParametricQuality,
         Self::RiskReplay=>Job::ParametricRisk,Self::UncertaintyReplay=>Job::ParametricProcessUncertainty,
         Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess|Self::JointSensitivity=>Job::ParametricJointGdt,
@@ -50,12 +51,15 @@ impl Stage{
         Self::WorkflowQuality|Self::PropagationQuality=>Job::ParametricQuality,
         Self::QualityRisk=>Job::ParametricRisk,Self::QualityUncertainty=>Job::ParametricProcessUncertainty,
         Self::QualityReplay|Self::RiskReplay|Self::UncertaintyReplay=>Job::ParametricReplay,
+        Self::WorkflowReviewPacket=>Job::ParametricReviewPacket,Self::SemanticCapture=>Job::ParametricReviewRound,
     }}
+    fn requires_same_semantic_model(self)->bool{matches!(self,Self::WorkflowReviewPacket|Self::SemanticCapture)}
     pub(crate) fn support_job(self)->Option<Job>{match self{
         Self::AllocationGdtPlan=>Some(Job::ParametricJointGdt),Self::AllocationPatternPlan=>Some(Job::ParametricJointPattern),_=>None,
     }}
     pub fn category(self)->&'static str{match self{
         Self::Joint|Self::CommonDatum|Self::Pattern|Self::WorkflowPropagation=> "Functional targets and GD&T",
+        Self::WorkflowReviewPacket|Self::SemanticCapture=>"AI semantic review",
         Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity|Self::WorkflowSensitivity|Self::SensitivityContribution|Self::SensitivityFollowup=>"Sensitivity and follow-up",
         Self::SensitivityAllocation|Self::SensitivityContinuousAllocation|Self::ContributionAllocation|Self::ContributionContinuousAllocation|Self::AllocationAdvice|Self::AllocationCompare|Self::ContinuousCompare|Self::AllocationReview|Self::RouteAllocation=>"Dimensional process allocation",
         Self::WorkflowQuality|Self::PropagationQuality|Self::QualityRisk|Self::QualityUncertainty|Self::QualityReplay|Self::RiskReplay|Self::UncertaintyReplay=>"Quality, capability and replay",
@@ -82,6 +86,8 @@ impl Stage{
         Self::WorkflowQuality|Self::PropagationQuality=>"Evaluate supplied joint process records",
         Self::QualityRisk=>"Review model risk and separate measured capability",Self::QualityUncertainty=>"Compare independent process hypotheses",
         Self::QualityReplay|Self::RiskReplay|Self::UncertaintyReplay=>"Replay selected retained in-domain process trace",
+        Self::WorkflowReviewPacket=>"Prepare another human semantic review queue (same model)",
+        Self::SemanticCapture=>"Capture explicit human corrections or deferrals",
     }}
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -163,6 +169,8 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
         }
         Stage::PropagationSensitivity=>sensitivity_fields(source_request(r)?)?,
         Stage::WorkflowPropagation=>(workflow_model(r)?,json!({})),
+        Stage::WorkflowReviewPacket=>super::semantic_handoff::packet_fields(project,r)?,
+        Stage::SemanticCapture=>super::semantic_handoff::capture_fields(project,r)?,
         Stage::WorkflowQuality=>super::quality_handoff::fields(workflow_model(r)?)?,
         Stage::PropagationQuality=>super::quality_handoff::fields(source_request(r)?)?,
         Stage::QualityRisk=>super::quality_handoff::risk_fields(source_request(r)?)?,
@@ -275,6 +283,7 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
     else if matches!(draft.stage,Stage::AllocationGdtPlan|Stage::AllocationPatternPlan){super::allocation_handoff::compile_gdt_plan(Value::Object(request))?}
     else if draft.stage==Stage::QualityUncertainty{super::quality_handoff::compile_uncertainty(Value::Object(request))?}
     else if matches!(draft.stage,Stage::QualityReplay|Stage::RiskReplay|Stage::UncertaintyReplay){super::quality_handoff::compile_replay(Value::Object(request))?}
+    else if draft.stage==Stage::SemanticCapture{super::semantic_handoff::compile_capture(Value::Object(request))?}
     else{Value::Object(request)};
     // Only schema validation here; the original CLI remains the numerical and
     // engineering validation authority, including case and face identities.
@@ -299,6 +308,8 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::QualityRisk=>{let _:risk::Request=parse(&request)?;}
         Stage::QualityUncertainty=>{let _:uncertainty::Request=parse(&request)?;}
         Stage::QualityReplay|Stage::RiskReplay|Stage::UncertaintyReplay=>{let _:replay::Request=parse(&request)?;}
+        Stage::WorkflowReviewPacket=>{let _:round::Prepare=parse(&request)?;}
+        Stage::SemanticCapture=>{let _:round::Capture=parse(&request)?;}
     }
     Ok(request)
 }
@@ -309,7 +320,7 @@ pub fn read(path:&Path)->Result<(Handoff,Stamp),String>{
 }
 
 #[derive(Debug)]
-pub struct Completed{pub job:Job,pub request_path:std::path::PathBuf,pub directory:std::path::PathBuf,pub report:Report}
+pub struct Completed{pub job:Job,pub paths:Vec<std::path::PathBuf>,pub directory:std::path::PathBuf,pub report:Report}
 /// Explicitly invoked by the operator. Archives the exact completed handoff,
 /// canonical solver request and calculation evidence without replacing any
 /// prior request. No decision, specification or manufacturing route is released.
@@ -361,12 +372,22 @@ pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,Str
     let archive_stamp=stamp(&directory.join("reviewed-handoff.json"))?;
     let job=draft.stage.destination();
     let mut next=project.clone();
-    next.jobs.insert(job,vec![request_path.clone()]);
+    let mut paths=vec![request_path.clone()];
+    if draft.stage.requires_same_semantic_model(){
+        if auxiliary.len()!=1{return Err("semantic review requires exactly one locked semantic model input".into())}
+        paths.push(directory.join("source-input-4.json"));
+    }
+    if paths.len()!=job.roles().len(){return Err("handoff destination input role mismatch".into())}
+    next.jobs.insert(job,paths.clone());
     next.casebook.active=None;
     let report=super::run(&next,job)?;
     if stamp(path)?!=external||compile(project,&draft)?!=request||report.inputs.get(3)!=Some(&request_stamp)||
         read_json::<Value>(&request_path,MAX_JSON)?!=request||stamp(&directory.join("reviewed-handoff.json"))?!=archive_stamp{
         return Err("reviewed handoff or source inputs changed during calculation; result not attached".into())
+    }
+    if draft.stage.requires_same_semantic_model(){
+        let expected:Stamp=parse(&auxiliary[0]["archived"])?;
+        if report.inputs.get(4)!=Some(&expected){return Err("destination semantic model bytes changed".into())}
     }
     let audit=json!({"schema_version":1,"stage":draft.stage,"source":draft.source,
         "external_handoff_input":external,"archived_handoff":archive_stamp,
@@ -382,7 +403,7 @@ pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,Str
         if stamp(&rf.path)?!=rf||stamp(&rq.path)?!=rq{return Err("support archive changed before attachment".into())}
     }
     for a in &auxiliary{let rf:Stamp=parse(&a["archived"])?;if stamp(&rf.path)?!=rf{return Err("auxiliary source archive changed before attachment".into())}}
-    Ok(Completed{job,request_path,directory,report})
+    Ok(Completed{job,paths,directory,report})
 }
 /// Export acquisition instructions, not fabricated observations. The receiving
 /// metrology/simulation adapter must provide its own evidence and observations.
@@ -478,9 +499,12 @@ pub fn archive_evidence(report:&Report)->Value{
                 if a["index"].as_u64()!=Some(index as u64)||&expected!=original||copied.sha256!=original.sha256||copied.bytes!=original.bytes{
                     return Err("auxiliary source input content mismatch".into())
                 }
+                if stage.requires_same_semantic_model(){let used=report.inputs.get(index).ok_or("missing destination model input")?;
+                    if used.sha256!=copied.sha256||used.bytes!=copied.bytes{return Err("destination semantic model identity mismatch".into())}}
                 auxiliary_count+=1;
             }
         }
+        if stage.requires_same_semantic_model()&&auxiliary_count!=1{return Err("missing exact semantic model snapshot".into())}
         let supporting=if let Some(job)=stage.support_job(){
             let a=&manifest["support_archive"];
             let expected:Evidence=parse(&draft.locked["support_evidence"])?;
