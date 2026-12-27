@@ -579,3 +579,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Parametric free-surface near-contact discovery (development only)
 - `--brep exchange.json --parametric-contact request.json`: explicit or automatic cross-occurrence reviewed face pairing, conservative UV cell distance and normal-opposition bounds, adaptive pair subdivision and trim exterior pruning; bounded visits/results and explicit incomplete reports. Candidate center may lie outside true trim; no physical mate, nearest-point or interference claim. No compile/tests.
+
+### Reviewed parametric point-contact constraints (development only)
+- `--brep exchange.json --parametric-constraints scenario.json`: reviewer-binded face UV and native ID witnesses, nominal distance/opposition checks, explicit fixed/free bodies, signed gap Jacobian with co-rotating normal. Bilateral band or unilateral lower gap constraint, idealized bilateral rank separated from active unilateral rank. Optional existing bounded linear envelope solver for explicit pose intervals and selected contact probes. No geometry-error propagation, sliding contact, finite rotation, physical mobility proof or native solid interference. No compile/tests.
