@@ -47,7 +47,22 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if r.job==Job::ParametricExtremes{
+    if r.job==Job::ParametricReviewPacket{
+        metrics(out,v,&["model_id","training_data_id","total_ranked_rows","omitted_review_rows","excluded_not_functional"]);
+    }else if r.job==Job::ParametricReviewRound{
+        metrics(out,v,&["model_id","training_data_id","reviewed_confirmations","reviewed_corrections","reviewed_abstention_resolutions","deferred"]);
+        out.push_str("\nSelected reviewed records only, not model accuracy.\n");
+    }else if r.job==Job::ParametricWorkflow{
+        metrics(out,v,&["workflow_id","status","engineering_release_authorized","cad_or_pmi_modified"]);
+        metrics(out,&v["review"],&["reviewer","model_id","candidate_search_incomplete","unselected_ranked_pairs"]);
+    }else if r.job==Job::ParametricReplay{
+        metrics(out,v,&["replay_id","status","expected_values_reproduced"]);
+        out.push_str("\n| Target | Nominal mm | Replay mm | Deviation mm | Within limits | Reproduced |\n|---|---|---|---|---|---|\n");
+        for t in v["targets"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["measurement_id"]),first(&t["nominal"]["geometry"],&["value_mm"]),first(&t["case"]["geometry"],&["value_mm"]),first(t,&["deviation_mm"]),first(t,&["case_within_limits"]),first(t,&["expectation_met"]));
+        }
+        out.push_str("\nRigid mesh motion is distinct from local manufactured witness offsets.\n");
+    }else if r.job==Job::ParametricExtremes{
         metrics(out,v,&["resolved_probes","unknown_probes","observed_joint_violations","termination","global_bounds_certified"]);
         out.push_str("\n| Target | Limits mm | Observed minimum mm | Observed maximum mm | Observed margin mm |\n|---|---|---|---|---|\n");
         for t in v["targets"].as_array().into_iter().flatten(){

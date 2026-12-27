@@ -699,3 +699,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Explicit controlling-case replay and manufactured witness geometry (development only)
 - `--parametric-replay request.json` re-solves explicit signed offsets using existing propagation and measurement geometry, optional expected target values, reproduction diagnostics, witness identity, nominal and perturbed poses. No manufactured-solid reconstruction, global collision proof or compile/tests.
+
+### Reviewed workflow and replay workbench (development only)
+- Four new jobs (56 total): AI review packet and feedback archive, staged reviewed workflow, controlling-case replay. Exports from current reports; nominal/case rigid display with exact perturbed witness annotations, native face/UV identity checks and distinct local deformation caveat. No geometry writeback, automatic label approval or tests.

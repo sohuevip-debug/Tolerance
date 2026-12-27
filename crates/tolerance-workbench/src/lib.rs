@@ -64,9 +64,9 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile,ParametricKnowledge,ParametricDatumTargets,ParametricContribution,ParametricTargets,ParametricScenarioEdit,ParametricChainGraph,ParametricAllocationCompare,ParametricPoseDiagnostic,ParametricJointSensitivity,ParametricAllocationReview,ParametricExtremes,ParametricTradeoffs,ParametricProcessUncertainty}
+pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile,ParametricKnowledge,ParametricDatumTargets,ParametricContribution,ParametricTargets,ParametricScenarioEdit,ParametricChainGraph,ParametricAllocationCompare,ParametricPoseDiagnostic,ParametricJointSensitivity,ParametricAllocationReview,ParametricExtremes,ParametricTradeoffs,ParametricProcessUncertainty,ParametricReviewPacket,ParametricReviewRound,ParametricWorkflow,ParametricReplay}
 impl Job{
-    pub const ALL:[Self;52]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile,Self::ParametricKnowledge,Self::ParametricDatumTargets,Self::ParametricContribution,Self::ParametricTargets,Self::ParametricScenarioEdit,Self::ParametricChainGraph,Self::ParametricAllocationCompare,Self::ParametricPoseDiagnostic,Self::ParametricJointSensitivity,Self::ParametricAllocationReview,Self::ParametricExtremes,Self::ParametricTradeoffs,Self::ParametricProcessUncertainty];
+    pub const ALL:[Self;56]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile,Self::ParametricKnowledge,Self::ParametricDatumTargets,Self::ParametricContribution,Self::ParametricTargets,Self::ParametricScenarioEdit,Self::ParametricChainGraph,Self::ParametricAllocationCompare,Self::ParametricPoseDiagnostic,Self::ParametricJointSensitivity,Self::ParametricAllocationReview,Self::ParametricExtremes,Self::ParametricTradeoffs,Self::ParametricProcessUncertainty,Self::ParametricReviewPacket,Self::ParametricReviewRound,Self::ParametricWorkflow,Self::ParametricReplay];
     pub fn label(self)->&'static str{match self{
         Self::ParametricKnowledge=>"Parametric standard / process knowledge",
         Self::ParametricDatumTargets=>"Parametric 3-2-1 datum-target drafts",
@@ -81,6 +81,10 @@ impl Job{
         Self::ParametricExtremes=>"Nonlinear observed extreme search",
         Self::ParametricTradeoffs=>"Multi-policy cost and quality tradeoffs",
         Self::ParametricProcessUncertainty=>"Process model uncertainty",
+        Self::ParametricReviewPacket=>"AI semantic review packet",
+        Self::ParametricReviewRound=>"AI semantic correction archive",
+        Self::ParametricWorkflow=>"Reviewed no-PMI workflow",
+        Self::ParametricReplay=>"Controlling manufacturing case replay",
         Self::ParametricContact=>"B-Rep parametric contact candidates",
         Self::ParametricFeatures=>"B-Rep AI semantic feature extraction",
         Self::ParametricRank=>"B-Rep AI semantic ranking",
@@ -118,6 +122,10 @@ impl Job{
         Self::ParametricExtremes=>&["Reviewed extreme search request"],
         Self::ParametricTradeoffs=>&["Reviewed allocation tradeoff request"],
         Self::ParametricProcessUncertainty=>&["Reviewed process uncertainty request"],
+        Self::ParametricReviewPacket=>&["Draft review packet request","Trained semantic model"],
+        Self::ParametricReviewRound=>&["Completed review round request","Trained semantic model"],
+        Self::ParametricWorkflow=>&["Reviewed workflow request","Trained semantic model"],
+        Self::ParametricReplay=>&["Reviewed replay request"],
         Self::ParametricContact=>&["Contact search request"],
         Self::ParametricFeatures=>&["Semantic feature request"],
         Self::ParametricRank=>&["Semantic feature request","Trained semantic model"],
@@ -148,7 +156,7 @@ impl Job{
         Self::OptimizeShared=>&["Catalog","Process context","Shared scenario","Allocation policy"],
         Self::JointFit=>&["Joint scenario"],Self::OptimizeJointFit=>&["Joint scenario","Allocation policy"],
     }}
-    pub fn is_parametric(self)->bool{matches!(self,Self::ParametricContact|Self::ParametricFeatures|Self::ParametricRank|Self::ParametricFeedback|Self::ParametricAutoModel|Self::ParametricReview|Self::ParametricConstraints|Self::ParametricPose|Self::ParametricPropagation|Self::ParametricSensitivity|Self::ParametricQuality|Self::ParametricRisk|Self::ParametricAllocation|Self::ParametricRouteAllocation|Self::ParametricContinuousAllocation|Self::ParametricAllocationAdvice|Self::ParametricProfile|Self::GroupProfile|Self::ParametricKnowledge|Self::ParametricDatumTargets|Self::ParametricContribution|Self::ParametricTargets|Self::ParametricScenarioEdit|Self::ParametricChainGraph|Self::ParametricAllocationCompare|Self::ParametricPoseDiagnostic|Self::ParametricJointSensitivity|Self::ParametricAllocationReview|Self::ParametricExtremes|Self::ParametricTradeoffs|Self::ParametricProcessUncertainty)}
+    pub fn is_parametric(self)->bool{matches!(self,Self::ParametricContact|Self::ParametricFeatures|Self::ParametricRank|Self::ParametricFeedback|Self::ParametricAutoModel|Self::ParametricReview|Self::ParametricConstraints|Self::ParametricPose|Self::ParametricPropagation|Self::ParametricSensitivity|Self::ParametricQuality|Self::ParametricRisk|Self::ParametricAllocation|Self::ParametricRouteAllocation|Self::ParametricContinuousAllocation|Self::ParametricAllocationAdvice|Self::ParametricProfile|Self::GroupProfile|Self::ParametricKnowledge|Self::ParametricDatumTargets|Self::ParametricContribution|Self::ParametricTargets|Self::ParametricScenarioEdit|Self::ParametricChainGraph|Self::ParametricAllocationCompare|Self::ParametricPoseDiagnostic|Self::ParametricJointSensitivity|Self::ParametricAllocationReview|Self::ParametricExtremes|Self::ParametricTradeoffs|Self::ParametricProcessUncertainty|Self::ParametricReviewPacket|Self::ParametricReviewRound|Self::ParametricWorkflow|Self::ParametricReplay)}
     fn args(self,g:&GeometryFiles,extra:&[PathBuf])->Result<Vec<std::ffi::OsString>,String>{
         use std::ffi::OsString;
         if extra.len()!=self.roles().len()||extra.iter().any(|p|p.as_os_str().is_empty()){return Err("missing required job files".into())}
@@ -168,6 +176,10 @@ impl Job{
         Self::ParametricExtremes=>("--parametric-extremes",false,false),
         Self::ParametricTradeoffs=>("--parametric-tradeoffs",false,false),
         Self::ParametricProcessUncertainty=>("--parametric-process-uncertainty",false,false),
+        Self::ParametricReviewPacket=>("--parametric-review-packet",false,false),
+        Self::ParametricReviewRound=>("--parametric-review-round",false,false),
+        Self::ParametricWorkflow=>("--parametric-workflow",false,false),
+        Self::ParametricReplay=>("--parametric-replay",false,false),
         Self::ParametricContact=>("--parametric-contact",false,false),
         Self::ParametricFeatures=>("--parametric-semantic-features",false,false),
         Self::ParametricRank=>("--parametric-semantic-rank",false,false),
@@ -362,10 +374,19 @@ pub struct PoseDisplay{
     pub posed_parts:usize,pub unmodeled_parts:usize,pub verified:bool,
 }
 pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,String>{
+    pose_display_at(report,geometry,false)
+}
+/// Replay phase selection is display only; never a native interference scope.
+pub fn pose_display_at(report:&Report,geometry:&Geometry,replay_nominal:bool)->Result<PoseDisplay,String>{
     use tolerance_assembly::finite_position::{self,Pose};
     let payload=match report.job{
         Job::RigidContact|Job::ParametricPose=>&report.payload,
         Job::RigidQuality=>report.payload["worst_measured_margin_pose"].get("rigid_report").ok_or("no verified representative process pose")?,
+        Job::ParametricReplay=>{
+            let phase=&report.payload[if replay_nominal{"nominal"}else{"case"}];
+            if !phase["measurements"].is_array(){return Err("replay phase has no local measurement result".into())}
+            phase.get("solution").filter(|v|v["locally_satisfied"].as_bool()==Some(true)).ok_or("replay phase unresolved")?
+        },
         _=>return Err("report does not contain a rigid pose".into()),
     };
     if report.document_key!=geometry.scene.document_key||payload["document_key"].as_str()!=Some(report.document_key.as_str()){
@@ -398,7 +419,7 @@ pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,Strin
         parts.push(Some(PosePartDisplay{vertices_mm:vertices,magnitudes_mm:magnitudes}));
     }
     if posed_parts==0||!min_mm.is_finite(){return Err("no posed mesh vertices available".into())}
-    Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:if report.job==Job::ParametricPose{payload["locally_satisfied"].as_bool()==Some(true)}else{payload["verified_nominal_feasible"].as_bool()==Some(true)}})
+    Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:if matches!(report.job,Job::ParametricPose|Job::ParametricReplay){payload["locally_satisfied"].as_bool()==Some(true)}else{payload["verified_nominal_feasible"].as_bool()==Some(true)}})
 }
 
 /// Stable fingerprint of the reviewed analysis envelope (including inputs).

@@ -22,7 +22,7 @@ enum Finished{
     Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
-    project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,
+    project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
     selected:Option<FaceKey>,job:Job,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
@@ -30,7 +30,7 @@ struct Workbench{
     report_section:usize,network_state:network::State,
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
-impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,selected:None,
+impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
     job:Job::Inspect,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
     report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
@@ -68,10 +68,10 @@ impl Workbench{
     fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
     fn invalidate_report(&mut self){self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
-        self.pose_shaded=None;self.show_pose=false;self.pose_error=None;
+        self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
         let (Some(report),Some(g))=(&self.project.report,&self.geometry)else{return};
-        if !matches!(report.job,Job::RigidContact|Job::RigidQuality|Job::ParametricPose){return}
+        if !matches!(report.job,Job::RigidContact|Job::RigidQuality|Job::ParametricPose|Job::ParametricReplay){return}
         match wb::pose_display(report,g){
             Ok(field)=>{if let Some(mesh)=g.display.as_ref(){self.pose_shaded=Some(shaded::Shaded::new_pose(mesh,&field));}},
             Err(e)=>self.pose_error=Some(e),
@@ -461,7 +461,7 @@ impl Workbench{
                 });
             }
         }
-        let list=["targets","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
+        let list=["targets","comparisons","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -494,7 +494,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template","pose_scenario","propagation_scenario","measurement","scenario"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template","pose_scenario","propagation_scenario","measurement","scenario","feedback_template"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)).filter(|v|!v.is_null()){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }
@@ -544,6 +544,40 @@ impl Workbench{
                     }
                 }
             }
+        }
+        if r.job==Job::ParametricReviewRound{
+            if let Some(v)=content.get("archive").filter(|v|v.is_object()){
+                if ui.button("Export reviewed feedback archive").clicked(){
+                    match self.project.report_current().and_then(|ok|if ok{save_json("semantic-feedback-archive.json",v)}else{Err("report inputs changed; rerun review".into())}){
+                        Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                    }
+                }
+            }
+        }
+        if r.job==Job::ParametricWorkflow{
+            for (label,k) in [("Export reviewed pose scenario","pose_scenario"),("Export reviewed propagation scenario","propagation_scenario")]{
+                if let Some(v)=content["review"].get(k).filter(|v|v.is_object()){
+                    if ui.button(label).clicked(){
+                        match self.project.report_current().and_then(|ok|if ok{save_json(&format!("{k}.json"),v)}else{Err("report inputs changed; rerun workflow".into())}){
+                            Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                        }
+                    }
+                }
+            }
+        }
+        if r.job==Job::ParametricReplay{
+            for (label,nominal) in [("Show solved nominal witnesses",true),("Show replayed case witnesses",false)]{
+                let phase=&content[if nominal{"nominal"}else{"case"}];
+                if ui.add_enabled(self.geometry.as_ref().and_then(|g|g.display.as_ref()).is_some()&&phase["measurements"].is_array(),egui::Button::new(label)).clicked(){
+                    if let Some(g)=&self.geometry{
+                        match wb::pose_display_at(r,g,nominal){
+                            Ok(field)=>{if let Some(mesh)=g.display.as_ref(){self.pose_shaded=Some(shaded::Shaded::new_pose(mesh,&field));self.replay_nominal=nominal;self.show_pose=true;self.show_report=false;self.pose_error=None;self.native_pair=None;}},
+                            Err(e)=>self.pose_error=Some(e),
+                        }
+                    }
+                }
+            }
+            if let Some(e)=&self.pose_error{ui.small(e);}
         }
         if !self.editor_title.is_empty(){
             ui.separator();ui.heading("Review template");ui.label("Enter explicit sources, limits and confirmations. Saving does not approve an analysis.");
@@ -608,7 +642,16 @@ impl eframe::App for Workbench{
                 if self.project.report.as_ref().is_some_and(|r|r.job==Job::RigidQuality){
                     ui.small("Representative measured sample: rigid occurrence motion only; local manufactured face offsets are not applied to display triangles.");
                 }
-                if let Some(pose)=self.pose_shaded.as_mut(){pose.show(ui,self.view,self.zoom,&mut self.selected,None,self.native_pair.as_ref());}
+                let replay=self.project.report.as_ref().filter(|r|r.job==Job::ParametricReplay)
+                    .and_then(|r|r.payload["targets"].as_array().and_then(|a|a.get(self.report_item)))
+                    .zip(self.geometry.as_ref()).and_then(|(t,g)|parametric_view::replay_annotation(&t[if self.replay_nominal{"nominal"}else{"case"}],g));
+                if self.project.report.as_ref().is_some_and(|r|r.job==Job::ParametricReplay){
+                    ui.small("Rigid occurrence motion only; gold projected dimension and teal perturbed witnesses are exact local model results, not deformed mesh.");
+                }
+                if let Some(pose)=self.pose_shaded.as_mut(){
+                    let phase=if self.replay_nominal{"solved nominal"}else{"local manufactured witness"};
+                    pose.show_with_witness(ui,self.view,self.zoom,&mut self.selected,None,self.native_pair.as_ref(),replay.as_ref().map(|a|(a,phase)));
+                }
             }
             else if self.show_shaded&&self.shaded.is_some()&&!self.geometry.as_ref().zip(self.selected.as_ref()).is_some_and(|(g,k)|g.parametric_patches.iter().any(|p|&p.key==k)){
                 if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref());}

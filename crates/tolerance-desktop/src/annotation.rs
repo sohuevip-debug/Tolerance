@@ -24,6 +24,9 @@ pub fn draw(p:&egui::Painter,rect:Rect,a:&Annotation,map:impl Fn([f64;3])->Pos2)
 /// Actual native witnesses and dimension projection are deliberately distinct.
 pub struct ParametricAnnotation{pub a:[f64;3],pub b:[f64;3],pub start:[f64;3],pub end:[f64;3],pub value:f64}
 pub fn draw_parametric(p:&egui::Painter,rect:Rect,a:&ParametricAnnotation,map:impl Fn([f64;3])->Pos2){
+    draw_parametric_labeled(p,rect,a,"nominal",map)
+}
+pub fn draw_parametric_labeled(p:&egui::Painter,rect:Rect,a:&ParametricAnnotation,phase:&str,map:impl Fn([f64;3])->Pos2){
     let [wa,wb,x,y]=[a.a,a.b,a.start,a.end].map(map);
     if [wa,wb,x,y].iter().any(|q|!q.x.is_finite()||!q.y.is_finite()){return}
     let p=p.with_clip_rect(rect);
@@ -32,7 +35,7 @@ pub fn draw_parametric(p:&egui::Painter,rect:Rect,a:&ParametricAnnotation,map:im
     p.circle_stroke(wa,4.,witness);p.circle_stroke(wb,4.,witness);
     p.line_segment([wb,y],witness);
     let d=y-x;let len=d.length();
-    let label=format!("{:+.5} mm · nominal",a.value);
+    let label=format!("{:+.5} mm · {}",a.value,phase);
     if len<4.{
         p.circle_stroke(x,6.,stroke);
         p.text(x+Vec2::new(12.,-12.),egui::Align2::LEFT_BOTTOM,label,egui::FontId::proportional(14.),gold);return

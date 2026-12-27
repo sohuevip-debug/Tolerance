@@ -16,6 +16,23 @@ pub fn face_map(item:&Value,g:&Geometry)->BTreeMap<FaceKey,f64>{
     }}map
 }
 /// Do not trust coordinates without the currently loaded native witnesses.
+/// Backend-computed manufactured points are not compared to nominal
+/// positions. Validate the native identity/UV and finite annotation instead.
+pub fn replay_annotation(item:&Value,g:&Geometry)->Option<crate::annotation::ParametricAnnotation>{
+    fn point(v:&Value)->Option<[f64;3]>{
+        let x:[f64;3]=serde_json::from_value(v.clone()).ok()?;
+        x.iter().all(|x|x.is_finite()&&x.abs()<=2e12).then_some(x)
+    }
+    for w in [&item["a"],&item["b"]]{
+        let k=key(&w["face"])?;let id=w["occt_tshape_id"].as_u64()?;
+        let uv:[f64;2]=serde_json::from_value(w["uv"].clone()).ok()?;
+        let p=g.parametric_patches.iter().find(|p|p.key==k&&p.occt_tshape_id==id)?;
+        p.sample(uv[0],uv[1]).ok()?;
+    }
+    let d=&item["geometry"];
+    Some(crate::annotation::ParametricAnnotation{a:point(&d["point_a_mm"])?,b:point(&d["point_b_mm"])?,
+        start:point(&d["annotation_start_mm"])?,end:point(&d["annotation_end_mm"])?,value:d["value_mm"].as_f64().filter(|x|x.is_finite())?})
+}
 pub fn nominal_annotation(item:&Value,g:&Geometry)->Option<crate::annotation::ParametricAnnotation>{
     fn point(v:&Value)->Option<[f64;3]>{
         let x:[f64;3]=serde_json::from_value(v.clone()).ok()?;
@@ -60,6 +77,43 @@ fn transitions(ui:&mut egui::Ui,id:&str,v:&Value){
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricReviewPacket=>{
+            ui.heading("AI semantic review packet");
+            ui.label(format!("Ranked {} · omitted {} · excluded {}",text(&report["total_ranked_rows"]),text(&report["omitted_review_rows"]),text(&report["excluded_not_functional"])));
+            ui.label(format!("Role {} · margin {}",text(&item["predicted_role"]),text(&item["score_margin"])));
+            ui.label(format!("Priority: {} · reasons {}",text(&item["priority_reason"]),text(&item["abstention_reasons"])));
+            for k in ["a","b"]{if let Some(f)=key(&item["pair"][k]){
+                if ui.small_button(format!("{} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+            }}
+            ui.small("Review order is not calibrated confidence. Fill explicit role and evidence, or defer; no automatic negative labels.");
+        }
+        Job::ParametricReviewRound=>{
+            ui.heading("Reviewed AI correction archive");
+            ui.label(format!("Confirmations {} · corrections {} · abstention resolutions {} · deferred {}",text(&report["reviewed_confirmations"]),text(&report["reviewed_corrections"]),text(&report["reviewed_abstention_resolutions"]),text(&report["deferred"])));
+            ui.label(format!("Role {} → {} · {}",text(&item["predicted_role"]),text(&item["confirmed_role"]),text(&item["status"])));
+            for k in ["a","b"]{if let Some(f)=key(&item["pair"][k]){
+                if ui.small_button(format!("{} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+            }}
+            ui.small("Selected reviewed rows only; not held-out model accuracy. The archive is an input for later dataset review, not model training.");
+        }
+        Job::ParametricWorkflow=>{
+            ui.heading("Reviewed no-PMI workflow");
+            ui.label(format!("Workflow: {} · {}",text(&report["workflow_id"]),text(&report["status"])));
+            ui.label(format!("Reviewer: {} · model {}",text(&report["review"]["reviewer"]),text(&report["review"]["model_id"])));
+            ui.label(format!("Additional reviewed targets: {}",text(&report["added_measurement_ids"])));
+            ui.label(format!("Partial candidate search: {}",text(&report["review"]["candidate_search_incomplete"])));
+            ui.label(format!("Structural cycle rank: {}",text(&report["structural_graph"]["total_contact_cycle_rank"])));
+            ui.label(format!("Explicit case unresolved: {} · process unknown: {} + {}",text(&report["explicit_cases"]["unresolved_cases"]),text(&report["process_quality"]["out_of_box"]),text(&report["process_quality"]["unresolved_in_box"])));
+            ui.small("Explicit engineering input and a selected numerical stage only; no automatic manufacturing release.");
+        }
+        Job::ParametricReplay=>{
+            ui.heading(format!("Manufacturing case replay · {}",text(&item["measurement_id"])));
+            ui.label(format!("Nominal: {} mm · case: {} mm",text(&item["nominal"]["geometry"]["value_mm"]),text(&item["case"]["geometry"]["value_mm"])));
+            ui.label(format!("Deviation {} mm · within limits {}",text(&item["deviation_mm"]),text(&item["case_within_limits"])));
+            ui.label(format!("Expected {} mm · difference {} mm · reproduced {}",text(&item["expected_mm"]),text(&item["reproduction_difference_mm"]),text(&item["expectation_met"])));
+            ui.label(text(&report["status"]));
+            ui.small("Exact perturbed witness points are overlaid separately from the rigidly moved mesh. No local manufactured surface mesh or collision proof.");
+        }
         Job::ParametricExtremes=>{
             ui.heading(format!("Observed nonlinear extremes · {}",text(&item["measurement_id"])));
             ui.label(format!("Resolved probes: {} · unknown: {} · observed joint violations: {}",text(&report["resolved_probes"]),text(&report["unknown_probes"]),text(&report["observed_joint_violations"])));

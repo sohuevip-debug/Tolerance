@@ -88,6 +88,9 @@ impl Shaded{
         Raster{size,view,zoom,selected,pair,texture,pick,limited,center,scale}
     }
     pub fn show(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>){
+        self.show_with_witness(ui,view,zoom,selected,annotation,pair,None)
+    }
+    pub fn show_with_witness(&mut self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>,witness:Option<(&crate::annotation::ParametricAnnotation,&str)>){
         if let Some(l)=&self.legend{
             ui.label(format!("Rigid-pose displacement (mm), sampled range {:.6} – {:.6} · {} posed mesh parts · {} unmodeled (gray)",l.min,l.max,l.posed,l.unknown));
             ui.horizontal_wrapped(|ui|{
@@ -110,6 +113,9 @@ impl Shaded{
             let id=r.pick[y*size[0]+x];*selected=id.checked_sub(1).and_then(|i|self.faces.get(i as usize)).cloned();ui.ctx().request_repaint();
         }}
         if let Some(a)=annotation{if r.scale.is_finite(){crate::annotation::draw(painter,rect,a,|p|{let q=camera(view,p);rect.center()+Vec2::new(((q[0]-r.center[0])*r.scale/size[0] as f64*rect.width() as f64) as f32,((q[1]-r.center[1])*r.scale/size[1] as f64*rect.height() as f64) as f32)});}}
+        if let Some((a,phase))=witness{if r.scale.is_finite(){
+            crate::annotation::draw_parametric_labeled(painter,rect,a,phase,|p|{let q=camera(view,p);rect.center()+Vec2::new(((q[0]-r.center[0])*r.scale/size[0] as f64*rect.width() as f64) as f32,((q[1]-r.center[1])*r.scale/size[1] as f64*rect.height() as f64) as f32)});
+        }}
         if pair.is_some(){painter.text(rect.left_bottom()+Vec2::new(12.,-12.),egui::Align2::LEFT_BOTTOM,"Native pair occurrence highlight (not contact-face identification)",egui::FontId::proportional(12.),Color32::LIGHT_GRAY);}
         let label=if r.limited{"Partial shaded view: raster budget exceeded"}else if self.legend.is_some(){"Reported rigid pose · display-only displacement · unmodeled parts gray"}else{"Drafton display mesh · depth-buffer shading · unbound faces not selectable"};
         painter.text(rect.left_top()+Vec2::new(12.,12.),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(12.),Color32::LIGHT_GRAY);
