@@ -56,6 +56,7 @@ pub struct Report{
     pub sliding_contacts_excluded_from_scalar_checks:usize,
     pub nonfixed_variables_without_structural_target_link:Vec<String>,
     pub cross_component_target_ids:Vec<String>,
+    pub multiply_bound_effect_channels:Vec<EffectChannel>,pub equivalent_variable_actions:Vec<EquivalentVariableAction>,
 }
 #[derive(Debug,Serialize)]
 pub struct FixedContactGapGroup{
@@ -120,6 +121,72 @@ fn fixed_contact_checks(s:&Scenario)->(Vec<FixedContactGapGroup>,Vec<FixedContac
             ideal_conflict:empty(ideal),residual_relaxed_conflict:empty(relaxed)});
     }
     (groups,checks)
+}
+#[derive(Debug,Serialize)]
+pub struct EffectChannel{
+    pub face:FaceKey,pub occt_tshape_id:u64,pub effect_kind:&'static str,
+    pub variable_ids:Vec<String>,pub nonfixed_variable_ids:Vec<String>,
+}
+#[derive(Debug,Serialize)]
+pub struct EquivalentVariableAction{
+    pub a_variable_id:String,pub b_variable_id:String,pub a_unit:String,pub b_unit:String,
+    pub a_bounds:[f64;2],pub b_bounds:[f64;2],pub sign_relative_to_a:f64,
+    pub affected_faces:Vec<FaceKey>,pub both_nonfixed:bool,
+}
+use crate::parametric_propagation::{Binding,Effect};
+fn effect_kind(e:&Effect)->&'static str{match e{
+    Effect::Translation{..}=>"translation",Effect::PrimaryRadius{..}=>"primary_radius",
+    Effect::TorusMinorRadius{..}=>"torus_minor_radius",Effect::FeatureTilt{..}=>"feature_tilt",
+    Effect::UvForm{..}=>"uv_form",
+}}
+fn coefficient_sign<const N:usize>(a:&[f64;N],b:&[f64;N])->Option<f64>{
+    if a==b{Some(1.0)}else if *a==(*b).map(|x|-x){Some(-1.0)}else{None}
+}
+fn effect_sign(a:&Effect,b:&Effect)->Option<f64>{
+    match (a,b){
+        (Effect::Translation{mm_per_unit:a},Effect::Translation{mm_per_unit:b})=>coefficient_sign(a,b),
+        (Effect::PrimaryRadius{mm_per_unit:a},Effect::PrimaryRadius{mm_per_unit:b})|
+        (Effect::TorusMinorRadius{mm_per_unit:a},Effect::TorusMinorRadius{mm_per_unit:b})=>coefficient_sign(&[*a],&[*b]),
+        (Effect::FeatureTilt{pivot_mm:p,rotation_rad_per_unit:a},Effect::FeatureTilt{pivot_mm:q,rotation_rad_per_unit:b}) if p==q=>coefficient_sign(a,b),
+        (Effect::UvForm{direction_world:d,coefficients_mm_per_unit:a},Effect::UvForm{direction_world:e,coefficients_mm_per_unit:b})=>
+            Some(coefficient_sign(d,e)?*coefficient_sign(a,b)?),
+        _=>None,
+    }
+}
+fn binding_audit(s:&Scenario)->(Vec<EffectChannel>,Vec<EquivalentVariableAction>){
+    let mut channels=BTreeMap::<(FaceKey,u64,&'static str),Vec<String>>::new();
+    let mut by_variable=BTreeMap::<&str,Vec<&Binding>>::new();
+    for b in &s.bindings{
+        channels.entry((b.face.clone(),b.occt_tshape_id,effect_kind(&b.effect))).or_default().push(b.variable_id.clone());
+        by_variable.entry(b.variable_id.as_str()).or_default().push(b);
+    }
+    let nonfixed=|id:&str|s.variables.iter().any(|v|v.id==id&&[v.lower,v.upper]!=[0.0,0.0]);
+    let multiple=channels.into_iter().filter_map(|((face,id,kind),mut ids)|{
+        ids.sort();ids.dedup();if ids.len()<2{return None}
+        let nonfixed_variable_ids=ids.iter().filter(|v|nonfixed(v)).cloned().collect();
+        Some(EffectChannel{face,occt_tshape_id:id,effect_kind:kind,variable_ids:ids,nonfixed_variable_ids})
+    }).collect();
+    let mut aliases=Vec::new();
+    for (i,a) in s.variables.iter().enumerate(){for b in s.variables.iter().skip(i+1){
+        let x=&by_variable[a.id.as_str()];let y=&by_variable[b.id.as_str()];
+        if x.len()!=y.len()||x.is_empty(){continue}
+        let mut sign=None;let mut consistent=true;
+        for u in x{
+            // Validation guarantees at most one binding per variable,
+            // exact face and effect kind, so no ambiguous matching.
+            let v=y.iter().find(|v|v.face==u.face&&v.occt_tshape_id==u.occt_tshape_id&&effect_kind(&v.effect)==effect_kind(&u.effect));
+            let Some(q)=v.and_then(|v|effect_sign(&u.effect,&v.effect))else{consistent=false;break};
+            if sign.is_some_and(|previous|previous!=q){consistent=false;break}
+            sign=Some(q);
+        }
+        if consistent{if let Some(sign)=sign{
+            aliases.push(EquivalentVariableAction{a_variable_id:a.id.clone(),b_variable_id:b.id.clone(),a_unit:a.unit.clone(),b_unit:b.unit.clone(),
+                a_bounds:[a.lower,a.upper],b_bounds:[b.lower,b.upper],sign_relative_to_a:sign,
+                affected_faces:x.iter().map(|q|q.face.clone()).collect::<BTreeSet<_>>().into_iter().collect(),
+                both_nonfixed:nonfixed(&a.id)&&nonfixed(&b.id)});
+        }}
+    }}
+    (multiple,aliases)
 }
 type Adj=Vec<Vec<(usize,usize)>>;
 fn path(adj:&Adj,start:usize,end:usize)->Option<Vec<(usize,usize,usize)>>{
@@ -274,5 +341,6 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let nonfixed_variables_without_structural_target_link=s.variables.iter().filter(|v|[v.lower,v.upper]!=[0.0,0.0]&&
         !targets.iter().any(|t|t.links.iter().any(|l|l.variable_id==v.id))).map(|v|v.id.clone()).collect();
     let cross_component_target_ids=targets.iter().filter(|t|t.distinct_contact_components).map(|t|t.measurement_id.clone()).collect();
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility. Fixed ordered contact witnesses provide necessary gap and distance intervals including the solver residual allowance; these arithmetic diagnostics do not certify full nonlinear infeasibility. Sliding and reversed normal expressions are excluded. Fixed-reference paths, unlinked variables and free bound-coordinate counts are structural diagnostics, not datum-frame qualification, physical mobility rank or grounds to discard variables.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count,fixed_contact_gap_groups,fixed_contact_target_checks,sliding_contacts_excluded_from_scalar_checks,nonfixed_variables_without_structural_target_link,cross_component_target_ids})
+    let (multiply_bound_effect_channels,equivalent_variable_actions)=binding_audit(s);
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility. Fixed ordered contact witnesses provide necessary gap and distance intervals including the solver residual allowance; these arithmetic diagnostics do not certify full nonlinear infeasibility. Sliding and reversed normal expressions are excluded. Fixed-reference paths, unlinked variables and free bound-coordinate counts are structural diagnostics, not datum-frame qualification, physical mobility rank or grounds to discard variables. Equivalent variable actions compare complete exact effect inventories and report same/opposite coefficient signs, not physical identity, process correlation or duplicate tolerance proof.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count,fixed_contact_gap_groups,fixed_contact_target_checks,sliding_contacts_excluded_from_scalar_checks,nonfixed_variables_without_structural_target_link,cross_component_target_ids,multiply_bound_effect_channels,equivalent_variable_actions})
 }
