@@ -572,3 +572,7 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Adaptive curved UV trim (development only)
 - Reviewed complete clamped nonperiodic positive-weight P-curves, exact ordered edge/rank coverage and exact endpoint closure. Rational evaluation, knot-interface splits, derivative-bound adaptive boundary boxes enclose the true curves and their chords. Cells touching any box are retained; parity away from all boxes may exclude outside and hole cells. Curved charts and topology remain reviewer assertions; no floating-point certification or exact Boolean clipping. Periodic P-curve trim partitions and partial basis intervals fall back to the rectangular cover. No build/tests.
+
+### Adaptive UV cells and common-motion grouped profiles (development only)
+- Optional quadtree refinement at ambiguous boundary cells or excessive local continuous-displacement remainder; bounded shared visit budget, union of per-cell conservative enclosures with finite rotation remainder.
+- Group profile CLI applies one reviewed relative motion box, pivot and signed zone across multiple reviewed faces; reports union, controlling lower/upper face, enclosure margin and per-member evidence. Not simultaneous extreme witness, independent fit, datum establishment or physical conformance verdict. No compile/tests.

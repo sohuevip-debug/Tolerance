@@ -1,7 +1,7 @@
 //! Conservative rectangular cover normal-displacement enclosure.
 //! This is a conditional engineering model, not a GD&T datum simulator.
 use serde::{Serialize,Deserialize};
-use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric};
+use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric,trim_domain::CellClass};
 type V=[f64;3];
 fn sub(a:V,b:V)->V{[a[0]-b[0],a[1]-b[1],a[2]-b[2]]}
 fn cross(a:V,b:V)->V{[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
@@ -30,6 +30,14 @@ pub struct Check {
     pub allowed_mm:[f64;2],
     /// Number of subdivisions in each UV direction.
     pub divisions:[usize;2],
+    pub adaptive:Option<Adaptive>,
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adaptive {
+    pub max_depth:u8,
+    pub target_continuous_mm:f64,
+    pub refine_boundary:bool,
 }
 #[derive(Clone,Debug,Serialize)]
 pub struct FaceReport {
@@ -41,6 +49,8 @@ pub struct FaceReport {
     pub regularity_evidence:Option<String>,
     pub retained_uv_cells:usize,
     pub excluded_uv_cells:usize,
+    pub subdivided_uv_cells:usize,
+    pub curved_trim:bool,
     pub linear_trim_evidence:Option<String>,
     pub sampled_linear_mm:[f64;2],
     pub continuous_remainder_mm:f64,
@@ -82,59 +92,70 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
             !c.divisions.iter().all(|n|*n>=1&&*n<=512) {
             return Err(format!("invalid profile check {}",c.id))
         }
-        total_nodes+=(c.divisions[0]+1)*(c.divisions[1]+1);
-        if total_nodes>1_000_000 {return Err("profile node budget exceeded".into())}
         let p=patches.iter().find(|p|p.key==c.face).ok_or_else(||format!("{}: no verified parametric face",c.id))?;
         let [nu,nv]=c.divisions;
         let [u0,u1]=p.patch.u; let [v0,v1]=p.patch.v;
         let b=p.bounds();
-        let du=(u1-u0)/(2.0*nu as f64); let dv=(v1-v0)/(2.0*nv as f64);
-        let spatial=b.point[0]*du+b.point[1]*dv;
-        let normal=(b.normal[0]*du+b.normal[1]*dv).min(2.0);
+        if b.point.iter().chain(b.normal.iter()).any(|v|!v.is_finite()||*v<0.0){return Err("invalid patch derivative bounds".into())}
         let t=norm(c.translation_mm.map(amp));
         let w=norm(c.rotation_vector_rad.map(amp));
-        let mut lever=0.0_f64;
         let mut lo=f64::INFINITY; let mut hi=f64::NEG_INFINITY;
-        let mut retained=0usize;let mut excluded=0usize;
+        let mut envelope=[f64::INFINITY,f64::NEG_INFINITY];
+        let mut continuous=0.0_f64;let mut finite=0.0_f64;
+        let error=p.geometric_error_mm;
+        let mut retained=0usize;let mut excluded=0usize;let mut subdivided=0usize;
         let grid=|lo:f64,hi:f64,i:usize,n:usize|if i==n{hi}else{lo+(hi-lo)*(i as f64/n as f64)};
+        let mut stack=Vec::new();
         for i in 0..nu {for j in 0..nv{
-            let ur=[grid(u0,u1,i,nu),grid(u0,u1,i+1,nu)];
-            let vr=[grid(v0,v1,j,nv),grid(v0,v1,j+1,nv)];
-            if p.patch.trim_domain.as_ref().is_some_and(|d|!d.keep_cell(ur,vr)){
-                excluded+=1;continue
-            }
-            retained+=1;
+            stack.push(([grid(u0,u1,i,nu),grid(u0,u1,i+1,nu)],
+                        [grid(v0,v1,j,nv),grid(v0,v1,j+1,nv)],0u8));
+        }}
+        while let Some((ur,vr,depth))=stack.pop(){
+            total_nodes+=1;
+            if total_nodes>1_000_000{return Err("profile cell visit budget exceeded".into())}
+            let class=p.patch.trim_domain.as_ref().map_or(CellClass::Inside,|d|d.classify_cell(ur,vr));
+            if class==CellClass::Outside{excluded+=1;continue}
             let u=ur[0]+(ur[1]-ur[0])*0.5;
             let v=vr[0]+(vr[1]-vr[0])*0.5;
             let q=p.sample(u,v).map_err(|e|format!("{}: {e:?}",c.id))?;
             let r=sub(q.point_mm,c.pivot_mm);
-            lever=lever.max(norm(r));
+            let lever=norm(r);
+            let du=(u-ur[0]).max(ur[1]-u);let dv=(v-vr[0]).max(vr[1]-v);
+            let spatial=b.point[0]*du+b.point[1]*dv;
+            let normal=(b.normal[0]*du+b.normal[1]*dv).min(2.0);
+            // Bound every point in the retained UV cell from its center.
+            let rem=normal*(t+w*lever)+w*spatial;
+            let rot=0.5*w*w*(lever+spatial);
+            if !rem.is_finite()||!rot.is_finite(){return Err("non-finite local profile bounds".into())}
+            if c.adaptive.as_ref().is_some_and(|a|depth<a.max_depth&&
+                (rem>a.target_continuous_mm||(a.refine_boundary&&class==CellClass::Boundary)))&&
+                u>ur[0]&&u<ur[1]&&v>vr[0]&&v<vr[1]{
+                for a in [[ur[0],u],[u,ur[1]]]{for b in [[vr[0],v],[v,vr[1]]]{stack.push((a,b,depth+1));}}
+                subdivided+=1;continue
+            }
+            retained+=1;
             let a=linear(q.normal,c.translation_mm);
             let z=linear(cross(r,q.normal),c.rotation_vector_rad);
-            lo=lo.min(a[0]+z[0]); hi=hi.max(a[1]+z[1]);
-        }}
-        if retained==0{return Err(format!("{}: no cells in reviewed UV domain",c.id))}
-        // Each retained cell center distance implies |P-Pnode|<=spatial and |N-Nnode|<=normal.
-        // |N·(T+W×r)-Nnode·(T+W×rnode)| <= normal*(|T|+|W|*|rnode|)+|W|*spatial.
-        let continuous=normal*(t+w*lever)+w*spatial;
-        // Taylor integral remainder for exp([W]x): <= |W|²|r|/2.
-        let finite=0.5*w*w*(lever+spatial);
-        let error=p.geometric_error_mm;
-        let padding=continuous+finite+error;
-        let envelope=[lo+c.form_mm[0]-padding,hi+c.form_mm[1]+padding];
-        if ![lo,hi,continuous,finite,error,envelope[0],envelope[1]].iter().all(|x|x.is_finite()){
-            return Err(format!("{}: non-finite envelope",c.id))
+            let low=a[0]+z[0];let high=a[1]+z[1];
+            let pad=rem+rot+error;
+            let cell=[low+c.form_mm[0]-pad,high+c.form_mm[1]+pad];
+            if ![low,high,cell[0],cell[1]].iter().all(|x|x.is_finite()){return Err(format!("{}: non-finite envelope",c.id))}
+            lo=lo.min(low);hi=hi.max(high);
+            continuous=continuous.max(rem);finite=finite.max(rot);
+            envelope[0]=envelope[0].min(cell[0]);envelope[1]=envelope[1].max(cell[1]);
         }
+        if retained==0{return Err(format!("{}: no cells in reviewed UV domain",c.id))}
         faces.push(FaceReport{id:c.id.clone(),face:c.face.clone(),occt_tshape_id:p.occt_tshape_id,
             trim_evidence:p.patch.trim_evidence.clone(),form_evidence:c.form_evidence.clone(),
             regularity_evidence:match &p.patch.surface {parametric::Surface::Nurbs{data}=>Some(data.regularity_evidence.clone()),_=>None},
-            retained_uv_cells:retained,excluded_uv_cells:excluded,
+            retained_uv_cells:retained,excluded_uv_cells:excluded,subdivided_uv_cells:subdivided,
+            curved_trim:p.patch.trim_domain.as_ref().is_some_and(|d|!d.boundary_boxes.is_empty()),
             linear_trim_evidence:p.patch.trim_domain.as_ref().map(|d|d.evidence.clone()),
             sampled_linear_mm:[lo,hi],continuous_remainder_mm:continuous,finite_rotation_remainder_mm:finite,
             geometric_error_mm:error,envelope_mm:envelope,allowed_mm:c.allowed_mm,
             enclosed:envelope[0]>=c.allowed_mm[0]&&envelope[1]<=c.allowed_mm[1]});
     }
     Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),
-        basis:"Conditional nominal-normal displacement; reviewed enclosing UV cover or linear-wire cell exclusion assertion; NURBS regularity and normal derivative certificate conditional; box motion; uniform reviewed form bound; geometric error treated as additive normal offset; no datum fit, normal uncertainty, nearest-surface distance or certified floating-point rounding",
+        basis:"Conditional nominal-normal displacement; reviewed enclosing UV cover or reviewed wire cell exclusion assertion with adaptive boundary boxes; NURBS regularity and normal derivative certificate conditional; box motion; uniform reviewed form bound; geometric error treated as additive normal offset; no datum fit, normal uncertainty, nearest-surface distance or certified floating-point rounding",
         all_enclosed:faces.iter().all(|f|f.enclosed),faces})
 }
