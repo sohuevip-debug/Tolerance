@@ -461,7 +461,7 @@ impl Workbench{
                 });
             }
         }
-        let list=["targets","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
+        let list=["targets","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -530,6 +530,16 @@ impl Workbench{
             if let Some(v)=content["revised_scenario"].get("scenario").filter(|v|v.is_object()){
                 if ui.button("Export independently revised model (requires reanalysis)").clicked(){
                     match self.project.report_current().and_then(|ok|if ok{save_json("revised-propagation-scenario.json",v)}else{Err("report inputs changed; rerun review".into())}){
+                        Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                    }
+                }
+            }
+        }
+        if r.job==Job::ParametricExtremes{
+            if let Some(v)=content.get("controlling_cases").filter(|v|v.as_array().is_some_and(|a|!a.is_empty())){
+                if ui.button("Export controlling manufacturing cases").clicked(){
+                    let cases=serde_json::json!({"document_key":r.document_key,"variable_order":content["variable_order"],"cases":v});
+                    match self.project.report_current().and_then(|ok|if ok{save_json("controlling-manufacturing-cases.json",&cases)}else{Err("report inputs changed; rerun search".into())}){
                         Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
                     }
                 }

@@ -687,3 +687,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Scenario-wise process uncertainty (development only)
 - `--parametric-process-uncertainty request.json` evaluates multiple separately evidenced process models through the existing quality kernel on the identical reviewed assembly and limits. Retains scenario-specific covariance and diagnostics, joint and per-target pass-bound envelope/controller IDs, maximum unknown fraction, all-model sample-policy qualification. Enforce combined nonlinear/record budget. No pooled probability, automatic correlation fitting, CAD change or production yield certificate. No compile/tests.
+
+### Extreme, multi-policy trade-off and process uncertainty workbench (development only)
+- Three new workbench jobs (52 total), controlling manufacturing case export, native functional witness selection, non-dominated candidate and qualification tables, separate process-model pass-bound panels, and engineering summary sections. Current-report input digests remain required for exports. Distinguish observations, sampled candidate results and process scenarios from certified global tolerance bounds and real yield. No compile/tests.

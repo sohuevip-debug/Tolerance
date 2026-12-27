@@ -47,7 +47,31 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if r.job==Job::ParametricPoseDiagnostic{
+    if r.job==Job::ParametricExtremes{
+        metrics(out,v,&["resolved_probes","unknown_probes","observed_joint_violations","termination","global_bounds_certified"]);
+        out.push_str("\n| Target | Limits mm | Observed minimum mm | Observed maximum mm | Observed margin mm |\n|---|---|---|---|---|\n");
+        for t in v["targets"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["measurement_id"]),first(t,&["limits_mm"]),
+                first(&t["observed_min"],&["value_mm"]),first(&t["observed_max"],&["value_mm"]),first(t,&["observed_signed_margin_mm"]));
+        }
+        out.push_str("\nObserved extrema are not certified outer bounds.\n");
+    }else if r.job==Job::ParametricTradeoffs{
+        metrics(out,v,&["cost_unit","evaluated_candidates","exhaustive_finite_catalog","baseline_index"]);
+        out.push_str("\n| Policy | Lowest-cost qualified option | Highest-pass qualified option | Cost change |\n|---|---|---|---|\n");
+        for t in v["selections"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["policy_id"]),first(t,&["lowest_cost_alternative_index"]),
+                first(t,&["highest_joint_pass_alternative_index"]),first(t,&["minimum_cost_delta_from_baseline"]));
+        }
+        out.push_str("\nSelections refer only to evaluated candidates; no automatic engineering release.\n");
+    }else if r.job==Job::ParametricProcessUncertainty{
+        metrics(out,v,&["total_records","joint_pass_fraction_envelope","joint_lowest_model_id","maximum_observed_unknown_fraction","all_models_meet_sample_policy"]);
+        out.push_str("\n| Target | Pass-bound envelope | Lowest model | All scenarios meet target policy |\n|---|---|---|---|\n");
+        for t in v["targets"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["measurement_id"]),first(t,&["envelope_pass_fraction_bounds"]),
+                first(t,&["lowest_lower_bound_model_id"]),first(t,&["all_models_meet_target_policy"]));
+        }
+        out.push_str("\nSeparate process scenarios, not a pooled production-yield probability.\n");
+    }else if r.job==Job::ParametricPoseDiagnostic{
         metrics(out,v,&["nominal_locally_satisfied","nominal_max_residual_mm","reliable_equality_rank","reliable_equality_and_active_inequality_rank","equality_rows_complete","active_rows_complete"]);
         out.push_str("\nLocal chart rank, not a removable-contact or physical DOF certificate.\n");
     }else if r.job==Job::ParametricJointSensitivity{

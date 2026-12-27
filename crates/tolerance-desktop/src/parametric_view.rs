@@ -60,6 +60,77 @@ fn transitions(ui:&mut egui::Ui,id:&str,v:&Value){
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricExtremes=>{
+            ui.heading(format!("Observed nonlinear extremes · {}",text(&item["measurement_id"])));
+            ui.label(format!("Resolved probes: {} · unknown: {} · observed joint violations: {}",text(&report["resolved_probes"]),text(&report["unknown_probes"]),text(&report["observed_joint_violations"])));
+            ui.label(format!("Termination: {} · poll rounds: {}",text(&report["termination"]),text(&report["poll_rounds"])));
+            ui.label(format!("Limits: {} mm · observed margin: {} mm",text(&item["limits_mm"]),text(&item["observed_signed_margin_mm"])));
+            for (label,k) in [("Observed minimum","observed_min"),("Observed maximum","observed_max")]{
+                if let Some(x)=item.get(k).filter(|v|v.is_object()){
+                    ui.group(|ui|{
+                        ui.label(format!("{label}: {} mm · {}",text(&x["value_mm"]),text(&x["probe_id"])));
+                        ui.collapsing("Controlling manufacturing offsets",|ui|{
+                            if let (Some(ids),Some(values))=(report["variable_order"].as_array(),x["variables"].as_array()){
+                                for (id,v) in ids.iter().zip(values){ui.label(format!("{}: {}",text(id),text(v)));}
+                            }
+                        });
+                    });
+                }
+            }
+            for k in ["a","b"]{if let Some(f)=key(&item[k]){
+                if ui.small_button(format!("{} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+            }}
+            ui.label(text(&item["status"]));
+            ui.colored_label(Color32::YELLOW,"Observed extrema are not certified worst-case bounds. Unknown is not a pass.");
+        }
+        Job::ParametricTradeoffs=>{
+            ui.heading(format!("Allocation tradeoff · {}",text(&item["policy_id"])));
+            ui.label(format!("Evaluated: {} · exhaustive finite catalog: {}",text(&report["evaluated_candidates"]),text(&report["exhaustive_finite_catalog"])));
+            ui.label(format!("Cost unit: {} · cost cap: {}",text(&report["cost_unit"]),text(&item["maximum_cost_per_unit"])));
+            ui.label(format!("Minimum joint pass: {} · maximum unknown: {}",text(&item["minimum_joint_pass_fraction"]),text(&item["maximum_unknown_fraction"])));
+            ui.label(format!("Lowest-cost qualified: {} · highest joint pass qualified: {}",text(&item["lowest_cost_alternative_index"]),text(&item["highest_joint_pass_alternative_index"])));
+            ui.label(format!("Cost change from baseline: {}",text(&item["minimum_cost_delta_from_baseline"])));
+            if item["lowest_cost_alternative_index"].is_null(){ui.colored_label(Color32::YELLOW,"No qualifying candidate in evaluated pool.");}
+            if let Some(d)=item.get("diagnostic_closest").filter(|v|v.is_object()){
+                ui.collapsing("Closest diagnostic only",|ui|{
+                    for k in ["alternative_index","nominal_within_limits","cost_excess_per_unit","joint_pass_shortfall","unknown_excess","target_shortfalls"]{
+                        ui.label(format!("{k}: {}",text(&d[k])));
+                    }
+                });
+            }
+            if let Some(points)=report["frontier"].as_array(){
+                ui.collapsing(format!("Non-dominated candidates ({})",points.len()),|ui|{
+                    egui::Grid::new("tradeoff-frontier-grid").striped(true).show(ui,|ui|{
+                        for h in ["Option","Cost","Joint lower","Unknown","Weakest target"]{ui.label(h);}ui.end_row();
+                        for f in points.iter().take(256){
+                            for k in ["alternative_index","cost_per_unit"]{ui.label(text(&f[k]));}
+                            ui.label(text(&f["joint_pass_bounds"][0]));ui.label(text(&f["unknown_fraction"]));
+                            ui.label(text(&f["minimum_target_pass_lower_bound"]));ui.end_row();
+                        }
+                    });
+                });
+            }
+            ui.small("Finite evaluated candidate pool only; continuous results do not certify a global frontier or release a drawing tolerance.");
+        }
+        Job::ParametricProcessUncertainty=>{
+            ui.heading(format!("Process uncertainty · {}",text(&item["measurement_id"])));
+            ui.label(format!("Joint scenario envelope {} · lowest model {}",text(&report["joint_pass_fraction_envelope"]),text(&report["joint_lowest_model_id"])));
+            ui.label(format!("Maximum unknown {} · model {}",text(&report["maximum_observed_unknown_fraction"]),text(&report["maximum_unknown_model_id"])));
+            ui.label(format!("All models meet policy: {}",text(&report["all_models_meet_sample_policy"])));
+            ui.label(format!("Target envelope {} · lower controller {}",text(&item["envelope_pass_fraction_bounds"]),text(&item["lowest_lower_bound_model_id"])));
+            if let Some(models)=report["alternatives"].as_array(){
+                for a in models{
+                    ui.group(|ui|{
+                        ui.label(format!("{} · {}",text(&a["id"]),text(&a["engineering_evidence"])));
+                        ui.label(format!("Joint bounds: {} · unknown: {}",text(&a["quality"]["all_records_pass_fraction_bounds"]),text(&a["unknown_fraction"])));
+                        if let Some(t)=a["targets"].as_array().and_then(|v|v.iter().find(|v|v["measurement_id"]==item["measurement_id"])){
+                            ui.label(format!("Target bounds: {} · policy: {}",text(&t["pass_fraction_bounds"]),text(&t["meets_policy"])));
+                        }
+                    });
+                }
+            }
+            ui.small("Separate evidenced process scenarios; no pooled probability or guaranteed production yield.");
+        }
         Job::ParametricPoseDiagnostic=>{
             ui.heading("Local constraint rank");
             ui.label(format!("Locally satisfied: {} · residual: {} mm",text(&report["nominal_locally_satisfied"]),text(&report["nominal_max_residual_mm"])));
