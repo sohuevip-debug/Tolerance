@@ -24,8 +24,10 @@ pub struct Request{pub analysis:joint::Request,pub patterns:Vec<Group>}
 #[derive(Debug,Serialize)]
 pub struct CasePattern{
     pub case_id:String,pub status:&'static str,pub missing_check_ids:Vec<String>,
-    pub observations_source:Option<String>,pub evaluation:Option<Value>,
+    pub observations_source:Option<String>,pub evaluation:Option<Value>,\n    pub diagnostic:Option<String>,pub unresolved_member_details:Vec<UnresolvedMember>,
 }
+#[derive(Debug,Serialize)]
+pub struct UnresolvedMember{pub check_id:String,pub status:&'static str,pub diagnostic:Option<String>}
 #[derive(Debug,Serialize)]
 pub struct PatternReport{
     pub id:String,pub datum_system_id:String,pub source:String,pub faces:Vec<FaceKey>,
@@ -99,11 +101,18 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
         for c in &analysis.cases{
             let frame=c.frames.iter().find(|f|f.datum_system_id==g.datum_system_id).ok_or("missing pattern datum trace")?;
             let obs=a.observations.iter().find(|o|o.case_id==c.case_id);
-            let mut missing=Vec::new();let mut members=Vec::new();
+            let mut missing=Vec::new();let mut members=Vec::new();let mut unresolved=Vec::new();
+            let mut known_upper_failure=false;let mut diagnostic=None;
             if let (Some(located),Some(o))=(&frame.located,obs){
                 for m in &g.members{
                     let k=checks[m.check_id.as_str()];
-                    let Some(v)=o.checks.iter().find(|v|v.check_id==m.check_id)else{missing.push(m.check_id.clone());continue};
+                    let trace=c.checks.iter().find(|q|q.check_id==m.check_id).ok_or("missing upper zone trace")?;
+                    let Some(upper)=&trace.result else{
+                        missing.push(m.check_id.clone());unresolved.push(UnresolvedMember{check_id:m.check_id.clone(),
+                            status:trace.status,diagnostic:trace.diagnostic.clone()});continue
+                    };
+                    known_upper_failure|=!upper.observed_zone_pass;
+                    let Some(v)=o.checks.iter().find(|v|v.check_id==m.check_id)else{return Err("resolved upper check lacks original observation".into())};
                     let joint::Observation::AxisSegment{endpoints_mm,observed_size_mm,size_source}=&v.observation else{return Err("axis pattern observation must be the same straight segment as the upper check".into())};
                     let joint::Zone::AxisPosition{material}=&k.zone else{return Err("invalid pattern zone".into())};
                     let material=match (material,observed_size_mm,size_source){
@@ -113,20 +122,34 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
                         (None,None,None)=>None,
                         _=>return Err("pattern material observation does not match the upper check".into()),
                     };
-                    members.push(pattern::Member{face:k.feature.clone(),confirmed:true,observed_axis_endpoints_mm:[
-                        transfer::transfer(endpoints_mm[0],located,&frame.nominal)?,transfer::transfer(endpoints_mm[1],located,&frame.nominal)?],
+                    let endpoints=transfer::transfer(endpoints_mm[0],located,&frame.nominal)
+                        .and_then(|x|transfer::transfer(endpoints_mm[1],located,&frame.nominal).map(|y|[x,y]));
+                    let endpoints=match endpoints{Ok(v)=>v,Err(e)=>{
+                        missing.push(m.check_id.clone());unresolved.push(UnresolvedMember{check_id:m.check_id.clone(),
+                            status:"pattern_observation_transfer_unresolved",diagnostic:Some(e)});continue
+                    }};
+                    members.push(pattern::Member{face:k.feature.clone(),confirmed:true,observed_axis_endpoints_mm:endpoints,
                         fixed_diameter_limit_mm:k.tolerance_mm,floating_diameter_limit_mm:m.lower_diameter_limit_mm,material});
                 }
-            }else{missing.extend(g.members.iter().map(|m|m.check_id.clone()))}
+            }else{
+                for m in &g.members{
+                    let trace=c.checks.iter().find(|q|q.check_id==m.check_id).ok_or("missing upper zone trace")?;
+                    if let Some(q)=&trace.result{known_upper_failure|=!q.observed_zone_pass;}
+                    missing.push(m.check_id.clone());unresolved.push(UnresolvedMember{check_id:m.check_id.clone(),status:trace.status,
+                        diagnostic:trace.diagnostic.clone().or_else(||frame.diagnostic.clone())});
+                }
+            }
             let source=obs.map(|o|o.same_case_evidence.clone());
             let result=if members.len()==g.members.len(){
                 let evidence=source.as_ref().ok_or("missing same-case evidence")?;
-                Some(pattern::evaluate(&scene,cylinders,&pattern::Scenario{document_key:scene.document_key.clone(),
+                match pattern::evaluate(&scene,cylinders,&pattern::Scenario{document_key:scene.document_key.clone(),
                     reviewer:a.model.assembly.reviewer.clone(),source:g.source.clone(),observations_source:evidence.clone(),
                     datum:d.datum.clone(),datum_axis:g.datum_axis,confirmed_common_translation:g.confirmed_common_translation,
-                    maximum_common_translation_mm:g.maximum_common_translation_mm,rotation:g.rotation.as_ref().map(rotation),members})?)
+                    maximum_common_translation_mm:g.maximum_common_translation_mm,rotation:g.rotation.as_ref().map(rotation),members}){
+                    Ok(v)=>Some(v),Err(e)=>{diagnostic=Some(e);None}
+                }
             }else{None};
-            let status=match result.as_ref().and_then(|v|v["overall_status"].as_str()){
+            let status=if known_upper_failure{fail+=1;fixed_fail+=1;"observed_fixed_or_size_failure"}else{match result.as_ref().and_then(|v|v["overall_status"].as_str()){
                 Some("pass_reviewed_sample_model")=>{pass+=1;"observed_pattern_pass"},
                 Some("fail_or_numerical_fail_estimate")=>{
                     fail+=1;
@@ -136,8 +159,8 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
                     }else{estimate_only+=1;"floating_failure_estimate_only"}
                 },
                 _=>{unknown+=1;"pattern_unknown"},
-            };
-            cases.push(CasePattern{case_id:c.case_id.clone(),status,missing_check_ids:missing,observations_source:source,evaluation:result});
+            }};
+            cases.push(CasePattern{case_id:c.case_id.clone(),status,missing_check_ids:missing,observations_source:source,evaluation:result,diagnostic,unresolved_member_details:unresolved});
         }
         groups.push(PatternReport{id:g.id.clone(),datum_system_id:g.datum_system_id.clone(),source:g.source.clone(),
             faces:g.members.iter().map(|m|checks[m.check_id.as_str()].feature.clone()).collect(),finite_pass_fraction_bounds:[pass as f64/cases.len() as f64,(pass+unknown+estimate_only) as f64/cases.len() as f64],
@@ -157,7 +180,7 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
         }else if status=="observed_pass"{"observed_pass"}else{"unknown"};
         cases.push(CaseSummary{case_id:c.case_id.clone(),dimensional_zone_result:c.joint_classification,pattern_result:p,combined_result:status,qualification_status});
     }
-    Ok(Report{document_key:analysis.document_key.clone(),basis:"One existing case-linked solve; reuse identical observed axis endpoints and material sizes, transfer to the located datum and evaluate the existing bounded common planar pattern solver. Groups have independent lower-zone poses, not one simultaneous physical fixture. Numerical failure estimates are retained as such; finite sampled cases are not yield, full composite GD&T or compliance certificates.",
+    Ok(Report{document_key:analysis.document_key.clone(),basis:"One existing case-linked solve; reuse identical observed axis endpoints and material sizes, transfer to the located datum and evaluate the existing bounded common planar pattern solver. Groups have independent lower-zone poses, not one simultaneous physical fixture. Only resolved original upper observations enter the lower pattern solve; case-specific transfer or solver failures stay unknown unless a known fixed or size failure already determines the result. Numerical failure estimates are retained as such; finite sampled cases are not yield, full composite GD&T or compliance certificates.",
         finite_pass_fraction_bounds:[combined_pass as f64/cases.len() as f64,(cases.len()-combined_observed_failure) as f64/cases.len() as f64],
         analysis,groups,cases,combined_pass,combined_fail_or_estimate,combined_unknown,combined_observed_failure,combined_floating_estimate_only})
 }
