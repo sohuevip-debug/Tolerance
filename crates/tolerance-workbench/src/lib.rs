@@ -530,6 +530,7 @@ pub fn prepare_joint_allocation_review(project:&Project,report:&Report,index:usi
         "expected_option":original,"expected_axes":axes,"expected_variable_order":q["variable_order"],"expected_anchor":anchor,
         "expected_targets":q["targets"],"expected_pareto_option_ids":d["pareto_option_ids"],"expected_cost_unit":policy["cost_unit"],
         "expected_comparable_cost_scope":policy["comparable_cost_scope"],"expected_maximum_cost":policy["maximum_recurring_cost_per_started_unit"],
+        "expected_piecewise_policy":policy["piecewise_policy"],"expected_proof_kind":selected["proof_kind"],
         "reviewer":"","source":"","acknowledge_conditional_not_release":false,
         "requested_revision":{"parent_revision_id":"","proposed_revision_id":"","source":"","changes":changes}});
     Ok(serde_json::json!({"allocation_request":input,"review":review}))

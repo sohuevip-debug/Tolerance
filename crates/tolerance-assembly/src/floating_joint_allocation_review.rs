@@ -23,6 +23,7 @@ pub struct Review{
     pub expected_axes:Vec<allocation::Axis>,pub expected_variable_order:Vec<String>,pub expected_anchor:qual::Case,
     pub expected_targets:Vec<qual::Target>,pub expected_pareto_option_ids:Vec<String>,
     pub expected_cost_unit:String,pub expected_comparable_cost_scope:String,pub expected_maximum_cost:Option<f64>,
+    #[serde(default)]pub expected_piecewise_policy:Option<allocation::PiecewisePolicy>,#[serde(default)]pub expected_proof_kind:Option<String>,
     pub reviewer:String,pub source:String,pub acknowledge_conditional_not_release:bool,pub requested_revision:Revision,
 }
 #[derive(Debug,Deserialize)]
@@ -54,7 +55,7 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         !same(&v.expected_axes,&a.allocation.axes)?||v.expected_variable_order!=a.qualification.variable_order||
         !same(&v.expected_anchor,&a.qualification.cases[0])?||!same(&v.expected_targets,&a.qualification.targets)?||
         v.expected_cost_unit!=a.allocation.cost_unit||v.expected_comparable_cost_scope!=a.allocation.comparable_cost_scope||
-        v.expected_maximum_cost!=a.allocation.maximum_recurring_cost_per_started_unit{
+        v.expected_maximum_cost!=a.allocation.maximum_recurring_cost_per_started_unit||!same(&v.expected_piecewise_policy,&a.allocation.piecewise_policy)?{
         return Err("stale or incomplete joint allocation review identity/engineering acknowledgement".into())
     }
     let selected=a.allocation.options.iter().find(|o|o.id==v.expected_option.id).ok_or("reviewed option no longer exists")?;
@@ -79,10 +80,12 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
     let analysis=floating::evaluate_with_joint_allocation(scene,planes,cylinders,&a.scenario,&a.qualification,&a.allocation)?;
     let report=analysis.joint_allocation.as_ref().ok_or("missing recalculated allocation")?;
     let option=report.options.iter().find(|o|o.id==selected.id).ok_or("missing recalculated reviewed option")?;
+    let expected_kind=v.expected_proof_kind.as_deref().unwrap_or("fixed_adjustable");
+    if !matches!(expected_kind,"fixed_adjustable"|"piecewise_adjustable"){return Err("invalid expected reviewed allocation proof kind".into())}
     let gates=vec![
         Gate{name:"expected_pareto_snapshot_unchanged",satisfied:report.pareto_option_ids==v.expected_pareto_option_ids},
         Gate{name:"selected_option_in_recalculated_pareto_front",satisfied:report.pareto_option_ids.contains(&selected.id)},
-        Gate{name:"fixed_adjustable_whole_box_proof",satisfied:option.fixed_adjustable_full_box_proof},
+        Gate{name:"reviewed_whole_box_proof_kind_unchanged",satisfied:option.proof_kind==expected_kind&&option.whole_box_model_proven},
         Gate{name:"reviewed_process_envelope_contained",satisfied:option.capability_not_contained_axis_indices.is_empty()},
         Gate{name:"reviewed_cost_ceiling_met",satisfied:option.within_cost_ceiling},
     ];

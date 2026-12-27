@@ -100,7 +100,8 @@ pub(crate) fn project(c:&qual::Context<'_>,q:&qual::CaseSet,baseline:&qual::Repo
     }
     let offset=c.system.free_occurrences.len()*6;
     let points:Vec<Vec<f64>>=nodes.iter().filter_map(|n|n.joint_witness.clone()).chain(base.witness.as_ref().map(|w|columns.iter().map(|&i|w.normalized_vector[offset+i]).collect())).collect();
-    if nodes.iter().filter(|n|n.status=="proven_empty").any(|n|points.iter().any(|p|joint::within(p,&n.intervals))){
+    if nodes.iter().filter(|n|n.status=="proven_empty").any(|n|points.iter().any(|p|joint::within(p,&n.intervals))||
+        nodes.iter().filter(|m|m.status=="sufficient_fixed_adjustable").any(|m|m.intervals.iter().zip(&n.intervals).all(|(x,y)|x.0<=y.1&&y.0<=x.1))){
         return Err("adaptive projection contradiction: witness inside excluded cell".into())
     }
     let mut leaves=Vec::new();let mut outer=Vec::new();let mut empty=Vec::new();let mut sufficient=Vec::new();let mut unresolved=Vec::new();

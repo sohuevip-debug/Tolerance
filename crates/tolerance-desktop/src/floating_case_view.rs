@@ -211,7 +211,8 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
         if !item["result"].is_null(){
             ui.label(format!("Option {} · route {} · {}",text(&item["id"]),text(&item["process_route_id"]),text(&item["screening_status"])));
             ui.label(format!("Proposed box {} · reviewed process envelope {} · missing containment axes {}",text(&item["proposed_intervals"]),text(&item["reviewed_process_envelope"]),text(&item["capability_not_contained_axis_indices"])));
-            ui.label(format!("Cost {} {} · ceiling met {} · robust proof {} · dominated by {}",text(&item["recurring_cost_per_started_unit"]),text(&d["cost_unit"]),text(&item["within_cost_ceiling"]),text(&item["fixed_adjustable_full_box_proof"]),text(&item["dominated_by_option_ids"])));
+            ui.label(format!("Cost {} {} · ceiling met {} · proof {} · dominated by {}",text(&item["recurring_cost_per_started_unit"]),text(&d["cost_unit"]),text(&item["within_cost_ceiling"]),text(&item["proof_kind"]),text(&item["dominated_by_option_ids"])));
+            if !item["piecewise_projection"].is_null(){let p=&item["piecewise_projection"];ui.label(format!("Piecewise cover {} · excluded leaves {} · unresolved leaves {}",text(&p["cover_status"]),text(&p["proven_empty_leaf_ids"]),text(&p["unresolved_leaf_ids"])));ui.small("Different numerical adjustment states may be required across manufacturing cells.");}
             ui.label(format!("Envelope evidence {} · cost evidence {}",text(&item["process_envelope_source"]),text(&item["cost_source"])));
             case(ui,&item["result"]);
         }
@@ -263,7 +264,7 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
         if !d.is_null(){
             ui.label(format!("Fresh selected-option result {} · cost scope {}",text(&d["status"]),text(&d["comparable_cost_scope"])));
             for o in d["options"].as_array().into_iter().flatten(){
-                ui.label(format!("{} · {} · full box proof {}",text(&o["id"]),text(&o["screening_status"]),text(&o["fixed_adjustable_full_box_proof"])));
+                ui.label(format!("{} · {} · proof {}",text(&o["id"]),text(&o["screening_status"]),text(&o["proof_kind"])));
                 case(ui,&o["result"]);
             }
         }

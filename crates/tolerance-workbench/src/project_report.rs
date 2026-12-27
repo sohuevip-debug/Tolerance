@@ -139,7 +139,7 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
             metrics(out,d,&["axis_order","axes","anchor_case_id","baseline_option_id","cost_unit","comparable_cost_scope","maximum_recurring_cost_per_started_unit","status","pareto_option_ids","unresolved_option_ids","requires_engineering_confirmation"]);
             out.push_str("\n| Candidate | Route | Proposed intervals | Process envelope | Cost | Whole-box proof | Screen | Dominated by |\n|---|---|---|---|---|---|---|---|\n");
             for t in d["options"].as_array().into_iter().flatten(){
-                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["process_route_id"]),first(t,&["proposed_intervals"]),first(t,&["reviewed_process_envelope"]),first(t,&["recurring_cost_per_started_unit"]),first(t,&["fixed_adjustable_full_box_proof"]),first(t,&["screening_status"]),first(t,&["dominated_by_option_ids"]));
+                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["process_route_id"]),first(t,&["proposed_intervals"]),first(t,&["reviewed_process_envelope"]),first(t,&["recurring_cost_per_started_unit"]),first(t,&["proof_kind"]),first(t,&["screening_status"]),first(t,&["dominated_by_option_ids"]));
             }
             out.push_str("\nPareto among proven-eligible reviewed options, not global optimization, physical assembly assurance or tolerance release. Unknown alternatives remain open.\n");
         }else if r.job==Job::FloatingJointAllocationReview{

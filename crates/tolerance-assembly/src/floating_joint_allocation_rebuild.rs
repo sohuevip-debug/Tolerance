@@ -68,14 +68,17 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
     // Reevaluate only the same selected option, preserving process and cost
     // evidence; no claim about the original multi-option Pareto front.
     let option:allocation::OptionInput=serde_json::from_value(serde_json::to_value(selected).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    let piecewise_policy=a.allocation.piecewise_policy.as_ref().filter(|v|v.option_ids.contains(&selected.id)).map(|v|{let mut p=v.clone();p.option_ids=vec![selected.id.clone()];p});
     let policy=allocation::Policy{reviewer:p.reviewer.clone(),source:p.source.clone(),axes:a.allocation.axes.clone(),
         baseline_option_id:option.id.clone(),cost_unit:a.allocation.cost_unit.clone(),comparable_cost_scope:a.allocation.comparable_cost_scope.clone(),
-        maximum_recurring_cost_per_started_unit:a.allocation.maximum_recurring_cost_per_started_unit,acknowledge_conditional_model_only:true,options:vec![option]};
+        maximum_recurring_cost_per_started_unit:a.allocation.maximum_recurring_cost_per_started_unit,acknowledge_conditional_model_only:true,options:vec![option],piecewise_policy};
     let qualification=qual::CaseSet{reviewer:p.reviewer.clone(),source:p.source.clone(),variable_order:p.variable_order.clone(),
         cases:vec![p.revised_anchor.clone()],targets:a.qualification.targets.clone(),diagnose_unqualified_cases:a.qualification.diagnose_unqualified_cases,policy:a.qualification.policy};
     let fresh=floating::evaluate_with_joint_allocation(scene,planes,cylinders,&revised,&qualification,&policy)?;
     let proof=fresh.joint_allocation.as_ref().and_then(|v|v.options.first()).ok_or("missing independently rebuilt allocation result")?;
-    let passed=proof.pareto_eligible&&proof.fixed_adjustable_full_box_proof&&proof.capability_not_contained_axis_indices.is_empty()&&proof.within_cost_ceiling;
+    let expected_kind=request.review.expected_proof_kind.as_deref().unwrap_or("fixed_adjustable");
+    let fresh_kind_ok=proof.fixed_adjustable_full_box_proof||(expected_kind=="piecewise_adjustable"&&proof.piecewise_full_box_proof);
+    let passed=proof.pareto_eligible&&fresh_kind_ok&&proof.capability_not_contained_axis_indices.is_empty()&&proof.within_cost_ceiling;
     let evidence=serde_json::to_value(&fresh).map_err(|e|e.to_string())?;
     drop(fresh);
     let draft=passed.then(||Draft{schema_version:1,document_key:scene.document_key.clone(),parent_revision_id:revision.parent_revision_id.clone(),
