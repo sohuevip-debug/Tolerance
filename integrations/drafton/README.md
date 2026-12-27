@@ -82,3 +82,17 @@ Integrated on the separate branch at 8eb4d13aa7c39da7838be77337d2c69c0733a9fe; n
 
 ## Native parametric candidate inventory
 The exporter records cone, sphere, ring torus and nonperiodic B-spline support from the mapped native OCCT face, including edge identity, native wire count, seam flags and exact p-curve basis data. Candidates are ignored by solvers until reviewed. Native UV bounds are inventory hints, not trimming certificates. NURBS regularity is not inferred from samples. No build or tests run.
+
+### Review a conservative UV cover
+`tolerance --brep exchange.json --approve-parametric review.json > reviewed-exchange.json`
+then `tolerance --brep reviewed-exchange.json --parametric-profile scenario.json`.
+A review is bound to document_key, reviewer, FaceKey and occt_tshape_id.
+Each face requires domain_evidence and frame_evidence; NURBS also requires
+nurbs_normal_derivative_bound and nurbs_regularity_evidence (analytic: null).
+The consumer encloses the entire positive-weight nonperiodic clamped pcurve
+control hull plus native UV bounds. The reviewer must establish that the
+complete trimmed domain lies in this unwrapped chart and verify the generator
+frame and normal orientation. Cone V is converted from slant to axial units.
+This is a conservative *cover*: holes and concavities are not removed, so an
+inconclusive result is not proof of nonconformance. Periodic spline pcurves,
+degenerate edges and unsupported bases abstain. No tests run.

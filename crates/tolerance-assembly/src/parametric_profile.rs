@@ -1,4 +1,4 @@
-//! Conservative full-rectangle normal-displacement enclosure.
+//! Conservative rectangular cover normal-displacement enclosure.
 //! This is a conditional engineering model, not a GD&T datum simulator.
 use serde::{Serialize,Deserialize};
 use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric};
@@ -45,7 +45,7 @@ pub struct FaceReport {
     pub geometric_error_mm:f64,
     pub envelope_mm:[f64;2],
     pub allowed_mm:[f64;2],
-    /// False means not certified, not necessarily a physical failure.
+    /// False means not enclosed on the evaluated rectangle, not necessarily a physical failure (especially for conservative covers).
     pub enclosed:bool,
 }
 #[derive(Clone,Debug,Serialize)]
@@ -121,6 +121,6 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
             enclosed:envelope[0]>=c.allowed_mm[0]&&envelope[1]<=c.allowed_mm[1]});
     }
     Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),
-        basis:"Conditional nominal-normal displacement; exact rectangular trim assertion; NURBS regularity and normal derivative certificate conditional; box motion; uniform reviewed form bound; geometric error treated as additive normal offset; no datum fit, normal uncertainty, nearest-surface distance or certified floating-point rounding",
+        basis:"Conditional nominal-normal displacement; reviewed rectangular trim or enclosing UV cover assertion; NURBS regularity and normal derivative certificate conditional; box motion; uniform reviewed form bound; geometric error treated as additive normal offset; no datum fit, normal uncertainty, nearest-surface distance or certified floating-point rounding",
         all_enclosed:faces.iter().all(|f|f.enclosed),faces})
 }

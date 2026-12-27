@@ -559,3 +559,7 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### NURBS profile (development only)
 - Nonperiodic clamped C1 tensor-product rational surfaces with expanded knots, positive weights, bounded net and degree. Analytical rational first derivatives, transformed signed normals, conservative position derivative bound from the control hull; an explicit independently established uniform normal-derivative and regularity certificate is mandatory. Same conditional continuous profile enclosure; periodic, singular and arbitrary trim surfaces remain outside this scope.
+
+### Native parametric candidate and reviewed trim cover (development only)
+- Drafton source adapter exports exact mapped native cone, sphere, ring torus and nonperiodic NURBS support with native edge P-curve basis inventory. Unapproved records abstain in all solvers.
+- Review CLI promotes selected identity-bound candidates into conservative rectangular UV covers from positive-weight clamped P-curve hulls and native bounds, with mandatory chart coverage, normal orientation and NURBS regularity evidence. Holes and nonrectangular boundaries are over-covered, not clipped; a non-enclosed cover cannot establish failure. Native build, branch integration validation and real models remain untested.
