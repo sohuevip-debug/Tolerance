@@ -121,7 +121,6 @@ pub(crate) fn optimize_parts(exchange:&Exchange,s:&Propagation,process:&ProcessI
     let nominal_ok=nominal.measurements.as_ref().is_some_and(|v|v.len()==m&&v.iter().all(|q|q.within_limits));
     let base=nominal.measurements.as_ref().map(|v|v.iter().map(|q|q.value_mm).collect::<Vec<_>>());
     let warm=if p.nominal_warm_start{nominal.solution.as_ref().filter(|r|r.locally_satisfied).map(|r|r.solver.parameters.as_slice())}else{None};
-    let len=records.len();let denom=len as f64;
     let mut alternatives=Vec::new();let mut baseline_index=None;
     for index in 0..count{
         let mut cursor=index;let mut choices=Vec::new();
@@ -130,6 +129,28 @@ pub(crate) fn optimize_parts(exchange:&Exchange,s:&Propagation,process:&ProcessI
             choices.push(Choice{variable_id:c.variable_id.clone(),level:l,reviewed_domain:[v.lower,v.upper]});
         }
         if choices.iter().all(|c|c.level.offset_scale==1.0){baseline_index=Some(index)}
+        alternatives.push(evaluate_choices(&model,s,p,&records,warm,base.as_deref(),nominal_ok,index,choices)?);
+    }
+    let baseline=baseline_index.ok_or("missing allocation baseline")?;
+    let recommended=alternatives.iter().filter(|a|a.meets_sample_policy).min_by(|a,b|
+        a.total_cost_per_unit.total_cmp(&b.total_cost_per_unit).then(b.joint_pass.cmp(&a.joint_pass))
+            .then(a.unknown_fraction.total_cmp(&b.unknown_fraction)).then(a.index.cmp(&b.index))).map(|a|a.index);
+    let pareto=alternatives.iter().filter(|a|!alternatives.iter().any(|b|dominates(b,a))).map(|a|a.index).collect();
+    let delta=recommended.map(|i|alternatives[i].total_cost_per_unit-alternatives[baseline].total_cost_per_unit);
+    Ok(Report{document_key:exchange.document_key.clone(),
+        basis:"Complete bounded discrete process-level catalog search; common joint records scaled about nominal zero; fixed reviewed domain, shared nonlinear solve; finite-record joint and marginal pass bounds treat unknowns conservatively; additive reviewed level costs; not continuous global optimization, physical yield or GD&T certification",
+        cost_unit:p.cost_unit.clone(),process:meta,nominal,nominal_within_all_limits:nominal_ok,alternatives,
+        baseline_index:baseline,recommended_index:recommended,cost_change_from_baseline:delta,pareto_indices:pareto,
+        status:if recommended.is_some(){"sample_policy_allocation_candidate"}else{"no_catalog_combination_met_sample_policy"}})
+}
+
+/// Evaluate one explicit process configuration using the common nonlinear kernel.
+pub(crate) fn evaluate_choices(model:&Model<'_>,s:&Propagation,p:&Policy,records:&[Vec<f64>],
+    warm:Option<&[f64]>,base:Option<&[f64]>,nominal_ok:bool,index:usize,choices:Vec<Choice>)->Result<Alternative,String>{
+    let m=s.measurements.len();let len=records.len();let denom=len as f64;
+    if len==0||choices.len()!=s.variables.len()||p.targets.len()!=m||records.iter().any(|x|x.len()!=choices.len()){
+        return Err("invalid shared allocation evaluation dimensions".into())
+    }
         let cost: f64=choices.iter().map(|c|c.level.cost_per_unit).sum();
         if !cost.is_finite(){return Err("allocation cost overflow".into())}
         let mut joint_pass=0usize;let mut joint_fail=0usize;let mut outside=0usize;let mut unresolved=0usize;let mut retries=0usize;
@@ -137,7 +158,7 @@ pub(crate) fn optimize_parts(exchange:&Exchange,s:&Propagation,process:&ProcessI
         for (record_index,raw) in records.iter().enumerate(){
             let x:Vec<_>=raw.iter().zip(&choices).map(|(x,c)|x*c.level.offset_scale).collect();
             if x.iter().zip(&s.variables).any(|(x,v)|!x.is_finite()||*x<v.lower||*x>v.upper){outside+=1;continue}
-            let q=model.solve(format!("allocation/{index}/{record_index}"),x,warm,base.as_deref())?;
+            let q=model.solve(format!("allocation/{index}/{record_index}"),x,warm,base)?;
             if q.cold_retried{retries+=1}
             let Some(values)=q.measurements else{unresolved+=1;continue};
             if values.len()!=m||values.iter().zip(&s.measurements).any(|(x,y)|x.id!=y.id){return Err("allocation measurement identity mismatch".into())}
@@ -153,19 +174,7 @@ pub(crate) fn optimize_parts(exchange:&Exchange,s:&Propagation,process:&ProcessI
         let joint_bounds=bounds(joint_pass);let unknown_fraction=unknown as f64/denom;
         let meets=nominal_ok&&joint_bounds[0]>=p.minimum_joint_pass_fraction&&unknown_fraction<=p.max_unknown_fraction&&
             targets.iter().all(|q|q.pass_fraction_bounds[0]>=q.required_pass_fraction);
-        alternatives.push(Alternative{index,choices,total_cost_per_unit:cost,joint_pass,joint_fail,
+        Ok(Alternative{index,choices,total_cost_per_unit:cost,joint_pass,joint_fail,
             outside_domain:outside,unresolved,cold_retries:retries,joint_pass_fraction_bounds:joint_bounds,
-            unknown_fraction,targets,meets_sample_policy:meets});
-    }
-    let baseline=baseline_index.ok_or("missing allocation baseline")?;
-    let recommended=alternatives.iter().filter(|a|a.meets_sample_policy).min_by(|a,b|
-        a.total_cost_per_unit.total_cmp(&b.total_cost_per_unit).then(b.joint_pass.cmp(&a.joint_pass))
-            .then(a.unknown_fraction.total_cmp(&b.unknown_fraction)).then(a.index.cmp(&b.index))).map(|a|a.index);
-    let pareto=alternatives.iter().filter(|a|!alternatives.iter().any(|b|dominates(b,a))).map(|a|a.index).collect();
-    let delta=recommended.map(|i|alternatives[i].total_cost_per_unit-alternatives[baseline].total_cost_per_unit);
-    Ok(Report{document_key:exchange.document_key.clone(),
-        basis:"Complete bounded discrete process-level catalog search; common joint records scaled about nominal zero; fixed reviewed domain, shared nonlinear solve; finite-record joint and marginal pass bounds treat unknowns conservatively; additive reviewed level costs; not continuous global optimization, physical yield or GD&T certification",
-        cost_unit:p.cost_unit.clone(),process:meta,nominal,nominal_within_all_limits:nominal_ok,alternatives,
-        baseline_index:baseline,recommended_index:recommended,cost_change_from_baseline:delta,pareto_indices:pareto,
-        status:if recommended.is_some(){"sample_policy_allocation_candidate"}else{"no_catalog_combination_met_sample_policy"}})
+            unknown_fraction,targets,meets_sample_policy:meets})
 }
