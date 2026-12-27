@@ -73,6 +73,9 @@ pub struct Report{
 }
 fn finite(x:f64)->bool{x.is_finite()&&x.abs()<=1e12}
 fn interval(r:[f64;2])->bool{r.iter().copied().all(finite)&&r[0]<=r[1]}
+pub(crate) fn within_work_budget(s:&Scenario,planned_solves:usize)->bool{
+    planned_solves.saturating_mul(s.assembly.max_iterations).saturating_mul(205).saturating_mul(s.assembly.mates.len())<=30_000_000
+}
 pub(crate) struct Model<'a>{exchange:&'a Exchange,s:&'a Scenario,patches:Vec<WorldPatch>,binding_indices:BTreeMap<FaceKey,Vec<(usize,usize)>>}
 impl<'a> Model<'a>{
     pub(crate) fn new(exchange:&'a Exchange,s:&'a Scenario,planned_solves:usize)->Result<Self,String>{
@@ -149,8 +152,7 @@ impl<'a> Model<'a>{
                 c.values.iter().zip(&s.variables).any(|(x,v)|!finite(*x)||*x<v.lower||*x>v.upper){return Err("invalid manufacturing case".into())}
         }
         // Bound total worst-case nonlinear residual work, including retry.
-        let work=planned_solves.saturating_mul(s.assembly.max_iterations).saturating_mul(205).saturating_mul(s.assembly.mates.len());
-        if work>30_000_000{return Err("propagation nonlinear work budget exceeded".into())}
+        if !within_work_budget(s,planned_solves){return Err("propagation nonlinear work budget exceeded".into())}
         Ok(Self{exchange,s,patches,binding_indices})
     }
     fn validate_offsets(&self,x:&[f64])->Result<(),String>{
