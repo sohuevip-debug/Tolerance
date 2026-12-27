@@ -953,6 +953,7 @@ impl Workbench{
         }
         if r.job==Job::OptimizeRigid{optimization_view::show(ui,content,&mut self.report_item);}
         if matches!(r.job,Job::Shared|Job::OptimizeShared)&&shared_view::show(ui,content,&mut self.selected){self.show_report=false;self.show_pose=false;}
+        if matches!(r.job,Job::JointFit|Job::OptimizeJointFit)&&joint_view::show(ui,content,&mut self.selected){self.show_report=false;self.show_pose=false;}
         let content=if r.job==Job::AutoModel{
             let old=self.report_section;
             ui.horizontal_wrapped(|ui|{for (i,label) in ["Network","Axial drafts","Radial drafts","Functional gaps","Datum / GD&T drafts","Hole patterns","Rigid assembly drafts"].into_iter().enumerate(){ui.selectable_value(&mut self.report_section,i,label);}});

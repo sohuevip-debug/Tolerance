@@ -39,6 +39,33 @@ fn target_table(out:&mut String,v:&Value){
     }
     if rows.len()>256{let _=writeln!(out,"\n{} additional target rows omitted; see the complete JSON report.",rows.len()-256);}
 }
+fn render_joint(out:&mut String,v:&Value){
+    out.push_str("\n### Reviewed mixed ideal-mate constraints\n");
+    metrics(out,v,&["projection_equation_residual","limitations"]);
+    metrics(out,&v["constraint_system"]["mobility"],&["constraint_rows","independent_constraint_rank","remaining_infinitesimal_dof","redundant_constraint_rows"]);
+    let a=&v["analysis"];
+    out.push_str("\n| Constraint | Worst margin mm | Certified in linear model |\n|---|---:|---|\n");
+    for c in a["constraints"].as_array().into_iter().flatten().take(256){
+        let _=writeln!(out,"| {} | {} | {} |",first(c,&["id"]),first(c,&["worst_margin_mm"]),first(c,&["worst_case_certified_in_linear_model"]));
+    }
+    if let Some(q)=a.get("quality").filter(|q|q.is_object()){
+        out.push_str("\n### Conditional process evidence\n");
+        metrics(out,q,&["source","method","records","in_box","out_of_box","accepted_in_box","rejected_in_box","conditional_pass_fraction","all_records_pass_fraction_bounds","status"]);
+        out.push_str("\nEvidence is scoped to supplied records and the reviewed linear domain. Out-of-box records are unknown; no production yield inferred.\n");
+    }else{out.push_str("\nNo supplied process evidence; quality fraction unavailable.\n");}
+    if let Some(o)=a.get("optimization").filter(|x|x.is_object()){
+        out.push_str("\n### Mixed allocation proposal — not applied\n");
+        metrics(out,o,&["status"]);metrics(out,&o["allocation"],&["cost_model_source","surrogate_cost","dual_cost_lower_bound","relative_optimality_gap"]);
+        out.push_str("\n| Variable | Unit | Proposed half-width | Source |\n|---|---|---:|---|\n");
+        for a in o["allocation"]["allocations"].as_array().into_iter().flatten().take(128){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(a,&["variable_id"]),first(a,&["unit"]),first(a,&["half_width"]),first(a,&["source"]));
+        }
+        out.push_str("\n| Re-evaluated constraint | Proposed margin mm | Certified in linear model |\n|---|---:|---|\n");
+        for a in o["final_constraints"].as_array().into_iter().flatten().take(256){
+            let _=writeln!(out,"| {} | {} | {} |",first(a,&["id"]),first(a,&["worst_margin_mm"]),first(a,&["worst_case_certified_in_linear_model"]));
+        }
+    }
+}
 fn render_shared(out:&mut String,v:&Value){
     out.push_str("\n### Shared axial target intervals\n\n");
     out.push_str("| Target | Nominal mm | Worst min mm | Worst max mm | Acceptance mm | Individual decision |\n|---|---:|---:|---:|---|---|\n");
@@ -77,6 +104,7 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "requires_engineering_confirmation","locally_satisfied","nominal_within_all_limits","meets_reviewed_risk_policy","recommended_index",
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     if matches!(r.job,Job::Shared|Job::OptimizeShared){render_shared(out,v);}
+    if matches!(r.job,Job::JointFit|Job::OptimizeJointFit){render_joint(out,v);}
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
     if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingHighdimensional|Job::FloatingObservedCover|Job::FloatingObservedRouteOptions|Job::FloatingDatumDiagnostics){

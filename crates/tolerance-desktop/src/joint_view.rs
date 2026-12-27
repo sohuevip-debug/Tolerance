@@ -64,3 +64,62 @@ pub fn edit(ui:&mut egui::Ui,v:&mut Value,selection:&mut Option<FaceKey>)->bool{
     });
     changed
 }
+
+fn num(v:&Value)->String{v.as_f64().filter(|x|x.is_finite()).map(|x|format!("{x:+.6}")).unwrap_or_else(||"—".into())}
+/// Present actual solver constraint margins; size and projected constraints
+/// remain distinct. A finite recorded fraction is not a production yield.
+pub fn show(ui:&mut egui::Ui,v:&Value,selection:&mut Option<FaceKey>)->bool{
+    let old=selection.clone();let analysis=&v["analysis"];
+    ui.heading("Mixed ideal-mate model");
+    ui.small(v["limitations"].as_str().unwrap_or("First-order reviewed model; no physical collision or release claim."));
+    let mobility=&v["constraint_system"]["mobility"];
+    ui.label(format!("Constraint rank: {} · Remaining infinitesimal DOF: {}",mobility["independent_constraint_rank"],mobility["remaining_infinitesimal_dof"]));
+    ui.label(format!("Projection equation residual: {}",v["projection_equation_residual"]));
+    ui.collapsing("Planar target and diameter bindings",|ui|{
+        for d in v["planar_bindings"].as_array().into_iter().flatten().take(64){
+            ui.label(format!("{} · {}",d["functional_id"],d["id"]));review::face(ui,&d["a"],selection);review::face(ui,&d["b"],selection);
+        }
+        for d in v["diameter_bindings"].as_array().into_iter().flatten().take(64){
+            ui.label(format!("{} · nominal {} mm · bounds {}",d["id"],num(&d["nominal_diameter_mm"]),d["limits_mm"]));review::face(ui,&d["face"],selection);
+        }
+    });
+    ui.collapsing("Finite fit stations / exact faces",|ui|{
+        for d in v["fit_bindings"].as_array().into_iter().flatten().take(16){
+            ui.label(format!("{} · {}",d["id"],d["constraint_prefix"]));review::face(ui,&d["finite_fit"]["hole"],selection);review::face(ui,&d["finite_fit"]["shaft"],selection);
+            ui.small(format!("Projected span stations mm: {} · minimum projected radial clearance: {} mm",d["projected_overlap_stations_mm"],num(&d["minimum_projected_radial_clearance_mm"])));
+        }
+    });
+    ui.heading("Worst-case constraints");
+    egui::Grid::new("joint_constraint_results").striped(true).show(ui,|ui|{
+        for h in ["Constraint","Margin mm","Model decision"]{ui.strong(h);}ui.end_row();
+        for row in analysis["constraints"].as_array().into_iter().flatten().take(256){
+            ui.label(row["id"].as_str().unwrap_or("?"));ui.label(num(&row["worst_margin_mm"]));
+            match row["worst_case_certified_in_linear_model"].as_bool(){
+                Some(true)=>{ui.colored_label(Color32::LIGHT_BLUE,"Certified in linear model");}
+                Some(false)=>{ui.colored_label(Color32::YELLOW,"Not certified");}
+                None=>{ui.label("Unknown");}
+            }ui.end_row();
+        }
+    });
+    if let Some(q)=analysis["quality"].as_object(){
+        ui.heading("Conditional process evidence");
+        ui.small(q.get("source").and_then(Value::as_str).unwrap_or("Unknown source"));
+        ui.label(format!("Records: {} · in box: {} · out of box: {}",analysis["quality"]["records"],analysis["quality"]["in_box"],analysis["quality"]["out_of_box"]));
+        ui.label(format!("Accepted / rejected in box: {} / {}",analysis["quality"]["accepted_in_box"],analysis["quality"]["rejected_in_box"]));
+        ui.label(format!("Conditional fraction: {} · all-record bounds: {}",analysis["quality"]["conditional_pass_fraction"],analysis["quality"]["all_records_pass_fraction_bounds"]));
+        ui.small("Finite records and explicit model only. Out-of-box records remain unknown; no production population guarantee.");
+    }else{ui.small("No supplied process evidence; quality fraction unavailable.");}
+    if let Some(o)=analysis.get("optimization").filter(|x|x.is_object()){
+        ui.heading("Mixed allocation proposal (not applied)");
+        ui.small(o["status"].as_str().unwrap_or("Requires engineering review"));
+        egui::Grid::new("joint_allocations").striped(true).show(ui,|ui|{
+            for h in ["Variable","Unit","Proposed half-width","Source"]{ui.strong(h);}ui.end_row();
+            for a in o["allocation"]["allocations"].as_array().into_iter().flatten().take(128){
+                ui.label(a["variable_id"].as_str().unwrap_or("?"));ui.label(a["unit"].as_str().unwrap_or("?"));ui.label(num(&a["half_width"]));ui.label(a["source"].as_str().unwrap_or(""));ui.end_row();
+            }
+        });
+        ui.label(format!("Surrogate cost: {} · numerical relative gap: {}",num(&o["allocation"]["surrogate_cost"]),num(&o["allocation"]["relative_optimality_gap"])));
+        for c in o["final_constraints"].as_array().into_iter().flatten().take(256){ui.label(format!("{} · proposed margin {} mm",c["id"],num(&c["worst_margin_mm"])));}
+    }
+    *selection!=old
+}
