@@ -272,3 +272,5 @@ pub mod parametric_sensitivity;
 pub mod parametric_quality;
 
 pub mod parametric_semantic;
+
+pub mod parametric_model_draft;
