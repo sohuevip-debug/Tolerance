@@ -72,3 +72,121 @@ pub fn attach_spatial(project:&Project,draft:&SpatialDraft,confirmed:bool,dir:&P
     if result.is_err(){for name in ["spatial-request.json","spatial-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
     result
 }
+
+#[derive(Clone,Debug)]
+pub struct JointDraft{pub spatial:Snapshot,pub radial_cases:Vec<CaseSource>,pub base:Value,pub edited:Value,pub radial_reference:Vec<Value>}
+#[derive(Clone)]
+struct Size{face:FaceKey,nominal:f64,bounds:[f64;2],origin:Value}
+fn size(a:&radial_draft::SizeApproval)->Result<Size,String>{
+    let d=a.nominal_diameter_mm;let bounds=[a.lower_deviation_mm,a.upper_deviation_mm];
+    if !a.confirmed||!d.is_finite()||d<=0.||!bounds.iter().all(|x|x.is_finite())||bounds[0]>bounds[1]||
+        !(d+bounds[0]).is_finite()||!(d+bounds[1]).is_finite()||d+bounds[0]<=0.{return Err("invalid reviewed diameter".into())}
+    Ok(Size{face:a.face.clone(),nominal:d,bounds,origin:serde_json::to_value(&a.origin).map_err(|e|e.to_string())?})
+}
+/// Join finite planar measurement witnesses and existing coherent mate-channel
+/// basis with reviewed cylindrical sizes. The size-only coordinates are a
+/// candidate box basis, not independent manufactured distributions.
+pub fn joint_draft(project:&Project,ids:&[PathBuf])->Result<JointDraft,String>{
+    if ids.is_empty()||ids.len()>16||ids.iter().collect::<BTreeSet<_>>().len()!=ids.len(){return Err("select 1–16 distinct calculated radial cases".into())}
+    let spatial=latest(project,Job::DraftSpatial)?;
+    let key=project.document_key.as_ref().ok_or("load geometry")?;
+    let t=&spatial.payload["mate_sdt_template"];
+    let mobility=t["mobility"].clone();let _:MobilityScenario=serde_json::from_value(mobility.clone()).map_err(|e|e.to_string())?;
+    if mobility["document_key"].as_str()!=Some(key.as_str()){return Err("spatial draft revision mismatch".into())}
+    let mut inputs=t["inputs"].as_array().ok_or("missing spatial coordinate basis")?.clone();
+    let mut planar=t["measurements"].as_array().ok_or("missing finite planar witnesses")?.clone();
+    let rotation=t["max_linear_rotation_rad"].as_f64().filter(|x|x.is_finite()&&*x>0.&&*x<=0.05).ok_or("invalid reviewed rotation domain")?;
+    if inputs.is_empty()||planar.is_empty()||planar.len().saturating_add(ids.len()*4)>64{return Err("joint projection probe budget exceeded".into())}
+    for m in &mut planar{m["confirmed"]=json!(false);}
+    let mut sizes=Vec::<Size>::new();let mut by_face=BTreeMap::<FaceKey,usize>::new();
+    let mut pairs=BTreeSet::new();let mut fits=Vec::new();let mut cases=Vec::new();let mut reference=Vec::new();
+    for (i,id) in ids.iter().enumerate(){
+        let activated=casebook::activate(project,id)?;let c=activated.case;
+        if c.job!=Job::ApprovedRadial{return Err("select radial size cases only".into())}
+        let r=activated.report.ok_or("calculate selected radial case first")?;
+        let path=c.inputs.get(5).ok_or("missing radial approval")?;
+        let a:radial_draft::Approval=read_json(&path.path,MAX_JSON)?;
+        if stamp(&path.path)?!=*path||a.document_key!=*key||!a.confirmed_fit||!pairs.insert((a.hole.face.clone(),a.shaft.face.clone())){
+            return Err("radial approval changed or duplicate fit pair".into())
+        }
+        for (role,approved) in [("hole",&a.hole),("shaft",&a.shaft)]{
+            let s=size(approved)?;
+            if r.payload["fit"][role]!=json!(s.face)||r.payload[format!("{role}_diameter_deviation_mm").as_str()]!=json!(s.bounds)||
+                r.payload[format!("{role}_origin").as_str()]!=s.origin{return Err("radial result trace differs from reviewed size".into())}
+            if let Some(&k)=by_face.get(&s.face){
+                let v=&sizes[k];if v.nominal!=s.nominal||v.bounds!=s.bounds||v.origin!=s.origin{return Err("conflicting reviewed sizes on identical exact cylinder face".into())}
+            }else{by_face.insert(s.face.clone(),sizes.len());sizes.push(s);}
+        }
+        let id=format!("joint-fit-{:02}",i+1);
+        fits.push(json!({"id":id,"hole":a.hole.face,"shaft":a.shaft.face,"confirmed":false,"source":"",
+            "minimum_projected_radial_clearance_mm":null,"maximum_axis_position_diameter_mm":null}));
+        reference.push(json!({"id":id,"case":c.label,"reviewed_size_only_limits_mm":a.radial_limits_mm,
+            "size_only_interval_mm":r.payload["worst_radial_interval_mm"],"note":"Size-only clearance limits do not establish projected clearance or GD&T."}));
+        cases.push(case_source(&c,&r)?);
+    }
+    let offset=inputs.len();if offset+sizes.len()>128||sizes.len()>64{return Err("joint input or diameter budget exceeded".into())}
+    let mut diameters=Vec::new();
+    for (i,s) in sizes.iter().enumerate(){
+        inputs.push(json!({"variable":{"id":format!("diameter-{:03}",i+1),"unit":"mm","source":"","lower":s.bounds[0],"upper":s.bounds[1]},"channels":[]}));
+        let mut coefficients=vec![0.;offset+sizes.len()];coefficients[offset+i]=1.;
+        diameters.push(json!({"face":s.face,"confirmed":false,"source":"","diameter_limits_mm":[s.nominal+s.bounds[0],s.nominal+s.bounds[1]],"coefficients_mm_per_unit":coefficients}));
+    }
+    let base=json!({"mobility":mobility,"reviewer":"","source":"","unassigned_rows_are_ideal":false,
+        "inputs":inputs,"planar_measurements":planar,"diameters":diameters,"fits":fits,"max_linear_rotation_rad":rotation,"process":null});
+    Ok(JointDraft{spatial:snapshot(spatial)?,radial_cases:cases,edited:base.clone(),base,radial_reference:reference})
+}
+/// Keep geometric anchors, exact feature IDs, mobility row bindings and units
+/// locked. Only explicit engineering fields (including diameter coefficients)
+/// may change. Additional process data is a separate reviewed workflow.
+fn locked(mut v:Value)->Value{
+    if let Some(o)=v.as_object_mut(){for key in ["reviewer","source","unassigned_rows_are_ideal"]{o.remove(key);}}
+    if let Some(rows)=v["inputs"].as_array_mut(){for r in rows{if let Some(o)=r["variable"].as_object_mut(){for k in ["source","lower","upper"]{o.remove(k);}}}}
+    for (section,fields) in [
+        ("planar_measurements",&["confirmed","limits_mm"][..]),
+        ("diameters",&["confirmed","source","coefficients_mm_per_unit"][..]),
+        ("fits",&["confirmed","source","minimum_projected_radial_clearance_mm","maximum_axis_position_diameter_mm"][..]),
+    ]{
+        if let Some(rows)=v[section].as_array_mut(){for r in rows{if let Some(o)=r.as_object_mut(){for k in fields{o.remove(*k);}}}}
+    }
+    v
+}
+fn pair(a:[f64;2])->bool{a[0].is_finite()&&a[1].is_finite()&&a[0]<=a[1]}
+pub fn joint_ready(d:&JointDraft)->Result<(),String>{
+    if locked(d.base.clone())!=locked(d.edited.clone()){return Err("geometry, channels, units, size limits or mobility changed; rebuild draft".into())}
+    let s:tolerance_assembly::joint_fit::Scenario=serde_json::from_value(d.edited.clone()).map_err(|e|format!("Incomplete joint request: {e}"))?;
+    if s.reviewer.trim().is_empty()||s.source.trim().is_empty()||!s.unassigned_rows_are_ideal{return Err("enter reviewer, model evidence and confirm ideal unassigned rows".into())}
+    for i in &s.inputs{
+        let v=&i.variable;
+        if v.source.trim().is_empty()||!pair([v.lower,v.upper]){return Err(format!("{}: enter sourced variable bounds",v.id))}
+    }
+    for q in &s.planar_measurements{if !q.confirmed||!q.limits_mm.is_some_and(pair){return Err(format!("{}: confirm planar target and limits",q.id))}}
+    for d in &s.diameters{
+        if !d.confirmed||d.source.trim().is_empty()||d.coefficients_mm_per_unit.len()!=s.inputs.len()||
+            d.coefficients_mm_per_unit.iter().any(|x|!x.is_finite())||d.coefficients_mm_per_unit.iter().all(|x|*x==0.){
+            return Err("confirm sourced diameter model with explicit nonzero coefficient".into())
+        }
+    }
+    for f in &s.fits{
+        if !f.confirmed||f.source.trim().is_empty()||!f.minimum_projected_radial_clearance_mm.is_finite()||
+            f.maximum_axis_position_diameter_mm.is_some_and(|x|!x.is_finite()||x<0.){return Err(format!("{}: enter projected clearance requirement and confirm",f.id))}
+    }
+    Ok(())
+}
+pub fn attach_joint(project:&Project,d:&JointDraft,confirmed:bool,dir:&Path)->Result<Attachment,String>{
+    if !confirmed{return Err("explicit mixed model confirmation required".into())}joint_ready(d)?;
+    let ids=d.radial_cases.iter().map(|c|c.directory.clone()).collect::<Vec<_>>();
+    let current=joint_draft(project,&ids)?;
+    if current.spatial!=d.spatial||current.radial_cases!=d.radial_cases||current.base!=d.base{return Err("mixed model sources changed; rebuild draft".into())}
+    fs::create_dir(dir).map_err(|e|e.to_string())?;
+    let result=(||{
+        let root=fs::canonicalize(dir).map_err(|e|e.to_string())?;let path=root.join("joint-scenario.json");
+        write_json(&path,&d.edited)?;let scenario=stamp(&path)?;
+        write_json(&root.join("joint-source.json"),&json!({"status":"reviewed_joint_request_not_calculated",
+            "spatial":current.spatial,"radial_cases":current.radial_cases,"size_only_reference":current.radial_reference,"scenario":scenario}))?;
+        let again=joint_draft(project,&ids)?;
+        if again.spatial!=d.spatial||again.radial_cases!=d.radial_cases||again.base!=d.base||stamp(&path)?!=scenario{return Err("joint source changed during export".into())}
+        Ok(Attachment{paths:vec![path],directory:root})
+    })();
+    if result.is_err(){for name in ["joint-scenario.json","joint-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
+    result
+}
