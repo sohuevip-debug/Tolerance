@@ -1,21 +1,24 @@
 //! Goal-oriented orchestration of existing CLI jobs. No geometry, solver or AI implementation lives here.
 use crate::{Job,Project,Report,run,stamp};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Goal { Axial, Radial, Spatial, Parametric, Floating }
+pub enum Goal { Unified, Axial, Radial, Spatial, Parametric, Floating }
 impl Goal {
-    pub const ALL:[Self;5]=[Self::Axial,Self::Radial,Self::Spatial,Self::Parametric,Self::Floating];
+    pub const ALL:[Self;6]=[Self::Unified,Self::Axial,Self::Radial,Self::Spatial,Self::Parametric,Self::Floating];
     pub fn label(self)->&'static str { match self {
-        Self::Axial=>"Axial dimension chain",Self::Radial=>"Radial fit / clearance",
+        Self::Unified=>"Automatic model discovery",Self::Axial=>"Axial dimension chain",Self::Radial=>"Radial fit / clearance",
         Self::Spatial=>"Spatial assembly",Self::Parametric=>"Parametric / GD&T workflow",
         Self::Floating=>"Floating assembly",
     }}
     pub fn jobs(self,phase:Phase)->&'static [Job] {
         use Job::*;
         match (self,phase) {
+            (Self::Unified,Phase::Discovery)=>&[Inspect,Contacts,Fits],
             (Self::Axial,Phase::Discovery)=>&[Inspect,Contacts],
             (Self::Radial,Phase::Discovery)=>&[Inspect,Fits],
             (Self::Spatial|Self::Floating,Phase::Discovery)=>&[Inspect,Contacts,Fits],
             (Self::Parametric,Phase::Discovery)=>&[Inspect],
+            (Self::Unified,Phase::Draft)=>&[AutoModel],
+            (Self::Unified,Phase::Analysis|Phase::Optimization)=>&[],
             (Self::Axial,Phase::Draft)=>&[DraftAxial],
             (Self::Radial,Phase::Draft)=>&[DraftRadial],
             (Self::Spatial,Phase::Draft)=>&[DraftSpatial],
@@ -50,7 +53,7 @@ pub fn missing(project:&Project,goal:Goal,phase:Phase)->Vec<String> {
     if project.document_key.is_none(){gaps.push("Load verified geometry".into());}
     if project.cli.as_os_str().is_empty(){gaps.push("Configure Tolerance CLI".into());}
     let jobs=goal.jobs(phase);
-    if jobs.is_empty(){gaps.push("No unreviewed draft route for this goal; supply a reviewed scenario".into());}
+    if jobs.is_empty(){gaps.push("No route for this goal and phase; select a specific engineering target or reviewed scenario".into());}
     for &job in jobs {
         let args=project.jobs.get(&job);
         for (i,role) in job.roles().iter().enumerate(){

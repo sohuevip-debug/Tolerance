@@ -19,12 +19,19 @@ use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{D
 use tolerance_workbench::{self as wb,Geometry,GeometryFiles,Job,Project,Report};
 use tolerance_drafton_bridge::exchange::{FaceKey,AnalyticSurface};
 use viewport::{Preview,View};
+use wb::{catalog::Family,guided::{Goal,Phase}};
+#[derive(Clone,Copy,PartialEq,Eq)]
+enum Page { Model, Target, Analyze, Optimize, Report }
+impl Page{
+    const ALL:[Self;5]=[Self::Model,Self::Target,Self::Analyze,Self::Optimize,Self::Report];
+    fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
+}
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
-    selected:Option<FaceKey>,job:Job,worker:Option<Receiver<Result<Finished,String>>>,
+    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
@@ -32,7 +39,7 @@ struct Workbench{
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
-    job:Job::Inspect,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
+    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
     report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
@@ -67,7 +74,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
 }
 impl Workbench{
     fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
-    fn invalidate_report(&mut self){self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn invalidate_report(&mut self){self.acknowledged=false;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
@@ -85,7 +92,7 @@ impl Workbench{
         self.worker=Some(rx);self.status="Working in background…".into();
     }
     fn load(&mut self,ctx:&egui::Context){
-        let p=self.project.clone();self.report_current=false;self.native_current=false;self.native_pair=None;
+        let p=self.project.clone();self.acknowledged=false;self.report_current=false;self.native_current=false;self.native_pair=None;
         self.start(ctx,move||{let g=wb::load_geometry(&p.geometry)?;let current=p.report_current().unwrap_or(false);let native=p.native_check_current().unwrap_or(false);Ok(Finished::Geometry(g,current,native))});
     }
     fn poll(&mut self,ctx:&egui::Context){
@@ -103,15 +110,25 @@ impl Workbench{
                 self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.project.native_origin=Some(origin);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
                 self.status=format!("Drafton export loaded: {} analytic and {} reviewed parametric faces",g.scene.faces.len(),g.parametric_patches.len());self.geometry=Some(g);self.selected=None;
             }
+            Ok(Finished::Guided(reports))=>{
+                let count=reports.len();for r in reports{self.project.record_report(r);}
+                self.status=format!("{count} workflow stages completed; inspect evidence and limitations.");
+                self.finish_report();
+            }
             Ok(Finished::Report(r))=>{
                 self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.record_report(r);
-                if self.project.native_check.as_ref().is_some_and(|c|c.scope!=wb::NativeScope::Nominal){self.native_current=false;self.native_pair=None;}self.show_native=false;
-                self.report_current=true;self.refresh_pose_preview();self.report_item=0;self.report_section=0;self.network_state=network::State::default();self.editor.clear();self.editor_title.clear();self.show_report=true;
+                self.finish_report();
             }
             Ok(Finished::Native(c))=>{self.status=format!("Native check: {}",c.summary.status);self.project.native_check=Some(c);self.native_current=true;self.native_pair=None;self.native_index=0;self.show_native=true;self.show_report=false;},
             Ok(Finished::Selection(d))=>{self.status=if d.path.is_some(){"Nominal dimension and candidate path created; not approved.".into()}else{format!("Nominal annotation only: {}",d.path_error.as_deref().unwrap_or("no path"))};self.dimension=Some(d);self.show_report=false;}
             Err(e)=>{self.status=e;self.report_current=false;self.native_current=false;self.native_pair=None;}
         }
+    }
+    fn finish_report(&mut self){
+        if self.project.native_check.as_ref().is_some_and(|c|c.scope!=wb::NativeScope::Nominal){self.native_current=false;self.native_pair=None;}
+        self.show_native=false;self.report_current=self.project.report.is_some();self.refresh_pose_preview();
+        self.report_item=0;self.report_section=0;self.network_state=network::State::default();
+        self.editor.clear();self.editor_title.clear();self.show_report=true;self.page=Page::Report;
     }
     fn save_project(&mut self,as_new:bool){
         let path=if !as_new{self.path.clone()}else{None}.or_else(||rfd::FileDialog::new().add_filter("Tolerance project",&["json"]).set_file_name("project.tolerance.json").save_file());
@@ -193,7 +210,7 @@ impl Workbench{
             if let Some(path)=&d.path{ui.label(format!("{} nominal chain edges",path.edges.len()));}else{ui.small(d.path_error.as_deref().unwrap_or("No path"));}
             if ui.button("Export target JSON").clicked(){match serde_json::to_value(&d.target).map_err(|e|e.to_string()).and_then(|v|save_json("target.json",&v)){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
             if ui.button("Save AI axial request").clicked(){match save_json("selected-target-request.json",&d.draft_request){
-                Ok(Some(p))=>{self.job=Job::DraftAxial;self.project.args_mut(self.job)[0]=p;self.status="Selected target request attached. Choose model, catalog and context.".into();self.project.report=None;self.report_current=false;},
+                Ok(Some(p))=>{self.job=Job::DraftAxial;self.goal=Goal::Axial;self.phase=Phase::Draft;self.page=Page::Analyze;self.family=self.job.family();self.acknowledged=false;self.project.args_mut(self.job)[0]=p;self.status="Selected target request attached. Choose model, catalog and context.".into();self.project.report=None;self.report_current=false;},
                 Ok(None)=>{},Err(e)=>self.status=e}}
         }
         if let Some(key)=&self.project.document_key{
@@ -206,14 +223,14 @@ impl Workbench{
                     "radial":{"document_key":key,"max_targets":50},"explicit_targets":targets});
                 self.editor=serde_json::to_string_pretty(&request).unwrap_or_default();self.editor_title="auto-model-request.json".into();
                 match save_json("auto-model-request.json",&request){
-                    Ok(Some(p))=>{self.job=Job::AutoModel;self.project.args_mut(self.job)[0]=p;self.status="AI request attached (search budgets only). Review JSON and attach ranked model and catalogs.".into();self.project.report=None;self.report_current=false;},
+                    Ok(Some(p))=>{self.job=Job::AutoModel;self.goal=Goal::Unified;self.phase=Phase::Draft;self.page=Page::Analyze;self.family=self.job.family();self.acknowledged=false;self.project.args_mut(self.job)[0]=p;self.status="AI request attached (search budgets only). Review JSON and attach ranked model and catalogs.".into();self.project.report=None;self.report_current=false;},
                     Ok(None)=>{},Err(e)=>self.status=e
                 }
             }
             ui.small("Unified request defaults are editable search bounds, not tolerance requirements.");
         }
     }
-    fn inspector(&mut self,ui:&mut egui::Ui){
+    fn model_controls(&mut self,ui:&mut egui::Ui){
         ui.heading("Geometry");
         if field(ui,"Exact exchange",&mut self.project.geometry.exchange,true){self.clear_geometry()}
         if field(ui,"Planar trim",&mut self.project.geometry.planes,true){self.clear_geometry()}
@@ -229,6 +246,7 @@ impl Workbench{
         ui.label("Document revision key");ui.text_edit_singleline(&mut self.revision);
         if ui.button("Import STEP via Drafton").clicked(){let ctx=ui.ctx().clone();self.begin_import(&ctx)}
         ui.separator();
+        ui.collapsing("Native solid interference",|ui|{
         ui.heading("Native solid interference");
         if let Some(origin)=&self.project.native_origin{ui.small(format!("Traced source: {}",origin.source_step.path.display()));}
         else{ui.small("Import STEP through Drafton here to bind source bytes. Attached exchange files alone are insufficient.");}
@@ -249,19 +267,77 @@ impl Workbench{
         }
         if self.project.native_check.is_some()&&ui.button("Open native evidence").clicked(){self.show_native=true;self.show_report=false;}
         ui.separator();
-        self.target_tools(ui);
-        ui.separator();
-        ui.heading("Analysis");
-        egui::ComboBox::from_id_salt("analysis_job").selected_text(self.job.label()).show_ui(ui,|ui|{
-            for j in Job::ALL{ui.selectable_value(&mut self.job,j,j.label());}
+        });
+    }
+    fn goal_picker(&mut self,ui:&mut egui::Ui){
+        let previous=self.goal;
+        egui::ComboBox::from_id_salt("guided_goal").selected_text(self.goal.label()).show_ui(ui,|ui|{
+            for goal in Goal::ALL{ui.selectable_value(&mut self.goal,goal,goal.label());}
+        });
+        if previous!=self.goal{self.acknowledged=false;}
+    }
+    fn guided_controls(&mut self,ui:&mut egui::Ui,optimization:bool){
+        self.goal_picker(ui);
+        let phase=if optimization{Phase::Optimization}else{
+            let previous=self.phase;
+            ui.horizontal_wrapped(|ui|{for p in Phase::ANALYSIS{ui.selectable_value(&mut self.phase,p,p.label());}});
+            if previous!=self.phase{self.acknowledged=false;}
+            self.phase
+        };
+        let jobs=self.goal.jobs(phase);
+        if jobs.is_empty(){ui.label("Choose a specific reviewed engineering target for this phase.");return}
+        let mut changed=false;
+        for &job in jobs{
+            ui.label(job.label());
+            for (role,path) in job.roles().iter().zip(self.project.args_mut(job)){changed|=field(ui,role,path,true);}
+        }
+        if changed{self.invalidate_report();}
+        let gaps=wb::guided::missing(&self.project,self.goal,phase);
+        if !gaps.is_empty(){ui.colored_label(Color32::YELLOW,"Required inputs");for gap in &gaps{ui.small(gap);}}
+        if phase.requires_confirmation(){
+            ui.checkbox(&mut self.acknowledged,"I have reviewed the attached scenario and sources for calculation.");
+            ui.small("This does not approve tolerances or certify the assembly.");
+        }else{ui.small("Nominal evidence / candidate only; no inferred tolerance is approved.");}
+        let ready=self.geometry.is_some()&&gaps.is_empty()&&(!phase.requires_confirmation()||self.acknowledged);
+        if ui.add_enabled(ready,egui::Button::new(if optimization{"Calculate optimization proposal"}else{"Run selected analysis stage"})).clicked(){
+            let p=self.project.clone();let goal=self.goal;let ack=self.acknowledged;let ctx=ui.ctx().clone();
+            self.acknowledged=false;self.report_current=false;
+            self.start(&ctx,move||wb::guided::run_guided(&p,goal,phase,ack).map(Finished::Guided));
+        }
+    }
+    fn expert_controls(&mut self,ui:&mut egui::Ui){
+        let old=self.family;
+        egui::ComboBox::from_id_salt("expert_family").selected_text(self.family.label()).show_ui(ui,|ui|{
+            for f in Family::ALL{ui.selectable_value(&mut self.family,f,f.label());}
+        });
+        if old!=self.family||self.job.family()!=self.family{if let Some(j)=self.family.jobs().next(){self.job=j;}}
+        egui::ComboBox::from_id_salt("expert_job").selected_text(self.job.label()).show_ui(ui,|ui|{
+            for j in self.family.jobs(){ui.selectable_value(&mut self.job,j,j.label());}
         });
         let mut changed=false;
         for (role,path) in self.job.roles().iter().zip(self.project.args_mut(self.job)){changed|=field(ui,role,path,true);}
         if changed{self.invalidate_report();}
-        if ui.add_enabled(self.geometry.is_some(),egui::Button::new("Run analysis")).clicked(){
+        if ui.add_enabled(self.geometry.is_some(),egui::Button::new("Run expert task")).clicked(){
             let p=self.project.clone();let j=self.job;let ctx=ui.ctx().clone();
-            self.report_current=false;self.start(&ctx,move||wb::run(&p,j).map(Finished::Report));
+            self.report_current=false;self.acknowledged=false;self.start(&ctx,move||wb::run(&p,j).map(Finished::Report));
         }
+    }
+    fn inspector(&mut self,ui:&mut egui::Ui){
+        ui.heading(self.page.label());
+        match self.page{
+            Page::Model=>self.model_controls(ui),
+            Page::Target=>{self.goal_picker(ui);self.target_tools(ui);},
+            Page::Analyze=>self.guided_controls(ui,false),
+            Page::Optimize=>self.guided_controls(ui,true),
+            Page::Report=>{
+                if self.report_current{ui.label("Current calculation evidence available.");}else{ui.label("No current calculation evidence.");}
+                ui.small("Review source, limitations and approval state in the report view.");
+                if ui.button("Show report").clicked(){self.show_report=true;self.show_native=false;}
+            }
+        }
+        ui.separator();
+        ui.checkbox(&mut self.expert,"Expert tools");
+        if self.expert{self.expert_controls(ui);}
         ui.separator();
         if let (Some(g),Some(key))=(&self.geometry,&self.selected){
             if let Some(f)=g.scene.faces.iter().find(|f|&f.key==key){
@@ -711,6 +787,16 @@ impl eframe::App for Workbench{
                     ui.text_edit_singleline(&mut self.project.title).on_hover_text("Project title");
                 });
                 if busy{ui.spinner();}
+            });
+            ui.add_enabled_ui(!busy,|ui|{
+                ui.horizontal_wrapped(|ui|{
+                    for page in Page::ALL{
+                        if ui.selectable_label(self.page==page,page.label()).clicked(){
+                            self.page=page;self.acknowledged=false;
+                            self.show_report=page==Page::Report;self.show_native=false;
+                        }
+                    }
+                });
             });
         });
         egui::Panel::bottom("status").resizable(false).show(ui,|ui|{ui.label(&self.status);});
