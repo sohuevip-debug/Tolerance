@@ -310,10 +310,11 @@ pub struct Project{
     pub jobs:BTreeMap<Job,Vec<PathBuf>>,pub report:Option<Report>,
     /// Most recent different-job reports for this geometry revision.
     #[serde(default)]pub report_history:Vec<Report>,
+    #[serde(default)]pub casebook:casebook::CaseBook,
     #[serde(default)]pub native_origin:Option<NativeOrigin>,#[serde(default)]pub native_check:Option<NativeCheck>,
 }
 impl Default for Project{fn default()->Self{Self{schema_version:1,title:"Untitled analysis".into(),geometry:GeometryFiles::default(),document_key:None,
-    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None,report_history:Vec::new(),native_origin:None,native_check:None}}}
+    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None,report_history:Vec::new(),casebook:casebook::CaseBook::default(),native_origin:None,native_check:None}}}
 impl Project{
     pub fn open(path:&Path)->Result<Self,String>{
         let p:Self=read_json(path,MAX_JSON)?;
@@ -324,11 +325,12 @@ impl Project{
         let mut history_jobs=std::collections::BTreeSet::new();
         if p.report_history.iter().any(|r|p.document_key.as_ref()!=Some(&r.document_key)||!history_jobs.insert(r.job)||
             p.report.as_ref().is_some_and(|active|active.job==r.job)){return Err("project history revision or job mismatch".into())}
+        p.casebook.validate()?;
         Ok(p)
     }
     pub fn save(&self,path:&Path)->Result<(),String>{write_json(path,self)}
     pub fn bind(&mut self,g:&Geometry){
-        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None;self.report_history.clear();self.native_origin=None;self.native_check=None}
+        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None;self.report_history.clear();self.casebook.active=None;self.native_origin=None;self.native_check=None}
         self.document_key=Some(g.scene.document_key.clone());self.geometry_stamps=g.stamps.clone();
     }
     pub fn args_mut(&mut self,j:Job)->&mut Vec<PathBuf>{self.jobs.entry(j).or_insert_with(||vec![PathBuf::new();j.roles().len()])}
@@ -718,3 +720,5 @@ pub mod catalog;
 pub mod guided;
 
 pub mod candidate_review;
+
+pub mod casebook;
