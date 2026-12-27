@@ -807,3 +807,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Conditional joint tolerance allocation Pareto screen (development only)
 - `--floating-joint-allocation trim.json cylinders.json request.json`: 2–4 manufacturing axes, 1–12 reviewed option boxes, named baseline, documented route-specific manufacturing envelopes and comparable recurring started-unit costs, optional cost ceiling. Eligibility requires a sufficient fixed-adjustable uncontracted whole-box proof, containment of the supplied process envelope and cost gate. Pareto minimizes supplied cost and prefers coordinatewise interval inclusion (no sum of mixed units). Unknown alternatives are listed, not dominated. No inferred process capability, yield, unique optimum or automated release. No tests.
+
+### Joint projection and allocation workbench (development only)
+- Add 72nd and 73rd jobs, render joint-axis ordering, per-cell existence and uncontracted sufficient fixed-adjustable proof, and per-option route/cost/process evidence, containment, proof and Pareto status. Existing nominal face highlighting and stamped engineering summary retained. No physical pose preview or release. No tests.

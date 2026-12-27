@@ -12,7 +12,9 @@ fn search(ui:&mut egui::Ui,v:&Value){
 }
 fn case(ui:&mut egui::Ui,t:&Value){
     ui.label(format!("{} · {}",text(&t["id"]),text(&t["status"])));
-    if t["manufacturing_slice"].is_null(){
+    if t["manufacturing_box"].as_array().is_some_and(|a|!a.is_empty()){
+        ui.label(format!("Fixed anchor offsets: {} · free manufacturing box {}",text(&t["values"]),text(&t["manufacturing_box"])));
+    }else if t["manufacturing_slice"].is_null(){
         ui.label(format!("Signed manufacturing offsets: {}",text(&t["values"])));
     }else{
         ui.label(format!("Fixed anchor offsets: {} · free {} in {}",text(&t["values"]),text(&t["manufacturing_slice"]["variable_id"]),text(&t["manufacturing_slice"]["interval"])));
@@ -23,6 +25,12 @@ fn case(ui:&mut egui::Ui,t:&Value){
         ui.collapsing("Necessary profile node search (not a whole-field witness)",|ui|search(ui,&t["necessary_profile_search"]));
     }
     ui.collapsing("Base assembly / datum feasibility diagnosis",|ui|search(ui,&t["base_search"]));
+    let cert=&t["fixed_adjustable_box_certificate"];
+    if !cert.is_null(){
+        ui.label(format!("Fixed-adjustable sufficient full-box enclosure: {}",text(&cert["fully_enclosed"])));
+        ui.label(format!("Rows not enclosed {} · required boundaries {} · selected acceptance {}",text(&cert["noncontained_row_indices"]),text(&cert["required_boundaries_enclosed"]),text(&cert["selected_acceptance_enclosed"])));
+        ui.small("False means insufficient enclosure proof, not infeasible or physically unseated.");
+    }
     let w=&t["witness"];
     if !w.is_null(){
         ui.colored_label(Color32::YELLOW,"Numerical first-order witness only — not a finite pose or physical fixture.");
@@ -176,6 +184,33 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
         }
         if !item["result"].is_null(){
             ui.label(format!("Slice {} · {} · witnessed point {}",text(&item["interval"]),text(&item["status"]),text(&item["witnessed_variable_value"])));
+            case(ui,&item["result"]);
+        }
+    }else if job==Job::FloatingJointProjection{
+        let d=&report["joint_projection"];
+        ui.heading("Joint manufacturing-domain projection");
+        ui.label(format!("Anchor {} · {} · {}",text(&d["anchor_case_id"]),text(&d["anchor_status"]),text(&d["status"])));
+        for a in d["axes"].as_array().into_iter().flatten(){
+            ui.label(format!("{} ({}) · edges {} · {}",text(&a["variable_id"]),text(&a["unit"]),text(&a["partition_edges"]),text(&a["evidence"])));
+        }
+        ui.label(format!("Possible outer cells {} · proven empty {} · sufficient fixed-adjustable cells {}",text(&d["possible_outer_cell_ids"]),text(&d["proven_empty_cell_ids"]),text(&d["fixed_adjustable_sufficient_cell_ids"])));
+        ui.small("Cells preserve joint coordinate order. Non-excluded cells are necessary outer bounds; fully enclosed fixed-adjustable cells provide a sufficient numerical model proof only.");
+        if !item["result"].is_null(){
+            ui.label(format!("Cell {} · bounds {} · {} · joint witness {}",text(&item["id"]),text(&item["intervals"]),text(&item["status"]),text(&item["joint_witness"])));
+            case(ui,&item["result"]);
+        }
+    }else if job==Job::FloatingJointAllocation{
+        let d=&report["joint_allocation"];
+        ui.heading("Conditional joint tolerance allocation");
+        ui.label(format!("Baseline {} · {} · Pareto {} · unresolved {}",text(&d["baseline_option_id"]),text(&d["status"]),text(&d["pareto_option_ids"]),text(&d["unresolved_option_ids"])));
+        ui.label(format!("Comparable cost scope {} · ceiling {} {}",text(&d["comparable_cost_scope"]),text(&d["maximum_recurring_cost_per_started_unit"]),text(&d["cost_unit"])));
+        ui.label(format!("Manufacturing axis order {}",text(&d["axes"])));
+        ui.small("Pareto compares only proven-eligible reviewed options by cost and interval containment. No automatic tolerance release or global optimality.");
+        if !item["result"].is_null(){
+            ui.label(format!("Option {} · route {} · {}",text(&item["id"]),text(&item["process_route_id"]),text(&item["screening_status"])));
+            ui.label(format!("Proposed box {} · reviewed process envelope {} · missing containment axes {}",text(&item["proposed_intervals"]),text(&item["reviewed_process_envelope"]),text(&item["capability_not_contained_axis_indices"])));
+            ui.label(format!("Cost {} {} · ceiling met {} · robust proof {} · dominated by {}",text(&item["recurring_cost_per_started_unit"]),text(&d["cost_unit"]),text(&item["within_cost_ceiling"]),text(&item["fixed_adjustable_full_box_proof"]),text(&item["dominated_by_option_ids"])));
+            ui.label(format!("Envelope evidence {} · cost evidence {}",text(&item["process_envelope_source"]),text(&item["cost_source"])));
             case(ui,&item["result"]);
         }
     }else if job==Job::FloatingDatumDiagnostics{
