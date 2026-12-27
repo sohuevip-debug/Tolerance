@@ -732,3 +732,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Fixed-specification GD&T process route options (development only)
 - `--parametric-gdt-process-options cylinders.json request.json`: compare disjoint route-specific explicit cases under one reviewed manufacturing-effect model, with independent starts, fixed dimensions/GD&T and optional existing pattern evaluation. Account for unrepresented records as unknown, numerical floating failure as uncertain, per-target and joint bounds, reviewed costs/lot setup, Pareto options and qualified objective candidate. No assumed geometric rescaling, route causality or physical yield; no DFM duplication, no compile/tests.
+
+### Process-level GD&T observation acquisition plan (development only)
+- `--parametric-gdt-process-plan request.json`: reuse existing catalog validation, joint process record generator and signed offset scaling for explicit selected configurations; retain source record indices and outside-domain unknowns; produce exact case vectors, locator/zone acquisition requirements and blank-reviewer evaluation template. No automatic geometry/size observation, allocation claim, nonlinear solve, approval or compile/tests.

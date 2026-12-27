@@ -72,6 +72,25 @@ pub(crate) fn dominates(a:&Alternative,b:&Alternative)->bool{
         a.unknown_fraction<b.unknown_fraction||a.targets.iter().zip(&b.targets).any(|(x,y)|x.resolved_pass>y.resolved_pass);
     no_worse&&strict
 }
+/// Validate one ordered process catalog without enumerating its Cartesian product.
+pub(crate) fn validate_catalog(c:&Catalog,variable_id:&str)->Result<(),String>{
+        if c.variable_id!=variable_id||c.levels.is_empty()||c.levels.len()>32{return Err("allocation catalog order or size mismatch".into())}
+        let mut ids=BTreeSet::new();let mut baseline=0;
+        for l in &c.levels{
+            if l.id.trim().is_empty()||!ids.insert(&l.id)||l.engineering_evidence.trim().is_empty()||
+                !l.offset_scale.is_finite()||l.offset_scale<=0.0||l.offset_scale>100.0||
+                !l.cost_per_unit.is_finite()||l.cost_per_unit<0.0||l.cost_per_unit>1e12{
+                return Err("invalid allocation level or missing cost/process evidence".into())
+            }
+            baseline+=(l.offset_scale==1.0) as usize;
+        }
+        if baseline!=1{return Err("each variable requires exactly one baseline scale=1 level".into())}
+    Ok(())
+}
+/// Same signed offset scaling used in allocation and observation planning.
+pub(crate) fn scaled_values(raw:&[f64],choices:&[Choice])->Vec<f64>{
+    raw.iter().zip(choices).map(|(x,c)|x*c.level.offset_scale).collect()
+}
 pub fn optimize(exchange:&Exchange,r:&Request)->Result<Report,String>{
     optimize_parts(exchange,&r.model,&r.process,&r.catalogs,&r.policy)
 }
@@ -85,17 +104,7 @@ pub(crate) fn optimize_parts(exchange:&Exchange,s:&Propagation,process:&ProcessI
     }
     let mut count=1usize;
     for (c,v) in catalogs.iter().zip(&s.variables){
-        if c.variable_id!=v.id||c.levels.is_empty()||c.levels.len()>32{return Err("allocation catalog order or size mismatch".into())}
-        let mut ids=BTreeSet::new();let mut baseline=0;
-        for l in &c.levels{
-            if l.id.trim().is_empty()||!ids.insert(&l.id)||l.engineering_evidence.trim().is_empty()||
-                !l.offset_scale.is_finite()||l.offset_scale<=0.0||l.offset_scale>100.0||
-                !l.cost_per_unit.is_finite()||l.cost_per_unit<0.0||l.cost_per_unit>1e12{
-                return Err("invalid allocation level or missing cost/process evidence".into())
-            }
-            baseline+=(l.offset_scale==1.0) as usize;
-        }
-        if baseline!=1{return Err("each variable requires exactly one baseline scale=1 level".into())}
+        validate_catalog(c,&v.id)?;
         count=count.checked_mul(c.levels.len()).ok_or("allocation combination overflow")?;
         if count>p.max_combinations{return Err("complete catalog product exceeds allocation budget".into())}
     }
@@ -156,7 +165,7 @@ pub(crate) fn evaluate_choices(model:&Model<'_>,s:&Propagation,p:&Policy,records
         let mut joint_pass=0usize;let mut joint_fail=0usize;let mut outside=0usize;let mut unresolved=0usize;let mut retries=0usize;
         let mut passes=vec![0usize;m];
         for (record_index,raw) in records.iter().enumerate(){
-            let x:Vec<_>=raw.iter().zip(&choices).map(|(x,c)|x*c.level.offset_scale).collect();
+            let x=scaled_values(raw,&choices);
             if x.iter().zip(&s.variables).any(|(x,v)|!x.is_finite()||*x<v.lower||*x>v.upper){outside+=1;continue}
             let q=model.solve(format!("allocation/{index}/{record_index}"),x,warm,base)?;
             if q.cold_retried{retries+=1}

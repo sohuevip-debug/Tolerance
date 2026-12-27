@@ -6,19 +6,19 @@ use serde_json::Value;
 use std::collections::{BTreeMap,BTreeSet};
 use tolerance_drafton_bridge::exchange::{Exchange,FaceKey};
 use crate::{parametric_joint_gdt as joint,pattern_position as pattern,datum_frame_transfer as transfer,gdt,fit};
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Member{
     pub check_id:String,pub lower_diameter_limit_mm:f64,pub apply_material_to_lower:bool,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group{
     pub id:String,pub datum_system_id:String,pub datum_axis:gdt::Axis,pub source:String,
     pub confirmed_common_translation:bool,pub maximum_common_translation_mm:f64,
     pub rotation:Option<pattern::RotationPolicy>,pub members:Vec<Member>,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request{pub analysis:joint::Request,pub patterns:Vec<Group>}
 #[derive(Debug,Serialize)]

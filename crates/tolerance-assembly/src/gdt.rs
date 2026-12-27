@@ -20,7 +20,7 @@ pub struct DatumSpec{
 pub struct Frame{
     pub origin_mm:V,pub x:V,pub y:V,pub z:V,
 }
-#[derive(Clone,Copy,Debug,Deserialize)]
+#[derive(Clone,Copy,Debug,Deserialize,Serialize)]
 #[serde(rename_all="snake_case")]
 pub enum Axis{X,Y,Z}
 #[derive(Clone,Copy,Debug,Deserialize,Serialize)]

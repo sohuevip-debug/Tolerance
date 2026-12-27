@@ -6,25 +6,25 @@ use std::collections::{BTreeMap,BTreeSet};
 use tolerance_drafton_bridge::exchange::{Exchange,FaceKey,ValidatedScene,AnalyticSurface};
 use crate::{gdt,datum_321,datum_frame_transfer as transfer,parametric_propagation as prop,parametric_pose};
 type V=[f64;3];
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum DatumMode{
     NominalWorld,
     RigidOccurrence,
     Observed321{minimum_locator_span_mm:f64,maximum_normal_angle_rad:f64},
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatumSystem{
     pub id:String,pub datum:gdt::DatumSpec,pub mode:DatumMode,pub evidence:String,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Material{
     pub feature_type:gdt::FeatureType,pub condition:gdt::MaterialCondition,
     pub lower_size_mm:f64,pub upper_size_mm:f64,pub source:String,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum Zone{
     FixedNormalForm{normal:V},ParallelSlab{datum_axis:gdt::Axis},
@@ -32,31 +32,31 @@ pub enum Zone{
     PlaneProfileFixed,AxisParallelism{datum_axis:gdt::Axis},
     AxisPosition{material:Option<Material>},
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check{
     pub id:String,pub feature:FaceKey,pub datum_system_id:String,pub tolerance_mm:f64,pub source:String,pub zone:Zone,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocatorObservation{
     pub datum_system_id:String,pub source:String,pub primary_points_mm:[V;3],pub secondary_points_mm:[V;2],pub tertiary_point_mm:V,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum Observation{
     Points{points_mm:Vec<V>},AxisSegment{endpoints_mm:[V;2],observed_size_mm:Option<f64>,size_source:Option<String>},
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ObservedCheck{pub check_id:String,pub source:String,pub observation:Observation}
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Observations{
     pub case_id:String,pub expected_variable_values:Vec<f64>,pub same_case_evidence:String,
     pub locators:Vec<LocatorObservation>,pub checks:Vec<ObservedCheck>,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request{
     pub model:prop::Scenario,pub datum_systems:Vec<DatumSystem>,pub checks:Vec<Check>,pub observations:Vec<Observations>,

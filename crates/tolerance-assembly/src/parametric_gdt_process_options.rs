@@ -5,7 +5,7 @@ use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,BTreeSet};
 use tolerance_drafton_bridge::exchange::{Exchange,FaceKey};
 use crate::{fit,parametric_joint_gdt as joint,parametric_joint_pattern as pattern,parametric_route_allocation as cost};
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum Analysis{Individual{request:joint::Request},Pattern{request:pattern::Request}}
 impl Analysis{
@@ -22,7 +22,7 @@ impl Evaluated{
 #[derive(Clone,Copy,Debug,Deserialize,Serialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
 pub enum TargetKind{Dimension,Zone,Pattern}
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetPolicy{pub kind:TargetKind,pub id:String,pub minimum_pass_fraction:f64}
 #[derive(Debug,Deserialize)]
