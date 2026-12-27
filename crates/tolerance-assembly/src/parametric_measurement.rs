@@ -160,7 +160,7 @@ pub fn build(exchange:&Exchange,r:&Request)->Result<Report,String>{
 
 /// Exact expression equivalence, independent of nominal distance coincidence.
 /// No approximate direction comparisons and no reversed signed-normal assumption.
-fn same_witness(a:&Witness,b:&Witness)->bool{
+pub(crate) fn same_witness(a:&Witness,b:&Witness)->bool{
     a.face==b.face&&a.occt_tshape_id==b.occt_tshape_id&&a.uv==b.uv
 }
 fn expression_sign(a:&Measurement,b:&Measurement)->Option<f64>{

@@ -43,6 +43,72 @@ pub struct Report{
     pub total_contact_cycle_rank:usize,
     pub equivalent_measurement_limit_groups:Vec<crate::parametric_measurement::EquivalentLimitGroup>,
     pub exact_scalar_limit_conflict_count:usize,
+    pub fixed_contact_gap_groups:Vec<FixedContactGapGroup>,pub fixed_contact_target_checks:Vec<FixedContactTargetCheck>,
+    pub sliding_contacts_excluded_from_scalar_checks:usize,
+}
+#[derive(Debug,Serialize)]
+pub struct FixedContactGapGroup{
+    pub reference_contact_id:String,pub contact_ids:Vec<String>,
+    pub ideal_gap_intersection_mm:[f64;2],pub residual_relaxed_gap_intersection_mm:[f64;2],
+    pub ideal_conflict:bool,pub residual_relaxed_conflict:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct FixedContactTargetCheck{
+    pub measurement_id:String,pub contact_ids:Vec<String>,pub target_limits_mm:[f64;2],
+    pub necessary_ideal_range_mm:Option<[f64;2]>,pub necessary_residual_relaxed_range_mm:Option<[f64;2]>,
+    pub ideal_disjoint:bool,pub residual_relaxed_disjoint:bool,
+}
+use crate::parametric_measurement::same_witness as witness_equal;
+fn fixed(m:&pose::Mate)->bool{m.a_sliding.is_none()&&m.b_sliding.is_none()}
+fn gap_range(m:&pose::Mate,residual:f64)->[f64;2]{
+    use crate::parametric_constraints::ContactKind;
+    let distance=m.max_pair_distance_mm+residual;
+    let [lo,hi]=match &m.kind{
+        ContactKind::Bilateral{allowed_gap_mm:[lo,hi]}=>[*lo-residual,*hi+residual],
+        ContactKind::Unilateral{minimum_gap_mm:lo}=>[*lo-residual,distance],
+    };
+    [lo.max(-distance),hi.min(distance)]
+}
+fn intersect(a:[f64;2],b:[f64;2])->[f64;2]{[a[0].max(b[0]),a[1].min(b[1])]}
+fn empty(a:[f64;2])->bool{a[0]>a[1]}
+fn fixed_contact_checks(s:&Scenario)->(Vec<FixedContactGapGroup>,Vec<FixedContactTargetCheck>){
+    use crate::parametric_propagation::MeasureKind;
+    let mates=&s.assembly.mates;let residual=s.assembly.residual_mm;
+    let mut used=vec![false;mates.len()];let mut groups=Vec::new();let mut checks=Vec::new();
+    for (i,a) in mates.iter().enumerate(){
+        if used[i]||!fixed(a){continue}
+        let mut ids=Vec::new();let mut ideal=gap_range(a,0.0);let mut relaxed=gap_range(a,residual);
+        let mut ideal_distance=a.max_pair_distance_mm;let mut relaxed_distance=ideal_distance+residual;
+        for (j,b) in mates.iter().enumerate().skip(i){
+            if used[j]||!fixed(b)||!witness_equal(&a.a,&b.a)||!witness_equal(&a.b,&b.b){continue}
+            used[j]=true;ids.push(b.id.clone());
+            ideal=intersect(ideal,gap_range(b,0.0));relaxed=intersect(relaxed,gap_range(b,residual));
+            ideal_distance=ideal_distance.min(b.max_pair_distance_mm);
+            relaxed_distance=relaxed_distance.min(b.max_pair_distance_mm+residual);
+        }
+        for m in &s.measurements{
+            let direct=witness_equal(&a.a,&m.a)&&witness_equal(&a.b,&m.b);
+            let reverse=witness_equal(&a.a,&m.b)&&witness_equal(&a.b,&m.a);
+            let distance_range=|gap:[f64;2],max:f64|{
+                // An already empty gap interval has no possible distance.
+                if empty(gap){return None}
+                let minimum=if gap[0]>0.0{gap[0]}else if gap[1]<0.0{-gap[1]}else{0.0};
+                Some([minimum,max])
+            };
+            let (x,y)=match &m.kind{
+                MeasureKind::SignedNormalGap if direct=>(Some(ideal),Some(relaxed)),
+                MeasureKind::PointDistance if direct||reverse=>(distance_range(ideal,ideal_distance),distance_range(relaxed,relaxed_distance)),
+                _=>continue,
+            };
+            checks.push(FixedContactTargetCheck{measurement_id:m.id.clone(),contact_ids:ids.clone(),target_limits_mm:m.limits_mm,
+                necessary_ideal_range_mm:x,necessary_residual_relaxed_range_mm:y,ideal_disjoint:x.is_none_or(|x|empty(intersect(x,m.limits_mm))),
+                residual_relaxed_disjoint:y.is_none_or(|y|empty(intersect(y,m.limits_mm)))});
+        }
+        groups.push(FixedContactGapGroup{reference_contact_id:a.id.clone(),contact_ids:ids,
+            ideal_gap_intersection_mm:ideal,residual_relaxed_gap_intersection_mm:relaxed,
+            ideal_conflict:empty(ideal),residual_relaxed_conflict:empty(relaxed)});
+    }
+    (groups,checks)
 }
 type Adj=Vec<Vec<(usize,usize)>>;
 fn path(adj:&Adj,start:usize,end:usize)->Option<Vec<(usize,usize,usize)>>{
@@ -161,5 +227,7 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let unbound_reviewed_face_count=faces.values().filter(|f|f.bound_variable_ids.is_empty()).count();
     let equivalent_measurement_limit_groups=crate::parametric_measurement::equivalent_limit_groups(&s.measurements);
     let exact_scalar_limit_conflict_count=equivalent_measurement_limit_groups.iter().filter(|g|g.conflicting).count();
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count})
+    let (fixed_contact_gap_groups,fixed_contact_target_checks)=fixed_contact_checks(s);
+    let sliding_contacts_excluded_from_scalar_checks=s.assembly.mates.iter().filter(|m|!fixed(m)).count();
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility. Fixed ordered contact witnesses provide necessary gap and distance intervals including the solver residual allowance; these arithmetic diagnostics do not certify full nonlinear infeasibility. Sliding and reversed normal expressions are excluded.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count,fixed_contact_gap_groups,fixed_contact_target_checks,sliding_contacts_excluded_from_scalar_checks})
 }
