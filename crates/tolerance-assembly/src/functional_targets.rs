@@ -19,10 +19,15 @@ struct Candidate{
 }
 fn unit(v:[f64;3])->[f64;3]{let n=norm(v);v.map(|x|x/n)}
 pub fn discover(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,model:&LinearRanker,p:&Policy)->Result<Value,String>{
-    let ranked=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
-    discover_ranked(scene,planes,&ranked,p)
+    let contacts=contact::discover(scene,planes,ContactPolicy::default())?;
+    let ranked=semantic::rank(semantic::features_with_contacts(scene,cylinders,model.reference_length_mm,&contacts)?,model)?;
+    discover_with_contacts(scene,planes,&ranked,p,&contacts)
 }
 pub(crate) fn discover_ranked(scene:&ValidatedScene,planes:&TrimInput,ranked:&semantic::RankReport,p:&Policy)->Result<Value,String>{
+    let contacts=contact::discover(scene,planes,ContactPolicy::default())?;
+    discover_with_contacts(scene,planes,ranked,p,&contacts)
+}
+pub(crate) fn discover_with_contacts(scene:&ValidatedScene,planes:&TrimInput,ranked:&semantic::RankReport,p:&Policy,contacts:&contact::ContactReport)->Result<Value,String>{
     if p.document_key!=scene.document_key||!p.min_gap_mm.is_finite()||!p.max_gap_mm.is_finite()||
         p.min_gap_mm<=0.||p.max_gap_mm<=p.min_gap_mm||!p.min_overlap_mm2.is_finite()||p.min_overlap_mm2<=0.||
         p.max_pair_checks==0||p.max_pair_checks>200_000||p.max_path_checks==0||p.max_path_checks>128||
@@ -30,7 +35,6 @@ pub(crate) fn discover_ranked(scene:&ValidatedScene,planes:&TrimInput,ranked:&se
         return Err("invalid functional target discovery policy".into())
     }
     // Existing trim/identity validation; never use unsupported mesh faces.
-    let contacts=contact::discover(scene,planes,ContactPolicy::default())?;
     if contacts.truncated{return Err("incomplete planar contact graph".into())}
     if ranked.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
     let faces:BTreeMap<&FaceKey,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
@@ -67,7 +71,7 @@ pub(crate) fn discover_ranked(scene:&ValidatedScene,planes:&TrimInput,ranked:&se
     let candidate_count=candidates.len();let mut reviewed=0;let mut rejected=0;let mut output=Vec::new();let mut targets=Vec::new();
     for c in candidates.iter().take(p.max_path_checks){
         if output.len()>=p.max_targets{break}reviewed+=1;
-        let path=match proposal::ranked(scene,planes,&c.target,ranked){Ok(v)=>v,Err(_)=>{rejected+=1;continue}};
+        let path=match proposal::ranked_with_contacts(scene,&c.target,ranked,contacts){Ok(v)=>v,Err(_)=>{rejected+=1;continue}};
         if !path.edges.iter().any(|e|e.kind=="finite_planar_contact_candidate"){rejected+=1;continue}
         let id=format!("gap-{}",output.len()+1);
         targets.push(json!({"id":id,"source":"inferred opposed finite planar gap; engineering review required","target":c.target,"acceptance_limits_mm":null}));

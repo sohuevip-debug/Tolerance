@@ -43,11 +43,14 @@ pub struct RankReport{
     pub score_semantics:&'static str,pub candidates:Vec<RankedRelation>,
 }
 pub fn features(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,reference_length_mm:f64)->Result<FeatureBatch,String>{
+    let p=contact::discover(scene,planes,ContactPolicy::default())?;
+    features_with_contacts(scene,cylinders,reference_length_mm,&p)
+}
+pub(crate) fn features_with_contacts(scene:&ValidatedScene,cylinders:&CylinderTrimInput,reference_length_mm:f64,p:&contact::ContactReport)->Result<FeatureBatch,String>{
     if !reference_length_mm.is_finite()||reference_length_mm<=0.||!(reference_length_mm*reference_length_mm).is_finite(){
         return Err("invalid feature reference length".into())
     }
     let l=reference_length_mm;
-    let p=contact::discover(scene,planes,ContactPolicy::default())?;
     let c=fit::discover(scene,cylinders,FitPolicy::default())?;
     if p.truncated||c.truncated{return Err("incomplete relation search cannot generate complete feature batch".into())}
     let errors:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f.geometric_error_mm)).collect();
@@ -55,9 +58,9 @@ pub fn features(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
         Ok((errors.get(a).ok_or("missing face")?+errors.get(b).ok_or("missing face")?)/l)
     };
     let mut rows=Vec::new();
-    for x in p.candidates{
+    for x in &p.candidates{
         let v=[1.,0.,x.projected_overlap_mm2/l/l,0.,x.max_absolute_separation_mm/l,0.,error(&x.a,&x.b)?,1.];
-        rows.push(FeatureRow{a:x.a,b:x.b,relation_kind:"finite_planar_contact".into(),values:v})
+        rows.push(FeatureRow{a:x.a.clone(),b:x.b.clone(),relation_kind:"finite_planar_contact".into(),values:v})
     }
     for x in c.candidates{
         let v=[0.,1.,0.,x.axial_overlap_mm/l,x.maximum_axis_offset_mm/l,x.nominal_radial_clearance_mm/l,error(&x.hole,&x.shaft)?,1.];

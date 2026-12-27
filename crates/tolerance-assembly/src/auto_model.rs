@@ -1,6 +1,6 @@
 //! One revision-bound no-PMI recommendation workflow. No analysis is approved
 //! merely because a relation or functional target was recommended by AI.
-use crate::{catalog::{Catalog,Context},contact::TrimInput,fit::CylinderTrimInput,functional_targets,model_draft,radial_draft,relation_network,semantic::{self,LinearRanker}};
+use crate::{catalog::{Catalog,Context},contact::{self,TrimInput,ContactPolicy},fit::CylinderTrimInput,functional_targets,model_draft,radial_draft,relation_network,semantic::{self,LinearRanker}};
 use serde::Deserialize;
 use serde_json::{json,Value};
 use std::collections::BTreeSet;
@@ -18,12 +18,13 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
     }
     // A common rank report makes abstention and score policy identical across
     // the occurrence network, functional targets, axial paths and radial drafts.
-    let rank=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
+    let contacts=contact::discover(scene,planes,ContactPolicy::default())?;
+    let rank=semantic::rank(semantic::features_with_contacts(scene,cylinders,model.reference_length_mm,&contacts)?,model)?;
     let network=relation_network::build(scene,&rank,&request.network,model.reference_length_mm)?;
     let rigid=crate::rigid_draft::build(&scene.document_key,&network)?;
     let datums=crate::datum_draft::build(scene,&rank)?;
     let patterns=crate::hole_pattern::discover(scene,cylinders,&rank,&datums)?;
-    let gaps=functional_targets::discover_ranked(scene,planes,&rank,&request.gap_policy)?;
+    let gaps=functional_targets::discover_with_contacts(scene,planes,&rank,&request.gap_policy,&contacts)?;
     let inferred:model_draft::Request=serde_json::from_value(gaps["draft_request"].clone()).map_err(|e|e.to_string())?;
     let mut targets=request.explicit_targets;
     let mut seen=BTreeSet::new();
@@ -36,7 +37,7 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
         while !seen.insert(id.clone()){i+=1;id=format!("{base}-{i}");}
         t.id=id;targets.push(t);merged+=1;
     }
-    let axial=if targets.is_empty(){None}else{Some(model_draft::build_ranked(scene,planes,&model_draft::Request{document_key:scene.document_key.clone(),targets},&rank,catalog,ctx)?)};
+    let axial=if targets.is_empty(){None}else{Some(model_draft::build_with_contacts(scene,&model_draft::Request{document_key:scene.document_key.clone(),targets},&rank,catalog,ctx,&contacts)?)};
     let radial=radial_draft::draft_ranked(scene,cylinders,&request.radial,&rank,diameters,ctx)?;
     Ok(json!({"schema_version":1,"document_key":scene.document_key,"model_id":rank.model_id,
         "training_data_id":rank.training_data_id,"score_semantics":rank.score_semantics,"status":"automatic_recommendations_require_engineering_review",

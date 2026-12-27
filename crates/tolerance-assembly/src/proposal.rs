@@ -33,7 +33,14 @@ pub fn propose(scene:&ValidatedScene,trim:&TrimInput,target:&Target)->Result<Pro
 /// Rank scores only weight finite contact hypotheses; abstained or absent edges are excluded.
 pub fn ranked(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rank:&crate::semantic::RankReport)->Result<Proposal,String>{
     if rank.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
-    solve(scene,trim,target,Some(rank),None)
+    let contacts=contact::discover(scene,trim,ContactPolicy::default())?;
+    ranked_with_contacts(scene,target,rank,&contacts)
+}
+/// Borrow a contact graph freshly validated by this crate's current workflow.
+/// It must originate from the same scene and trim input; never accepts JSON.
+pub(crate) fn ranked_with_contacts(scene:&ValidatedScene,target:&Target,rank:&crate::semantic::RankReport,contacts:&contact::ContactReport)->Result<Proposal,String>{
+    if rank.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
+    solve_with_contacts(scene,target,Some(rank),None,contacts)
 }
 /// Explicitly selected path must be simple, connected and supported by the current graph.
 pub fn selected(scene:&ValidatedScene,trim:&TrimInput,target:&Target,nodes:&[FaceKey])->Result<Proposal,String>{
@@ -46,6 +53,10 @@ impl Eq for QueueEntry{}
 impl Ord for QueueEntry{fn cmp(&self,o:&Self)->Ordering{o.cost.total_cmp(&self.cost).then_with(||o.node.cmp(&self.node))}}
 impl PartialOrd for QueueEntry{fn partial_cmp(&self,o:&Self)->Option<Ordering>{Some(self.cmp(o))}}
 fn solve(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rank:Option<&crate::semantic::RankReport>,selected:Option<&[FaceKey]>)->Result<Proposal,String>{
+    let contacts=contact::discover(scene,trim,ContactPolicy::default())?;
+    solve_with_contacts(scene,target,rank,selected,&contacts)
+}
+fn solve_with_contacts(scene:&ValidatedScene,target:&Target,rank:Option<&crate::semantic::RankReport>,selected:Option<&[FaceKey]>,report:&contact::ContactReport)->Result<Proposal,String>{
     let n=norm(target.direction);
     if !n.is_finite()||n<1e-14||target.start==target.end{return Err("invalid target".into())}
     let axis=target.direction.map(|x|x/n);
@@ -56,7 +67,6 @@ fn solve(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rank:Option<&crate
     let start=*index.get(&target.start).ok_or("missing axial start plane")?;
     let end=*index.get(&target.end).ok_or("missing axial end plane")?;
     if planes.len()>100_000{return Err("axial search budget exceeded".into())}
-    let report=contact::discover(scene,trim,ContactPolicy::default())?;
     if report.truncated{return Err("contact search truncated; cannot rank complete graph".into())}
     let mut adj=vec![Vec::<(usize,&'static str)>::new();planes.len()];
     let mut groups:BTreeMap<&str,Vec<usize>>=BTreeMap::new();
@@ -68,7 +78,7 @@ fn solve(scene:&ValidatedScene,trim:&TrimInput,target:&Target,rank:Option<&crate
             adj[a].push((b,"same_occurrence_dimension"));adj[b].push((a,"same_occurrence_dimension"));
         }}
     }
-    for c in report.candidates{
+    for c in &report.candidates{
         if let (Some(&a),Some(&b))=(index.get(&c.a),index.get(&c.b)){
             adj[a].push((b,"finite_planar_contact_candidate"));adj[b].push((a,"finite_planar_contact_candidate"));
         }
