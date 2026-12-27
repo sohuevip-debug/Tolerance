@@ -86,11 +86,14 @@ fn decode(c:&Context<'_>,x:&[f64])->Result<Witness,String>{
         composite_patterns:c.patterns.iter().map(|p|planar(&p.id,x,p.gauge_column_indices)).collect(),
         multi_pin_gauges:c.pins.iter().map(|p|planar(&p.id,x,p.gauge_column_indices)).collect()})
 }
-pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
+pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{evaluate_inner(c,r,false)}
+/// Empty target scope is allowed only for internal counterfactual diagnosis.
+pub(crate) fn evaluate_subset(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{evaluate_inner(c,r,true)}
+fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool)->Result<Report,String>{
     let s=c.scenario;let d=c.system.free_occurrences.len()*6;
     let ids:Vec<_>=s.variables.iter().map(|v|v.id.clone()).collect();
     if r.reviewer.trim().is_empty()||r.source.trim().is_empty()||ids.is_empty()||ids!=r.variable_order||
-        !(1..=32).contains(&r.cases.len())||!(1..=64).contains(&r.targets.len()){
+        !(1..=32).contains(&r.cases.len())||r.targets.len()>64||(!allow_empty&&r.targets.is_empty()){
         return Err("invalid fixed manufacturing case set or variable order".into())
     }
     let mut selected=Vec::new();let mut seen=BTreeSet::new();let mut a=be::Acceptance::default();

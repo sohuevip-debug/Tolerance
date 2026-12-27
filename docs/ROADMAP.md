@@ -786,3 +786,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Finite manufacturing coalition challenge (development only)
 - `--floating-case-coalitions trim.json cylinders.json request.json`: 2–5 reviewed signed steps, distinct manufacturing variables and one fixed anchor. Enumerate every subset (up to 32 fixed states), no clipping, no inferred step size. Certify finite-lattice minimal loss/recovery only when all proper subsets have opposite proven numerical status, never by assuming monotonicity. Alternating existence contrast is interval-valued or unavailable outside domain; not a mixed derivative or yield. Existing aggregate search budget applies. No tests.
+
+### Selected-target conflict localization (development only)
+- `--floating-target-conflicts trim.json cylinders.json request.json`: explicit fixed anchor, 1–12 reviewed targets and bounded 1–24 deletion queries. Compile once; greedily delete a selected target only when remaining constraints are proven infeasible, preserve required assembly and datum boundaries. Witness on deletion proves necessity in subsequent reduced scopes; unknowns never prove minimality. Report an order-dependent inclusion-minimal conflict, unresolved minimality or proven empty selected conflict. Empty selected scope is internal only; no engineering release. No tests.

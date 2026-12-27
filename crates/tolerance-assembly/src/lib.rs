@@ -347,3 +347,5 @@ pub mod floating_influence;
 pub mod floating_case_interactions;
 
 pub mod floating_case_coalitions;
+
+pub mod floating_target_conflicts;
