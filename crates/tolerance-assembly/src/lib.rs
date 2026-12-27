@@ -264,3 +264,5 @@ pub mod parametric_contact;
 pub mod parametric_constraints;
 
 pub mod parametric_pose;
+
+pub mod parametric_propagation;

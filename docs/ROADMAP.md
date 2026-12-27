@@ -588,3 +588,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Bounded sliding UV contact (development only)
 - Optional `a_sliding`/`b_sliding` per finite parametric mate: reviewed interior U/V window with explicit native trim evidence. Existing bounded LM jointly updates body poses and per-contact UV coordinates, recomputes exact positions and normals every residual evaluation. Scaling from patch derivative bounds, total parameter budget, full-window trim classifier when available, final UV and limit-hit diagnostics. No automatic cross-face transition, global nearest-point projection, contact dynamics or full solid interference. No compile/tests.
+
+### Deterministic finite assembly propagation (development only)
+- `--brep exchange.json --parametric-propagation scenario.json`: shared signed manufacturing variables and exact face/native ID bindings, explicit deterministic cases, nominal zero baseline and local pose/sliding re-solve, optional continuation seed with cold retry. Reviewed fixed UV functional measurement gap, projected distance or point distance; observed extrema and controlling cases, unresolved cases excluded from numerical observations. Constant feature translations only at this stage, not worst case, statistical yield or regenerated watertight B-Rep. No compile/tests.
