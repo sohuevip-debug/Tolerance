@@ -41,6 +41,8 @@ pub struct Report{
     pub loops:Vec<Loop>,pub targets:Vec<Target>,pub target_couplings:Vec<Coupling>,
     pub face_inventory:Vec<FaceInventory>,pub unbound_reviewed_face_count:usize,
     pub total_contact_cycle_rank:usize,
+    pub equivalent_measurement_limit_groups:Vec<crate::parametric_measurement::EquivalentLimitGroup>,
+    pub exact_scalar_limit_conflict_count:usize,
 }
 type Adj=Vec<Vec<(usize,usize)>>;
 fn path(adj:&Adj,start:usize,end:usize)->Option<Vec<(usize,usize,usize)>>{
@@ -157,5 +159,7 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     }}
     let total_contact_cycle_rank=components.iter().map(|c|c.cycle_rank).sum();
     let unbound_reviewed_face_count=faces.values().filter(|f|f.bound_variable_ids.is_empty()).count();
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank})
+    let equivalent_measurement_limit_groups=crate::parametric_measurement::equivalent_limit_groups(&s.measurements);
+    let exact_scalar_limit_conflict_count=equivalent_measurement_limit_groups.iter().filter(|g|g.conflicting).count();
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count})
 }

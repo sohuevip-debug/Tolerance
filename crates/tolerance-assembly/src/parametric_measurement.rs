@@ -157,3 +157,65 @@ pub fn build(exchange:&Exchange,r:&Request)->Result<Report,String>{
     Ok(Report{document_key:exchange.document_key.clone(),reviewer:r.reviewer.clone(),targets,
         basis:"Nominal exact native UV samples and shared functional-measurement formulas. Projection annotation uses projected endpoint and separate actual witness; no inferred minimum clearance, limits, datum reference, solver pose or stack-up. Reviewed graph path is topological only."})
 }
+
+/// Exact expression equivalence, independent of nominal distance coincidence.
+/// No approximate direction comparisons and no reversed signed-normal assumption.
+fn same_witness(a:&Witness,b:&Witness)->bool{
+    a.face==b.face&&a.occt_tshape_id==b.occt_tshape_id&&a.uv==b.uv
+}
+fn expression_sign(a:&Measurement,b:&Measurement)->Option<f64>{
+    let direct=same_witness(&a.a,&b.a)&&same_witness(&a.b,&b.b);
+    let reversed=same_witness(&a.a,&b.b)&&same_witness(&a.b,&b.a);
+    if !direct&&!reversed{return None}
+    match (&a.kind,&b.kind){
+        (MeasureKind::PointDistance,MeasureKind::PointDistance)=>Some(1.0),
+        (MeasureKind::SignedNormalGap,MeasureKind::SignedNormalGap) if direct=>Some(1.0),
+        (MeasureKind::ProjectedDistance{direction_world:x,direction_follows_a:fa},
+         MeasureKind::ProjectedDistance{direction_world:y,direction_follows_a:fb}) if fa==fb&&(direct||!*fa)=>{
+            let dir=if x==y{1.0}else if *x==(*y).map(|v|-v){-1.0}else{return None};
+            Some(if direct{dir}else{-dir})
+        }
+        _=>None,
+    }
+}
+#[derive(Debug,Serialize)]
+pub struct EquivalentLimitMember{
+    pub measurement_id:String,pub sign_relative_to_reference:f64,pub limits_in_reference_mm:[f64;2],
+}
+#[derive(Debug,Serialize)]
+pub struct EquivalentLimitGroup{
+    pub reference_measurement_id:String,pub members:Vec<EquivalentLimitMember>,
+    pub common_lower_mm:f64,pub common_upper_mm:f64,
+    pub controlling_lower_ids:Vec<String>,pub controlling_upper_ids:Vec<String>,
+    pub point_distance_requires_nonnegative:bool,pub lower_controlled_by_nonnegative_distance:bool,
+    pub conflicting:bool,pub disjoint_by_mm:Option<f64>,
+}
+/// Call only on already-validated measurement definitions. A disjoint
+/// intersection is a contradiction in the reviewed scalar limits themselves,
+/// not an inference about distinct geometric contacts or unknown tolerances.
+pub(crate) fn equivalent_limit_groups(measurements:&[Measurement])->Vec<EquivalentLimitGroup>{
+    let mut used=vec![false;measurements.len()];let mut groups=Vec::new();
+    for (i,a) in measurements.iter().enumerate(){
+        if used[i]{continue}
+        let mut members=Vec::new();
+        for (j,b) in measurements.iter().enumerate().skip(i){
+            if used[j]{continue}
+            let Some(sign)=expression_sign(a,b)else{continue};
+            used[j]=true;
+            let bounds=if sign>0.0{b.limits_mm}else{[-b.limits_mm[1],-b.limits_mm[0]]};
+            members.push(EquivalentLimitMember{measurement_id:b.id.clone(),sign_relative_to_reference:sign,limits_in_reference_mm:bounds});
+        }
+        let nonnegative=matches!(&a.kind,MeasureKind::PointDistance);
+        let lower=members.iter().map(|m|m.limits_in_reference_mm[0]).fold(if nonnegative{0.0}else{f64::NEG_INFINITY},f64::max);
+        let upper=members.iter().map(|m|m.limits_in_reference_mm[1]).fold(f64::INFINITY,f64::min);
+        if members.is_empty(){continue}
+        let conflicting=lower>upper;
+        let controlling_lower_ids=members.iter().filter(|m|m.limits_in_reference_mm[0]==lower).map(|m|m.measurement_id.clone()).collect();
+        let controlling_upper_ids=members.iter().filter(|m|m.limits_in_reference_mm[1]==upper).map(|m|m.measurement_id.clone()).collect();
+        groups.push(EquivalentLimitGroup{reference_measurement_id:a.id.clone(),members,
+            common_lower_mm:lower,common_upper_mm:upper,controlling_lower_ids,controlling_upper_ids,
+            point_distance_requires_nonnegative:nonnegative,lower_controlled_by_nonnegative_distance:nonnegative&&lower==0.0,
+            conflicting,disjoint_by_mm:conflicting.then_some(lower-upper)});
+    }
+    groups
+}
