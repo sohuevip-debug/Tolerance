@@ -327,3 +327,5 @@ pub mod parametric_joint_gdt_policy;
 pub mod parametric_joint_pattern;
 
 pub mod parametric_gdt_spec_options;
+
+pub mod parametric_gdt_process_options;

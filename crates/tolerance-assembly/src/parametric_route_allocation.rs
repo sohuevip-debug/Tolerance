@@ -52,8 +52,8 @@ pub struct Report{
     pub baseline:OptionRef,pub recommended:Option<OptionRef>,pub objective_delta_from_baseline:Option<f64>,
     pub pareto_options:Vec<OptionRef>,pub routes:Vec<RouteResult>,pub status:&'static str,
 }
-fn cost(v:f64)->bool{v.is_finite()&&(0.0..=1e12).contains(&v)}
-fn divide(cost:f64,pass:f64)->Option<f64>{
+pub(crate) fn cost(v:f64)->bool{v.is_finite()&&(0.0..=1e12).contains(&v)}
+pub(crate) fn divide(cost:f64,pass:f64)->Option<f64>{
     if pass<=0.0{return None}
     let x=cost/pass;x.is_finite().then_some(x)
 }
