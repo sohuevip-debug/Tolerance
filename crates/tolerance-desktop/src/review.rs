@@ -25,7 +25,20 @@ fn number(ui:&mut egui::Ui,v:&mut Value)->bool{
             if ui.small_button("×").on_hover_text("Clear unresolved value").clicked(){*v=Value::Null;changed=true}
         });changed
     }else{
-        if ui.small_button("Set value").clicked(){*v=json!(0.0);true}else{ui.label("Missing");false}
+        // Missing remains null until an explicit finite number is entered.
+        let id=ui.next_auto_id().with("explicit_number");
+        let mut entered=ui.data_mut(|d|d.get_temp::<String>(id)).unwrap_or_default();
+        let mut commit=false;
+        ui.horizontal(|ui|{
+            ui.add(egui::TextEdit::singleline(&mut entered).desired_width(76.).hint_text("Missing"));
+            let next=entered.trim().parse::<f64>().ok().filter(|x|x.is_finite());
+            if ui.add_enabled(next.is_some(),egui::Button::new("Apply")).clicked(){
+                if let Some(x)=next{*v=json!(x);entered.clear();commit=true;}
+            }
+        });
+        if commit{ui.data_mut(|d|d.remove::<String>(id));}
+        else{ui.data_mut(|d|d.insert_temp(id,entered));}
+        commit
     }
 }
 fn limits(ui:&mut egui::Ui,v:&mut Value)->bool{
@@ -74,7 +87,7 @@ pub fn edit(ui:&mut egui::Ui,v:&mut Value,selection:&mut Option<FaceKey>)->bool{
     if axial{ui.label("Functional acceptance limits (mm)");changed|=limits(ui,&mut v["acceptance_limits_mm"]);}
     if radial{
         ui.label("Radial clearance limits (mm)");changed|=limits(ui,&mut v["radial_limits_mm"]);
-        ui.horizontal(|ui|{ui.label("Fit source");changed|=text(ui,&mut v["fit_source"]);ui.label("Confirmed fit");changed|=checked(ui,&mut v["confirmed_fit"]);});
+        ui.horizontal(|ui|{ui.label("Fit source");let source_changed=text(ui,&mut v["fit_source"]);if source_changed{v["confirmed_fit"]=json!(false);}changed|=source_changed;ui.label("Confirmed fit");changed|=checked(ui,&mut v["confirmed_fit"]);});
     }
     let draw_row=|ui:&mut egui::Ui,e:&mut Value,selection:&mut Option<FaceKey>,radial:bool|->bool{
         let mut c=false;

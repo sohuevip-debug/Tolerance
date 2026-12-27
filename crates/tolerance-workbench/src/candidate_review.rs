@@ -97,6 +97,14 @@ fn locked(value:&Value,kind:Kind)->Value{
     }
     v
 }
+fn valid_pair(lo:f64,hi:f64)->bool{lo.is_finite()&&hi.is_finite()&&lo<=hi}
+fn origin_present(origin:&tolerance_assembly::approval::Origin)->bool{
+    use tolerance_assembly::approval::Origin;
+    match origin{
+        Origin::Manual{source}=>!source.trim().is_empty(),
+        Origin::Catalog{rule_id,source}=>!rule_id.trim().is_empty()&&!source.trim().is_empty(),
+    }
+}
 /// UI readiness only. Exact geometry, rules and approval semantics still run
 /// through the original approved solver. No calculated pass is implied.
 pub fn readiness(session:&ReviewSession)->Result<(),String>{
@@ -105,11 +113,23 @@ pub fn readiness(session:&ReviewSession)->Result<(),String>{
     match session.candidate.kind{
         Kind::Axial=>{
             let a:tolerance_assembly::approval::Approval=serde_json::from_value(session.edited.clone()).map_err(|e|format!("Incomplete approval: {e}"))?;
-            if a.reviewer.trim().is_empty()||a.edges.is_empty()||a.edges.iter().any(|e|!e.confirmed){return Err("Enter reviewer and explicitly confirm every edge".into())}
+            if a.reviewer.trim().is_empty()||a.edges.is_empty(){return Err("Enter reviewer and retain at least one edge".into())}
+            if !valid_pair(a.acceptance_limits_mm[0],a.acceptance_limits_mm[1]){return Err("Functional limits must be finite and ordered".into())}
+            for (i,e) in a.edges.iter().enumerate(){
+                if !valid_pair(e.lower_deviation_mm,e.upper_deviation_mm)||!origin_present(&e.origin)||!e.confirmed{
+                    return Err(format!("Edge {}: enter ordered deviations, evidence and confirmation",i+1))
+                }
+            }
         }
         Kind::Radial=>{
             let a:tolerance_assembly::radial_draft::Approval=serde_json::from_value(session.edited.clone()).map_err(|e|format!("Incomplete approval: {e}"))?;
-            if a.reviewer.trim().is_empty()||a.fit_source.trim().is_empty()||!a.confirmed_fit||!a.hole.confirmed||!a.shaft.confirmed{return Err("Enter reviewer and fit source; explicitly confirm fit and both diameters".into())}
+            if a.reviewer.trim().is_empty()||a.fit_source.trim().is_empty()||!a.confirmed_fit{return Err("Enter reviewer and fit source; explicitly confirm fit".into())}
+            if !valid_pair(a.radial_limits_mm[0],a.radial_limits_mm[1]){return Err("Radial limits must be finite and ordered".into())}
+            for (name,e) in [("Hole",&a.hole),("Shaft",&a.shaft)]{
+                if !valid_pair(e.lower_deviation_mm,e.upper_deviation_mm)||!origin_present(&e.origin)||!e.confirmed{
+                    return Err(format!("{name}: enter ordered deviations, evidence and confirmation"))
+                }
+            }
         }
     }
     Ok(())
