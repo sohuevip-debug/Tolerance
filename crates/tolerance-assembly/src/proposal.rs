@@ -22,7 +22,7 @@ pub struct Proposal {
     pub document_key:String,
     pub edges:Vec<ProposedEdge>,
     pub nominal_mm:f64,
-    pub checked_dimension_pairs:usize,
+    /// Number of eligible same-occurrence pairs represented implicitly.\n    pub checked_dimension_pairs:usize,
     pub status:&'static str,
 }
 /// Shortest edge-count path in a bounded graph. The shortest path is not
@@ -68,15 +68,20 @@ fn solve_with_contacts(scene:&ValidatedScene,target:&Target,rank:Option<&crate::
     let end=*index.get(&target.end).ok_or("missing axial end plane")?;
     if planes.len()>100_000{return Err("axial search budget exceeded".into())}
     if report.truncated{return Err("contact search truncated; cannot rank complete graph".into())}
+    // Same-occurrence axial dimensions form a complete graph with unit cost.
+    // Represent each clique implicitly: the first BFS/Dijkstra settlement in
+    // that occurrence can relax every member, and later settlements cannot
+    // improve any such unit-cost edge. Explicitly reviewed direct dimensions
+    // still refer to the original two faces, never synthetic hub geometry.
     let mut adj=vec![Vec::<(usize,&'static str)>::new();planes.len()];
     let mut groups:BTreeMap<&str,Vec<usize>>=BTreeMap::new();
     for (i,(k,_)) in planes.iter().enumerate(){groups.entry(&k.occurrence_key).or_default().push(i);}
     let mut checks=0usize;
     for group in groups.values(){
-        for (i,&a) in group.iter().enumerate(){for &b in &group[i+1..]{
-            checks+=1;if checks>200_000{return Err("axial dimension pair budget exceeded".into())}
-            adj[a].push((b,"same_occurrence_dimension"));adj[b].push((a,"same_occurrence_dimension"));
-        }}
+        let n=group.len();
+        let count=(if n%2==0{(n/2).checked_mul(n.saturating_sub(1))}else{n.checked_mul(n/2)})
+            .ok_or("axial dimension pair count overflow")?;
+        checks=checks.checked_add(count).ok_or("axial dimension pair count overflow")?;
     }
     for c in &report.candidates{
         if let (Some(&a),Some(&b))=(index.get(&c.a),index.get(&c.b)){
@@ -84,6 +89,7 @@ fn solve_with_contacts(scene:&ValidatedScene,target:&Target,rank:Option<&crate::
         }
     }
     for ns in &mut adj{ns.sort_unstable();}
+    let mut expanded_groups=BTreeSet::new();
     let mut predecessor=vec![None;planes.len()];
     predecessor[start]=Some((start,"start"));
     if let Some(nodes)=selected{
@@ -95,8 +101,12 @@ fn solve_with_contacts(scene:&ValidatedScene,target:&Target,rank:Option<&crate::
         for key in &nodes[1..]{
             let b=*index.get(key).ok_or("selected path contains non-axial face")?;
             if !visited.insert(b){return Err("selected path repeats a face".into())}
-            let (_,kind)=adj[prev].iter().find(|(n,_)|*n==b).ok_or("selected path edge has no geometry evidence")?;
-            predecessor[b]=Some((prev,*kind));prev=b;
+            let kind=if planes[prev].0.occurrence_key==planes[b].0.occurrence_key{
+                "same_occurrence_dimension"
+            }else{
+                adj[prev].iter().find(|(n,_)|*n==b).map(|(_,kind)|*kind).ok_or("selected path edge has no geometry evidence")?
+            };
+            predecessor[b]=Some((prev,kind));prev=b;
         }
     }else if let Some(rank)=rank{
         let mut weights=BTreeMap::new();
@@ -113,6 +123,13 @@ fn solve_with_contacts(scene:&ValidatedScene,target:&Target,rank:Option<&crate::
         while let Some(QueueEntry{cost,node:a})=queue.pop(){
             if cost>distance[a]{continue}
             if a==end{break}
+            let occurrence=planes[a].0.occurrence_key.as_str();
+            if expanded_groups.insert(occurrence){
+                for &b in &groups[occurrence]{
+                    let next=cost+1.;
+                    if next<distance[b]{distance[b]=next;predecessor[b]=Some((a,"same_occurrence_dimension"));queue.push(QueueEntry{cost:next,node:b});}
+                }
+            }
             for &(b,k) in &adj[a]{
                 let w=if k=="finite_planar_contact_candidate"{
                     let (x,y)=(planes[a].0,planes[b].0);
@@ -126,7 +143,17 @@ fn solve_with_contacts(scene:&ValidatedScene,target:&Target,rank:Option<&crate::
         let mut q=VecDeque::from([start]);
         while let Some(a)=q.pop_front(){
             if a==end{break}
-            for &(b,k) in &adj[a]{if predecessor[b].is_none(){predecessor[b]=Some((a,k));q.push_back(b);}}
+            let occurrence=planes[a].0.occurrence_key.as_str();
+            if expanded_groups.insert(occurrence){
+                // Preserve the former sorted adjacency tie order on first
+                // expansion without materializing all clique edges.
+                let mut neighbors=adj[a].clone();
+                neighbors.extend(groups[occurrence].iter().copied().filter(|&b|b!=a).map(|b|(b,"same_occurrence_dimension")));
+                neighbors.sort_unstable();
+                for (b,k) in neighbors{if predecessor[b].is_none(){predecessor[b]=Some((a,k));q.push_back(b);}}
+            }else{
+                for &(b,k) in &adj[a]{if predecessor[b].is_none(){predecessor[b]=Some((a,k));q.push_back(b);}}
+            }
         }
     }
     let mut here=end;
