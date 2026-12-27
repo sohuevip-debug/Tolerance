@@ -1,0 +1,103 @@
+//! Multi-stage engineering summary over the existing revision-pinned project.
+//! Only current reports are included; exact JSON remains the evidence source.
+use std::{fmt::Write as _,io::Write as _,fs,path::Path};
+use serde_json::Value;
+use crate::{Project,Report,Job,report_hash,nonce};
+fn cell(s:&str)->String{
+    // Plain table content; do not allow input markdown or HTML to alter report.
+    s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('|',"&#124;")
+        .replace('\r'," ").replace('\n'," ").replace('!',"&#33;").replace('[',"&#91;").replace(']',"&#93;")
+        .replace('*',"&#42;").replace('_',"&#95;").replace('~',"&#126;").replace('`',"&#96;")
+}
+fn simple(v:&Value)->Option<String>{
+    match v{
+        Value::Number(n)=>Some(n.to_string()),
+        Value::Bool(b)=>Some(b.to_string()),
+        Value::String(s)=>Some(cell(&s.chars().take(500).collect::<String>())),
+        Value::Array(a) if a.len()<=4&&a.iter().all(Value::is_number)=>Some(a.iter().map(Value::to_string).collect::<Vec<_>>().join(" – ")),
+        _=>None,
+    }
+}
+fn first(v:&Value,keys:&[&str])->String{
+    keys.iter().find_map(|k|v.get(*k).and_then(simple)).unwrap_or_else(||"—".into())
+}
+fn metrics(out:&mut String,v:&Value,keys:&[&str]){
+    for &k in keys{if let Some(x)=v.get(k).and_then(simple){let _=writeln!(out,"- **{}:** {}",cell(k),x);}}
+}
+fn target_table(out:&mut String,v:&Value){
+    let rows=["targets","measurements","summaries","outputs"].iter().find_map(|k|v.get(*k).and_then(Value::as_array));
+    let Some(rows)=rows else{return};
+    if rows.is_empty(){return}
+    out.push_str("\n| Functional target | Limits mm | Nominal / observed mm | Pass fraction / bounds | Known failures |\n|---|---|---|---|---|\n");
+    for row in rows.iter().take(256){
+        let _=writeln!(out,"| {} | {} | {} | {} | {} |",
+            first(row,&["measurement_id","id","contact_id"]),
+            first(row,&["limits_mm","allowed_gap_mm"]),
+            first(row,&["nominal_mm","baseline_mm","value_mm","observed_mean_mm","observed_range_mm"]),
+            first(row,&["pass_fraction_bounds","conditional_pass_fraction","observed_pass_fraction"]),
+            first(row,&["observed_out_of_limits","resolved_fail"]));
+    }
+    if rows.len()>256{let _=writeln!(out,"\n{} additional target rows omitted; see the complete JSON report.",rows.len()-256);}
+}
+fn render(out:&mut String,r:&Report)->Result<(),String>{
+    let _=writeln!(out,"\n## {}\n\nReport SHA-256: `{}`",cell(r.job.label()),report_hash(r)?);
+    let v=&r.payload;
+    metrics(out,v,&["status","basis","model","format","search_incomplete","candidate_search_incomplete","omitted_search_pairs",
+        "requires_engineering_confirmation","locally_satisfied","nominal_within_all_limits","meets_reviewed_risk_policy","recommended_index",
+        "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
+    metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
+    if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
+    target_table(out,v);
+    if let Some(i)=v.get("recommended_index").and_then(Value::as_u64).and_then(|x|usize::try_from(x).ok()){
+        if let Some(option)=v.get("alternatives").or_else(||v.get("evaluations")).and_then(Value::as_array).and_then(|a|a.get(i)){
+            out.push_str("\n### Recommended sample-policy option\n");
+            metrics(out,option,&["total_cost_per_unit","joint_pass_fraction_bounds","unknown_fraction","meets_sample_policy"]);
+            target_table(out,option);
+        }
+    }
+    if r.job==Job::ParametricRouteAllocation{
+        if let Some(rec)=v.get("recommended").filter(|q|!q.is_null()){
+            let _=writeln!(out,"\nRecommended route: {} · option {}",first(rec,&["route_id"]),first(rec,&["alternative_index"]));
+        }
+    }
+    if r.job==Job::ParametricReview{
+        out.push_str("\nReview handoff contains scenario inputs; it is not a solver result.\n");
+    }
+    out.push_str("\nInput provenance:\n");
+    for s in &r.inputs{let _=writeln!(out,"- {} · {} bytes · `{}`",cell(&s.path.display().to_string()),s.bytes,s.sha256);}
+    let _=writeln!(out,"- CLI executable: {} · `{}`",cell(&r.executable.path.display().to_string()),r.executable.sha256);
+    Ok(())
+}
+pub fn markdown(project:&Project)->Result<String,String>{
+    let key=project.document_key.as_deref().ok_or("project has no bound geometry revision")?;
+    let mut reports=Vec::new();let mut omitted=0usize;
+    for r in project.report_history.iter().chain(project.report.iter()){
+        if project.report_is_current(r).unwrap_or(false){reports.push(r)}else{omitted+=1}
+    }
+    let native=if project.native_check_current().unwrap_or(false){project.native_check.as_ref()}else{None};
+    if reports.is_empty()&&native.is_none(){return Err("no current reports to summarize".into())}
+    let mut out=String::from("# Tolerance engineering analysis\n\n");
+    let _=writeln!(out,"**Project:** {}  \n**Geometry revision:** {}  \n**Current analysis stages:** {}  \n**Stale stages omitted:** {}",
+        cell(&project.title),cell(key),reports.len(),omitted);
+    out.push_str("\nThis summary is not an engineering approval. Results from different reviewed input scenarios are listed independently; no cross-stage compatibility is inferred from sharing a revision. Unknown local solver records are not production defects. See the complete JSON evidence for limitations and details.\n");
+    for r in reports{render(&mut out,r)?;}
+    if let Some(c)=native{
+        out.push_str("\n## Native interference evidence\n");
+        let _=writeln!(out,"- Scope: {}\n- Status: {}\n- Above-threshold pairs: {}\n- Eligible pair coverage complete: {}",
+            cell(c.scope.label()),cell(&c.summary.status),c.summary.above_threshold_pairs,c.summary.complete_eligible_pair_coverage);
+        out.push_str("\nNative solid-common-volume result is specific to the chosen rigid snapshot, not perturbed manufactured surfaces.\n");
+    }
+    Ok(out)
+}
+pub fn write_markdown(path:&Path,project:&Project)->Result<(),String>{
+    let text=markdown(project)?;
+    let parent=path.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tmp=parent.join(format!(".tolerance-report-{}.tmp",nonce()));
+    let result=(||{
+        let mut f=fs::OpenOptions::new().create_new(true).write(true).open(&tmp).map_err(|e|e.to_string())?;
+        f.write_all(text.as_bytes()).map_err(|e|e.to_string())?;
+        f.flush().map_err(|e|e.to_string())?;f.sync_all().map_err(|e|e.to_string())?;drop(f);
+        fs::rename(&tmp,path).map_err(|e|e.to_string())
+    })();
+    if result.is_err(){let _=fs::remove_file(&tmp);}result
+}

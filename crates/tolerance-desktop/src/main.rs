@@ -102,7 +102,7 @@ impl Workbench{
                 self.status=format!("Drafton export loaded: {} analytic and {} reviewed parametric faces",g.scene.faces.len(),g.parametric_patches.len());self.geometry=Some(g);self.selected=None;
             }
             Ok(Finished::Report(r))=>{
-                self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.report=Some(r);
+                self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.record_report(r);
                 if self.project.native_check.as_ref().is_some_and(|c|c.scope!=wb::NativeScope::Nominal){self.native_current=false;self.native_pair=None;}self.show_native=false;
                 self.report_current=true;self.refresh_pose_preview();self.report_item=0;self.report_section=0;self.network_state=network::State::default();self.editor.clear();self.editor_title.clear();self.show_report=true;
             }
@@ -298,6 +298,32 @@ impl Workbench{
     }
     fn report_ui(&mut self,ui:&mut egui::Ui){
         if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
+        if ui.button("Export multi-stage engineering summary").clicked(){
+            if let Some(path)=rfd::FileDialog::new().add_filter("Markdown",&["md"]).set_file_name("engineering-summary.md").save_file(){
+                match wb::project_report::write_markdown(&path,&self.project){
+                    Ok(())=>self.status=format!("Exported {}",path.display()),Err(e)=>self.status=e,
+                }
+            }
+        }
+        if !self.project.report_history.is_empty(){
+            let mut restore=None;
+            ui.collapsing("Previous stages (up to four different jobs)",|ui|{
+                for (i,r) in self.project.report_history.iter().enumerate(){
+                    if ui.button(r.job.label()).clicked(){restore=Some(i);}
+                }
+            });
+            if let Some(i)=restore{
+                match self.project.restore_report(i){
+                    Ok(())=>{
+                        self.status="Restored revision-checked analysis report.".into();self.report_current=true;
+                        self.native_current=self.project.native_check_current().unwrap_or(false);self.native_pair=None;
+                        self.report_item=0;self.report_section=0;self.network_state=network::State::default();
+                        self.editor.clear();self.editor_title.clear();self.refresh_pose_preview();
+                    }
+                    Err(e)=>self.status=e,
+                }
+            }
+        }
         let Some(r)=&self.project.report else{ui.label("No analysis report.");return};
         if !self.report_current{ui.colored_label(Color32::YELLOW,"Report freshness not established. Reload geometry or rerun analysis.");return}
         let content=&r.payload;

@@ -185,29 +185,60 @@ pub struct Project{
     pub schema_version:u32,pub title:String,pub geometry:GeometryFiles,pub document_key:Option<String>,
     pub geometry_stamps:Vec<Stamp>,pub cli:PathBuf,pub drafton:PathBuf,
     pub jobs:BTreeMap<Job,Vec<PathBuf>>,pub report:Option<Report>,
+    /// Most recent different-job reports for this geometry revision.
+    #[serde(default)]pub report_history:Vec<Report>,
     #[serde(default)]pub native_origin:Option<NativeOrigin>,#[serde(default)]pub native_check:Option<NativeCheck>,
 }
 impl Default for Project{fn default()->Self{Self{schema_version:1,title:"Untitled analysis".into(),geometry:GeometryFiles::default(),document_key:None,
-    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None,native_origin:None,native_check:None}}}
+    geometry_stamps:vec![],cli:PathBuf::new(),drafton:PathBuf::new(),jobs:BTreeMap::new(),report:None,report_history:Vec::new(),native_origin:None,native_check:None}}}
 impl Project{
     pub fn open(path:&Path)->Result<Self,String>{
         let p:Self=read_json(path,MAX_JSON)?;
         if p.schema_version!=1||p.title.trim().is_empty(){return Err("unsupported project schema or empty title".into())}
-        if p.jobs.iter().any(|(j,a)|a.len()!=j.roles().len()){return Err("project job input schema mismatch".into())}
+        if p.jobs.iter().any(|(j,a)|a.len()!=j.roles().len())||p.report_history.len()>4{
+            return Err("project job input or history schema mismatch".into())
+        }
+        let mut history_jobs=std::collections::BTreeSet::new();
+        if p.report_history.iter().any(|r|p.document_key.as_ref()!=Some(&r.document_key)||!history_jobs.insert(r.job)||
+            p.report.as_ref().is_some_and(|active|active.job==r.job)){return Err("project history revision or job mismatch".into())}
         Ok(p)
     }
     pub fn save(&self,path:&Path)->Result<(),String>{write_json(path,self)}
     pub fn bind(&mut self,g:&Geometry){
-        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None;self.native_origin=None;self.native_check=None}
+        if self.document_key.as_ref()!=Some(&g.scene.document_key)||self.geometry_stamps!=g.stamps{self.report=None;self.report_history.clear();self.native_origin=None;self.native_check=None}
         self.document_key=Some(g.scene.document_key.clone());self.geometry_stamps=g.stamps.clone();
     }
     pub fn args_mut(&mut self,j:Job)->&mut Vec<PathBuf>{self.jobs.entry(j).or_insert_with(||vec![PathBuf::new();j.roles().len()])}
-    pub fn invalidate(&mut self){self.report=None;self.native_check=None;}
-    pub fn report_current(&self)->Result<bool,String>{
-        let Some(r)=&self.report else{return Ok(false)};
+    fn archive_active(&mut self){
+        if let Some(r)=self.report.take(){
+            if self.document_key.as_ref()==Some(&r.document_key){
+                self.report_history.retain(|old|old.job!=r.job);
+                self.report_history.push(r);
+                if self.report_history.len()>4{self.report_history.remove(0);}
+            }
+        }
+    }
+    pub fn record_report(&mut self,r:Report){
+        self.archive_active();self.report_history.retain(|old|old.job!=r.job);
+        self.report=Some(r);
+    }
+    pub fn invalidate(&mut self){self.archive_active();self.native_check=None;}
+    pub fn restore_report(&mut self,index:usize)->Result<(),String>{
+        let r=self.report_history.get(index).ok_or("missing historical analysis")?;
+        if !self.report_is_current(r)?{return Err("historical report inputs changed; rerun analysis".into())}
+        let r=self.report_history.remove(index);
+        self.record_report(r);
+        if self.native_check.as_ref().is_some_and(|c|c.scope!=NativeScope::Nominal){self.native_check=None;}
+        Ok(())
+    }
+    pub fn report_is_current(&self,r:&Report)->Result<bool,String>{
         if self.document_key.as_ref()!=Some(&r.document_key){return Ok(false)}
         let inputs=self.input_stamps(r.job)?;
-        Ok(inputs==r.inputs&&stamp(&self.cli)?==r.executable)
+        Ok(inputs.get(..3)==Some(self.geometry_stamps.as_slice())&&inputs==r.inputs&&stamp(&self.cli)?==r.executable)
+    }
+    pub fn report_current(&self)->Result<bool,String>{
+        let Some(r)=&self.report else{return Ok(false)};
+        self.report_is_current(r)
     }
     fn input_stamps(&self,j:Job)->Result<Vec<Stamp>,String>{
         let extra=self.jobs.get(&j).map(Vec::as_slice).unwrap_or(&[]);
@@ -390,9 +421,12 @@ impl Project{
 /// Current sources only: stale native checks are not attached as evidence.
 pub fn engineering_bundle(project:&Project)->Result<Value,String>{
     let current_analysis=if project.report.is_some()&&project.report_current().unwrap_or(false){project.report.as_ref()}else{None};
+    let historical:Vec<_>=project.report_history.iter().filter(|r|project.report_is_current(r).unwrap_or(false)).collect();
+    let historical_sha256=historical.iter().map(|r|report_hash(r)).collect::<Result<Vec<_>,_>>()?;
+    let stale_history_count=project.report_history.len()-historical.len();
     let native_current=project.native_check_current().unwrap_or(false);
     let native=if native_current{project.native_check.as_ref()}else{None};
-    if current_analysis.is_none()&&native.is_none(){return Err("no current analysis or native check to report".into())}
+    if current_analysis.is_none()&&native.is_none()&&historical.is_empty(){return Err("no current analysis or native check to report".into())}
     let status=match native{
         Some(c) if c.summary.above_threshold_pairs>0=>"native_interference_detected_in_selected_snapshot",
         Some(c) if c.summary.complete_eligible_pair_coverage=>"native_eligible_pair_threshold_screen_complete",
@@ -400,8 +434,11 @@ pub fn engineering_bundle(project:&Project)->Result<Value,String>{
         None=>"no_current_native_interference_evidence",
     };
     Ok(serde_json::json!({"schema_version":1,"title":project.title,"document_key":project.document_key,"geometry_inputs":project.geometry_stamps,
-        "analysis":current_analysis,"analysis_sha256":current_analysis.map(report_hash).transpose()?,"native_check":native,
+        "analysis":current_analysis,"analysis_sha256":current_analysis.map(report_hash).transpose()?,"historical_analyses":historical,
+        "historical_analysis_sha256":historical_sha256,"history_stale_omitted_count":stale_history_count,"native_check":native,
         "native_check_stale_omitted":project.native_check.is_some()&&!native_current,
         "analysis_stale_omitted":project.report.is_some()&&current_analysis.is_none(),"status":status,
         "limitations":"Separate analysis and native evidence. Native result is solid-common volume for eligible nominal solids under selected rigid pose; does not apply local manufacturing offsets, detect contact or certify all production outcomes. No automatic engineering approval."}))
 }
+
+pub mod project_report;
