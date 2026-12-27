@@ -77,6 +77,56 @@ fn transitions(ui:&mut egui::Ui,id:&str,v:&Value){
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricJointGdt=>{
+            ui.heading("Case-linked GD&T");
+            ui.label(format!("Joint pass {} · fail {} · unknown {}",text(&report["joint_pass"]),text(&report["joint_fail"]),text(&report["joint_unknown"])));
+            ui.small("Finite explicit cases with external observations, not certified production quality.");
+            ui.label(format!("Check {} · pass {} · fail {} · unknown {}",text(&item["check_id"]),text(&item["passed"]),text(&item["failed"]),text(&item["unknown"])));
+            ui.label(format!("Observed maximum deviation: {} mm",text(&item["observed_max_deviation_mm"])));
+            if let Some(k)=key(&item["feature"]){
+                if ui.button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}
+            }
+            for c in report["cases"].as_array().into_iter().flatten(){
+                if let Some(q)=c["checks"].as_array().and_then(|a|a.iter().find(|q|q["check_id"]==item["check_id"])){
+                    ui.collapsing(format!("{} · {}",text(&c["case_id"]),text(&q["status"])),|ui|{
+                        ui.label(format!("Datum: {} · dimensional pass: {}",text(&q["datum_system_id"]),text(&c["dimensional_pass"])));
+                        ui.label(format!("Case evidence: {}",text(&c["same_case_evidence"])));
+                        if let Some(f)=c["frames"].as_array().and_then(|a|a.iter().find(|f|f["datum_system_id"]==q["datum_system_id"])){
+                            ui.label(format!("Located frame: {} · diagnostic: {}",if f["located"].is_null(){"unresolved"}else{"available"},text(&f["diagnostic"])));
+                        }
+                        if !q["result"].is_null(){
+                            let r=&q["result"];
+                            ui.label(format!("Deviation {} · base {} · bonus {} · effective {} mm",text(&r["deviation_mm"]),text(&r["base_tolerance_mm"]),text(&r["bonus_mm"]),text(&r["effective_tolerance_mm"])));
+                            ui.label(format!("Observed size within limits: {}",text(&r["size_in_limits"])));
+                            ui.label(format!("Observation source: {}",text(&r["observations_source"])));
+                        }
+                    });
+                }
+            }
+        }
+        Job::ParametricJointGdtPolicy=>{
+            ui.heading(format!("Common datum group: {}",text(&item["id"])));
+            ui.label(format!("Datum {} · {}",text(&item["common_datum_system_id"]),text(&item["policy_status"])));
+            ui.label(format!("Pass {} · fail {} · unknown {}",text(&item["passed"]),text(&item["failed"]),text(&item["unknown"])));
+            ui.label(format!("Finite pass bounds {} · unknown fraction {}",text(&item["finite_pass_fraction_bounds"]),text(&item["unknown_fraction"])));
+            ui.small("Case-count policy, not probability or simultaneous datum mobility.");
+            for a in item["material_audit"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("Zone audit {}",text(&a["check_id"])),|ui|{
+                    ui.label(format!("Size observations {} · out of size {} · positive bonus {}",text(&a["observed_size_cases"]),text(&a["out_of_size_cases"]),text(&a["positive_bonus_cases"])));
+                    ui.label(format!("Effective tolerance range {} – {} mm",text(&a["minimum_effective_tolerance_mm"]),text(&a["maximum_effective_tolerance_mm"])));
+                    ui.label(format!("Controlling zone margin {} mm · case {}",text(&a["minimum_zone_margin_mm"]),text(&a["controlling_case_id"])));
+                    if let Some(target)=report["analysis"]["targets"].as_array().and_then(|t|t.iter().find(|t|t["check_id"]==a["check_id"])){
+                        if let Some(k)=key(&target["feature"]){if ui.button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}}
+                    }
+                });
+            }
+            ui.collapsing("Case outcomes",|ui|{for c in item["cases"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · {} · failed {} · unknown {}",text(&c["case_id"]),text(&c["status"]),text(&c["failed_checks"]),text(&c["unknown_checks"])));
+            }});
+            ui.collapsing("Observed co-failures",|ui|{for p in item["co_failures"].as_array().into_iter().flatten(){
+                ui.label(format!("{} / {}: {} failures among {} jointly observed",text(&p["first"]),text(&p["second"]),text(&p["both_failed"]),text(&p["both_observed"])));
+            }});
+        }
         Job::ParametricReviewPacket=>{
             ui.heading("AI semantic review packet");
             ui.label(format!("Ranked {} · omitted {} · excluded {}",text(&report["total_ranked_rows"]),text(&report["omitted_review_rows"]),text(&report["excluded_not_functional"])));

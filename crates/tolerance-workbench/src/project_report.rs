@@ -55,6 +55,19 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
     }else if r.job==Job::ParametricWorkflow{
         metrics(out,v,&["workflow_id","status","engineering_release_authorized","cad_or_pmi_modified"]);
         metrics(out,&v["review"],&["reviewer","model_id","candidate_search_incomplete","unselected_ranked_pairs"]);
+    }else if r.job==Job::ParametricJointGdt{
+        metrics(out,v,&["joint_pass","joint_fail","joint_unknown"]);
+        out.push_str("\n| Check | Observed pass | Observed fail | Unknown | Maximum observed deviation mm |\n|---|---|---|---|---|\n");
+        for t in v["targets"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["check_id"]),first(t,&["passed"]),first(t,&["failed"]),first(t,&["unknown"]),first(t,&["observed_max_deviation_mm"]));
+        }
+        out.push_str("\nExternal observations only; no whole-feature or standards certificate.\n");
+    }else if r.job==Job::ParametricJointGdtPolicy{
+        out.push_str("\n| Group | Common datum | Pass | Fail | Unknown | Finite pass bounds | Policy |\n|---|---|---|---|---|---|---|\n");
+        for t in v["groups"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["common_datum_system_id"]),first(t,&["passed"]),first(t,&["failed"]),first(t,&["unknown"]),first(t,&["finite_pass_fraction_bounds"]),first(t,&["policy_status"]));
+        }
+        out.push_str("\nFinite case counts are not yield estimates. Full material and co-failure evidence is in the pinned JSON report.\n");
     }else if r.job==Job::ParametricReplay{
         metrics(out,v,&["replay_id","status","expected_values_reproduced"]);
         out.push_str("\n| Target | Nominal mm | Replay mm | Deviation mm | Within limits | Reproduced |\n|---|---|---|---|---|---|\n");

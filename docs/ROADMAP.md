@@ -711,3 +711,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Common-frame finite case qualification (development only)
 - `--parametric-joint-gdt-policy request.json`: reuse joint analysis, explicit common-datum groups and optional dimensional limits, finite case pass bounds, unknown coverage policy, observed pair co-failures, material size/bonus and controlling zone margin audit. No new geometry or simultaneous datum mobility solver; counts are not yield or standards compliance. No compile/tests.
+
+### Case-linked GD&T workbench (development only)
+- Add two jobs (58 total), per-case datum and zone evidence, group results and material audit, nearest controlling zone margin and co-failure counts; native nominal face selection and revision-pinned markdown summary. No manufactured shape display or release implications. No compile/tests.
