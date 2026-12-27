@@ -367,3 +367,5 @@ pub mod floating_joint_allocation_rebuild;
 pub mod floating_highdimensional;
 
 pub mod floating_observed_cover;
+
+pub mod floating_observed_route_options;

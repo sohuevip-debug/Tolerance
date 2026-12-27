@@ -843,3 +843,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### High-dimensional and external-record workbench (development only)
 - Add 78th and 79th jobs. Present complete high-dimensional joint search separately from block slices, structural cross-block neighbors and universal counterexamples; present external record finite weighted bounds, route source types, exact cover-node/anchor evidence and descriptive associations. Existing native face links and stamped raw/engineering report retained. No inferred process data or tests.
+
+### Weighted observed-route cost tradeoffs (development only)
+- `--floating-observed-route-options trim.json cylinders.json request.json`: rerun external joint-record cover assessment, one documented external cost row per route, comparable cost scope, lot size and explicit witness/unknown/cost gates. Mixed measured/simulated routes require independent comparability evidence. Pareto compares started-unit cost, lower numerical finite-record existence fraction and unknown fraction only among eligible routes; modeled ratio bounds use existing cost module and unavailable zero denominator. No physical pass cost, inference, population yield or selection approval. No tests.
