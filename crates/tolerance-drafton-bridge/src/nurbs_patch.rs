@@ -31,7 +31,7 @@ fn axis(k:&[f64],p:usize,n:usize)->bool{
     }
     true
 }
-fn basis(k:&[f64],p:usize,n:usize,t:f64)->(Vec<f64>,Vec<f64>){
+pub(crate) fn basis(k:&[f64],p:usize,n:usize,t:f64)->(Vec<f64>,Vec<f64>){
     let mut b=vec![0.0;k.len()-1];
     if t==k[n] {
         // Left limit at active end; unlike a clamped basis, exterior knots

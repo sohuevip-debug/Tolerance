@@ -6,16 +6,27 @@ use serde::{Serialize,Deserialize};
 pub struct LinearTrim {
     pub loops:Vec<Vec<[f64;2]>>,
     pub evidence:String,
+    /// Optional per-loop, per-chord enclosing boxes for the original curved boundary.
+    #[serde(default)]
+    pub boundary_boxes:Vec<Vec<[[f64;2];2]>>,
 }
 impl LinearTrim{
     pub fn validate(&self,u:[f64;2],v:[f64;2])->bool{
         let mut count=0usize;
         if self.loops.is_empty()||self.loops.len()>128||self.evidence.trim().is_empty(){return false}
-        for l in &self.loops{
+        if !self.boundary_boxes.is_empty()&&self.boundary_boxes.len()!=self.loops.len(){return false}
+        for (li,l) in self.loops.iter().enumerate(){
             count=count.saturating_add(l.len());
             if l.len()<3||count>4096||l.iter().any(|p|!p[0].is_finite()||!p[1].is_finite()||
                 p[0]<u[0]||p[0]>u[1]||p[1]<v[0]||p[1]>v[1]){return false}
             if (0..l.len()).any(|i|l[i]==l[(i+1)%l.len()]){return false}
+            if let Some(boxes)=self.boundary_boxes.get(li){
+                if boxes.len()!=l.len(){return false}
+                for (i,b) in boxes.iter().enumerate(){
+                    let a=l[i];let z=l[(i+1)%l.len()];
+                    for j in 0..2{if !b[j][0].is_finite()||!b[j][1].is_finite()||b[j][0]>a[j].min(z[j])||b[j][1]<a[j].max(z[j]){return false}}
+                }
+            }
         }
         true
     }
@@ -30,6 +41,10 @@ impl LinearTrim{
         for l in &self.loops{
             for i in 0..l.len(){
                 let a=l[i];let b=l[(i+1)%l.len()];
+                if let Some(boxes)=self.boundary_boxes.get(li){
+                    let bounds=boxes[i];
+                    if bounds[0][0]<=u[1]+guard&&bounds[0][1]>=u[0]-guard&&bounds[1][0]<=v[1]+guard&&bounds[1][1]>=v[0]-guard{return true}
+                }
                 if a[0].min(b[0])<=u[1]+guard&&a[0].max(b[0])>=u[0]-guard&&
                     a[1].min(b[1])<=v[1]+guard&&a[1].max(b[1])>=v[0]-guard{return true}
                 // A ray passing close to a vertex has ambiguous parity.

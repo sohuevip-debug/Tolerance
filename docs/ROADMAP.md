@@ -569,3 +569,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Reviewed linear UV trim partition (development only)
 - Ordered native edge/rank evidence, exact line-basis endpoint closure, complete native pcurve coverage and reviewer-confirmed even-odd topology. Conservative exclusion of exterior/hole cells, retain all boundary and ambiguous cells. Profile reports retained/excluded cells and trim evidence. Nonlinear trims remain rectangular covers; no exact Boolean intersection or floating-point certification. No compile/test.
+
+### Adaptive curved UV trim (development only)
+- Reviewed complete clamped nonperiodic positive-weight P-curves, exact ordered edge/rank coverage and exact endpoint closure. Rational evaluation, knot-interface splits, derivative-bound adaptive boundary boxes enclose the true curves and their chords. Cells touching any box are retained; parity away from all boxes may exclude outside and hole cells. Curved charts and topology remain reviewer assertions; no floating-point certification or exact Boolean clipping. Periodic P-curve trim partitions and partial basis intervals fall back to the rectangular cover. No build/tests.

@@ -67,12 +67,23 @@ pub struct Review {
     pub nurbs_regularity_evidence:Option<String>,
     /// Optional reviewed ordered native edge uses, even-odd domain semantics.
     pub linear_trim:Option<LinearTrimReview>,
+    /// Optional adaptive curved-boundary review; mutually exclusive with linear_trim.
+    pub curved_trim:Option<CurvedTrimReview>,
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinearTrimReview {
     pub evidence:String,
     pub wires:Vec<Vec<EdgeUse>>,
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurvedTrimReview {
+    pub evidence:String,
+    pub wires:Vec<Vec<EdgeUse>>,
+    /// Maximum desired radius of each UV boundary enclosure (native units).
+    pub target_uv_radius:f64,
+    pub max_depth:u8,
 }
 #[derive(Clone,Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,7 +97,7 @@ fn nonempty(s:&str)->bool{!s.trim().is_empty()}
 impl PCurve {
     /// Positive-weight B-spline control-hull enclosure; no sampled curve.
     /// Full basis hull is used even when the edge only uses a sub-interval.
-    fn hull(&self)->Result<[[f64;2];2],String>{
+    pub(crate) fn hull(&self)->Result<[[f64;2];2],String>{
         let n=self.poles.len();let d=self.degree as usize;
         if !self.nurbs_found||!(1..=32).contains(&d)||n<=d||n>4096||
             self.knots.len()!=self.multiplicities.len()||self.knots.len()<2||
@@ -175,7 +186,7 @@ impl Candidate {
             loops.push(vertices);
         }
         if all.len()!=self.edges.iter().map(|e|e.pcurves.len()).sum::<usize>(){return Err("trim review omitted native edge uses".into())}
-        Ok(crate::trim_domain::LinearTrim{loops,evidence:r.evidence.clone()})
+        Ok(crate::trim_domain::LinearTrim{loops,evidence:r.evidence.clone(),boundary_boxes:vec![]})
     }
     fn reviewed_patch(&self,r:&Review,reviewer:&str)->Result<Patch,String>{
         if !nonempty(&r.domain_evidence)||!nonempty(&r.frame_evidence){return Err("missing domain or frame review evidence".into())}
@@ -191,7 +202,12 @@ impl Candidate {
                 v=v.map(|x|x*semi_angle.cos());
             }
         }
-        let trim_domain=r.linear_trim.as_ref().map(|r|self.linear_trim(r)).transpose()?;
+        let trim_domain=match (&r.linear_trim,&r.curved_trim){
+            (Some(l),None)=>Some(self.linear_trim(l)?),
+            (None,Some(c))=>Some(crate::curved_trim::build(self,c)?),
+            (None,None)=>None,
+            _=>return Err("choose either linear or curved trim review".into()),
+        };
         let patch=Patch{surface,u,v,orientation:self.orientation,trim_domain,
             trim_evidence:format!("reviewed conservative UV cover (not exact trim); reviewer={reviewer}; native={}; domain={}; frame={}",self.producer_evidence,r.domain_evidence,r.frame_evidence)};
         patch.validate().map_err(|e|format!("unsupported cover: {e:?}"))?;
