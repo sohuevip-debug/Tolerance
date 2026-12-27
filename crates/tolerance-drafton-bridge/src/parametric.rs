@@ -13,6 +13,8 @@ pub struct Patch {
     /// Identifies the native rectangular trim verification procedure.
     pub trim_evidence: String,
     pub orientation: i8,
+    #[serde(default)]
+    pub trim_domain: Option<crate::trim_domain::LinearTrim>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag="kind", rename_all="snake_case", deny_unknown_fields)]
@@ -54,6 +56,7 @@ impl Patch {
         let bad=GeometryError::InvalidGeometry;
         if ![self.u,self.v].iter().all(|r|r[0].is_finite()&&r[1].is_finite()&&r[1]>r[0]&&(r[1]-r[0]).is_finite()) ||
             !matches!(self.orientation,-1|1) || self.trim_evidence.trim().is_empty() {return Err(bad)}
+        if self.trim_domain.as_ref().is_some_and(|t|!t.validate(self.u,self.v)){return Err(bad)}
         if let Surface::Nurbs{data}=&self.surface {return data.validate(self.u,self.v)}
         if self.u[1]-self.u[0]>std::f64::consts::TAU+1e-10 {return Err(bad)}
         match &self.surface {

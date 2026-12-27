@@ -566,3 +566,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Periodic support (development only)
 - Native compact cyclic OCCT NURBS axes use CAD-IR exact knot/pole/weight expansion over the reviewed chart candidate; solver accepts general nonclamped active intervals with C1 internal joins. Compact periodic P-curve control hulls cover every period without sampling. Chart and regularity approval still mandatory; bounded expansion, no arbitrary seam reparameterization or exact trim clipping. No build/tests.
+
+### Reviewed linear UV trim partition (development only)
+- Ordered native edge/rank evidence, exact line-basis endpoint closure, complete native pcurve coverage and reviewer-confirmed even-odd topology. Conservative exclusion of exterior/hole cells, retain all boundary and ambiguous cells. Profile reports retained/excluded cells and trim evidence. Nonlinear trims remain rectangular covers; no exact Boolean intersection or floating-point certification. No compile/test.

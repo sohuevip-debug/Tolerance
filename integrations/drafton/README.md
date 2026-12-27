@@ -98,3 +98,6 @@ inconclusive result is not proof of nonconformance. Periodic spline pcurves,
 degenerate edges and unsupported bases abstain. No tests run.
 
 Native adapter wired into Drafton `tolerance-native-integration` (not Drafton main); native compilation and model verification remain pending. Legacy display mappings omit parametric faces until the display validator is extended; their triangles remain visible as unmapped display-only geometry.
+
+## Periodic support and linear trim partitions
+The native B-spline inventory now uses CAD-IR's compact cyclic expansion for bounded unwrapped U/V intervals, preserving pole/weight order. Periodic P-curve hulls are accepted only for the compact OCCT convention; seam chart review remains required. Optional `linear_trim` in each review face contains `evidence` and `wires`, each a list of ordered `{topology_id,rank,reverse}` edge uses. Every native pcurve must occur exactly once; only exact complete degree-one two-pole segments with exact endpoint closure qualify. The reviewer asserts valid even-odd domain topology and unwrapped chart. The solver skips cells only when no boundary AABB overlaps and parity is unambiguously exterior. Boundary cells remain conservatively included; curved trimming falls back to the rectangle. Not rigorous floating-point certification or exact Boolean clipping. No build or tests run.

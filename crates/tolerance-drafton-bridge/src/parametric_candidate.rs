@@ -65,6 +65,21 @@ pub struct Review {
     pub frame_evidence:String,
     pub nurbs_normal_derivative_bound:Option<[f64;2]>,
     pub nurbs_regularity_evidence:Option<String>,
+    /// Optional reviewed ordered native edge uses, even-odd domain semantics.
+    pub linear_trim:Option<LinearTrimReview>,
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinearTrimReview {
+    pub evidence:String,
+    pub wires:Vec<Vec<EdgeUse>>,
+}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeUse {
+    pub topology_id:u64,
+    pub rank:u32,
+    pub reverse:bool,
 }
 fn interval(r:[f64;2])->bool{r[0].is_finite()&&r[1].is_finite()&&r[0]<r[1]&&(r[1]-r[0]).is_finite()}
 fn nonempty(s:&str)->bool{!s.trim().is_empty()}
@@ -131,6 +146,37 @@ impl Candidate {
         if !b.into_iter().all(interval){return Err("degenerate UV cover".into())}
         Ok(b)
     }
+    fn linear_trim(&self,r:&LinearTrimReview)->Result<crate::trim_domain::LinearTrim,String>{
+        if !nonempty(&r.evidence)||r.wires.len()!=self.native_wire_count||r.wires.len()>128{
+            return Err("linear trim review wire count or evidence invalid".into())
+        }
+        let mut all=HashSet::new();
+        let mut loops=Vec::new();
+        for wire in &r.wires{
+            if wire.len()<3||wire.len()>4096{return Err("invalid linear wire size".into())}
+            let mut vertices=Vec::new();let mut end=None;
+            for use_ in wire{
+                if !all.insert((use_.topology_id,use_.rank))||all.len()>4096{return Err("duplicate or excessive pcurve uses".into())}
+                let e=self.edges.iter().find(|e|e.topology_id==use_.topology_id).ok_or("unknown trim edge")?;
+                let pc=e.pcurves.iter().find(|p|p.rank==use_.rank).ok_or("unknown trim pcurve rank")?;
+                pc.hull()?;
+                if pc.periodic||pc.degree!=1||pc.poles.len()!=2||pc.range!=pc.basis_range||
+                    pc.knots.len()!=2||pc.multiplicities.as_slice()!=[2,2] {
+                    return Err("linear trim requires exact complete two-pole segments".into())
+                }
+                let (a,b)=if use_.reverse{(pc.poles[1],pc.poles[0])}else{(pc.poles[0],pc.poles[1])};
+                if a==b||end.is_some_and(|p|p!=a){return Err("open or degenerate UV wire".into())}
+                vertices.push(a);end=Some(b);
+            }
+            if end!=vertices.first().copied(){return Err("UV wire does not close exactly".into())}
+            if let Surface::Cone{semi_angle,..}=&self.surface{
+                for v in &mut vertices{v[1]*=semi_angle.cos();}
+            }
+            loops.push(vertices);
+        }
+        if all.len()!=self.edges.iter().map(|e|e.pcurves.len()).sum::<usize>(){return Err("trim review omitted native edge uses".into())}
+        Ok(crate::trim_domain::LinearTrim{loops,evidence:r.evidence.clone()})
+    }
     fn reviewed_patch(&self,r:&Review,reviewer:&str)->Result<Patch,String>{
         if !nonempty(&r.domain_evidence)||!nonempty(&r.frame_evidence){return Err("missing domain or frame review evidence".into())}
         let [u,mut v]=self.cover()?;
@@ -145,7 +191,8 @@ impl Candidate {
                 v=v.map(|x|x*semi_angle.cos());
             }
         }
-        let patch=Patch{surface,u,v,orientation:self.orientation,
+        let trim_domain=r.linear_trim.as_ref().map(|r|self.linear_trim(r)).transpose()?;
+        let patch=Patch{surface,u,v,orientation:self.orientation,trim_domain,
             trim_evidence:format!("reviewed conservative UV cover (not exact trim); reviewer={reviewer}; native={}; domain={}; frame={}",self.producer_evidence,r.domain_evidence,r.frame_evidence)};
         patch.validate().map_err(|e|format!("unsupported cover: {e:?}"))?;
         Ok(patch)
