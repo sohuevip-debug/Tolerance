@@ -810,3 +810,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Joint projection and allocation workbench (development only)
 - Add 72nd and 73rd jobs, render joint-axis ordering, per-cell existence and uncontracted sufficient fixed-adjustable proof, and per-option route/cost/process evidence, containment, proof and Pareto status. Existing nominal face highlighting and stamped engineering summary retained. No physical pose preview or release. No tests.
+
+### Versioned joint allocation engineering proposal (development only)
+- `--floating-joint-allocation-review trim.json cylinders.json request.json`: explicit snapshot of document, anchor, variable order, target scope, candidate, cost policy and original Pareto IDs. Recalculate current allocation; proposal only when selected option remains on unchanged Pareto front with whole-box proof, contained process envelope and cost gate. Independent engineering evidence and expected original/proposed bound for every changed axis; parent and proposed revision IDs required. Output a proposal record only; no scenario/geometry/PMI edit, no release, reanalysis mandatory. No tests.

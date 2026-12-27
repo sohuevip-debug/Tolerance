@@ -8,7 +8,7 @@ use crate::{floating_envelope as floating,floating_case_qualification as qual,fl
 #[derive(Debug,Deserialize,Serialize,Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Axis{pub variable_id:String,pub unit:String}
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OptionInput{
     pub id:String,pub source:String,pub proposed_intervals:Vec<be::Interval>,
