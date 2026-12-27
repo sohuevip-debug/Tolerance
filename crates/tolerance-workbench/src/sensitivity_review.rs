@@ -34,7 +34,7 @@ struct VariableScreen{
     variable_id:String,unit:String,signed_bounds:[f64;2],probe_interval:Option<[f64;2]>,
     bound_faces:Vec<FaceKey>,binding_evidence:Vec<Value>,
     target_results:Vec<TargetScreen>,known_intersection:Option<[f64;2]>,unresolved_targets:usize,
-    independently_unreachable_targets:usize,pair_conflicts:Vec<Pair>,status:&'static str,
+    independently_unreachable_targets:usize,pair_conflicts:Vec<Pair>,status:&'static str,review_action:&'static str,
 }
 fn finite_bounds(b:[f64;2])->bool{b[0].is_finite()&&b[1].is_finite()&&b[0]<=b[1]}
 fn intersect(a:[f64;2],b:[f64;2])->Option<[f64;2]>{
@@ -166,9 +166,15 @@ pub fn build(project:&Project)->Result<Value,String>{
             else if common.is_none(){"known_targets_disjoint_in_single_variable_probe"}
             else if unresolved>0{"partial_screen_unresolved_targets"}
             else{"local_single_variable_interval_for_review"};
+        let review_action=match status{
+            "fixed_zero_interval_not_adjustable"=>"retain_fixed_variable",
+            "unprobed_no_advice"|"partial_screen_unresolved_targets"=>"review_probe_coverage_before_any_adjustment",
+            "one_or_more_targets_no_linear_offset_in_probe"|"known_targets_disjoint_in_single_variable_probe"=>"review_nominal_geometry_and_multiple_variables_with_nonlinear_solver",
+            _=>"choose_explicit_offset_vector_for_independent_nonlinear_recalculation",
+        };
         out.push(VariableScreen{variable_id:col.variable_id.clone(),unit:col.unit.clone(),signed_bounds:col.signed_bounds,probe_interval:probe,
             bound_faces:faces.into_iter().collect(),binding_evidence:bindings,target_results:screens,known_intersection:common,
-            unresolved_targets:unresolved,independently_unreachable_targets:unreachable,pair_conflicts:conflicts,status});
+            unresolved_targets:unresolved,independently_unreachable_targets:unreachable,pair_conflicts:conflicts,status,review_action});
     }
     let (route,route_report)=route_context(project,source,&request["sensitivity"]["model"])?;
     let (contribution,contribution_report)=contribution_context(project,source,&request)?;

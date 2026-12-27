@@ -11,15 +11,15 @@ use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as 
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup}
 impl Stage{
-    pub const ALL:[Self;13]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution];
+    pub const ALL:[Self;14]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup];
     pub fn source(self)->Job{match self{
         Self::Joint|Self::PropagationSensitivity=>Job::ParametricPropagation,
         Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess|Self::JointSensitivity=>Job::ParametricJointGdt,
         Self::PatternProcess=>Job::ParametricJointPattern,
         Self::RouteSpecification|Self::RouteSensitivity=>Job::ParametricGdtProcessOptions,
-        Self::SensitivityContribution=>Job::ParametricJointSensitivity,
+        Self::SensitivityContribution|Self::SensitivityFollowup=>Job::ParametricJointSensitivity,
         Self::Intake=>Job::ParametricGdtProcessPlan,Self::Evaluate=>Job::ParametricGdtObservationIntake,
     }}
     pub fn destination(self)->Job{match self{
@@ -29,6 +29,7 @@ impl Stage{
         Self::Intake=>Job::ParametricGdtObservationIntake,Self::Evaluate=>Job::ParametricGdtProcessOptions,
         Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity=>Job::ParametricJointSensitivity,
         Self::SensitivityContribution=>Job::ParametricContribution,
+        Self::SensitivityFollowup=>Job::ParametricPropagation,
     }}
     pub fn label(self)->&'static str{match self{
         Self::Joint=>"Define reviewed GD&T and same-case observations",Self::CommonDatum=>"Common datum qualification policy",
@@ -37,6 +38,7 @@ impl Stage{
         Self::Intake=>"Join external route observations",Self::Evaluate=>"Evaluate observed process routes",
         Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity=>"Screen dimensional sensitivity (reviewed probe steps)",
         Self::SensitivityContribution=>"Compare dimensional contribution with external process records",
+        Self::SensitivityFollowup=>"Re-solve explicitly reviewed dimensional offset cases (new propagation attachment)",
     }}
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -106,6 +108,13 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
         Stage::PropagationSensitivity=>sensitivity_fields(source_request(r)?)?,
         Stage::JointSensitivity=>{let source=source_request(r)?;let _:joint::Request=parse(&source)?;sensitivity_fields(source["model"].clone())?},
         Stage::RouteSensitivity=>sensitivity_fields(route_model(&source_request(r)?)?)?,
+        Stage::SensitivityFollowup=>{
+            let source=source_request(r)?;let a:sensitivity::Request=parse(&source)?;
+            let variables:Vec<_>=a.sensitivity.model.variables.iter().map(|_|Value::Null).collect();
+            // Old cases are locked into the source model, never silently
+            // reclassified as independent validation or measured observations.
+            (json!({"model":source["sensitivity"]["model"]}),json!({"cases":[{"id":"","values":variables}]}))
+        }
         Stage::SensitivityContribution=>{
             let source=source_request(r)?;let _:sensitivity::Request=parse(&source)?;
             (json!({"sensitivity":source["sensitivity"]}),json!({"process":null,"minimum_in_box_records":null,"maximum_outside_fraction":null,"local_linearization_evidence":""}))
@@ -166,6 +175,21 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
     let request=if matches!(draft.stage,Stage::PropagationSensitivity|Stage::JointSensitivity|Stage::RouteSensitivity){
         let threshold=request.remove("relative_screening_threshold").ok_or("missing sensitivity screening threshold")?;
         json!({"sensitivity":Value::Object(request),"relative_screening_threshold":threshold})
+    }else if draft.stage==Stage::SensitivityFollowup{
+        let mut model=request.remove("model").ok_or("missing fixed propagation model")?;
+        let original:prop::Scenario=parse(&model)?;
+        let cases=request.remove("cases").ok_or("missing new offset cases")?;
+        let typed:Vec<prop::Case>=parse(&cases)?;
+        let mut ids=std::collections::BTreeSet::new();
+        if !(1..=128).contains(&typed.len()){return Err("provide 1–128 explicit independently reviewed offset vectors".into())}
+        for c in &typed{
+            if c.id.trim().is_empty()||c.id=="nominal"||!ids.insert(c.id.as_str())||
+                original.cases.iter().any(|old|old.id==c.id)||c.values.len()!=original.variables.len()||
+                c.values.iter().zip(&original.variables).any(|(x,v)|!x.is_finite()||*x<v.lower||*x>v.upper){
+                return Err("new cases require fresh unique IDs and finite signed vectors in the locked variable order and bounds".into())
+            }
+        }
+        model["cases"]=cases;model["continuation"]=json!(false);model
     }else{Value::Object(request)};
     // Only schema validation here; the original CLI remains the numerical and
     // engineering validation authority, including case and face identities.
@@ -179,6 +203,7 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::Evaluate=>{let _:routes::Request=parse(&request)?;}
         Stage::PropagationSensitivity|Stage::JointSensitivity|Stage::RouteSensitivity=>{let _:sensitivity::Request=parse(&request)?;}
         Stage::SensitivityContribution=>{let _:contribution::Request=parse(&request)?;}
+        Stage::SensitivityFollowup=>{let _:prop::Scenario=parse(&request)?;}
     }
     Ok(request)
 }
