@@ -123,6 +123,54 @@ fn zone(c:&Check,o:&ObservedCheck,f:&FrameTrace)->Result<gdt::Zone,String>{
         _=>Err("observation kind does not match reviewed zone".into())
     }
 }
+/// Validate case identity, observation shape, sources and resource limits
+/// independently of a local solver result. Intake uses the same contract.
+pub(crate) fn observation_index(r:&Request)->Result<BTreeMap<&str,&Observations>,String>{
+    let s=&r.model;
+    let systems:BTreeMap<_,_>=r.datum_systems.iter().map(|d|(d.id.as_str(),d)).collect();
+    let checks:BTreeMap<_,_>=r.checks.iter().map(|c|(c.id.as_str(),c)).collect();
+    if systems.len()!=r.datum_systems.len()||checks.len()!=r.checks.len()||r.observations.len()>s.cases.len(){
+        return Err("invalid observation inventory or duplicate reviewed IDs".into())
+    }
+    let mut by_case=BTreeMap::new();let mut total_points=0usize;
+    for o in &r.observations{
+        let c=s.cases.iter().find(|c|c.id==o.case_id).ok_or("observation case absent from manufacturing model")?;
+        if c.values!=o.expected_variable_values||!present(&o.same_case_evidence)||by_case.insert(o.case_id.as_str(),o).is_some()||
+            o.checks.len()>r.checks.len()||o.locators.len()>systems.len(){return Err("stale or undocumented same-case observations".into())}
+        let mut check_ids=BTreeSet::new();let mut locator_ids=BTreeSet::new();
+        for l in &o.locators{
+            if !systems.get(l.datum_system_id.as_str()).is_some_and(|d|matches!(&d.mode,DatumMode::Observed321{..}))||
+                !locator_ids.insert(l.datum_system_id.as_str())||!present(&l.source)||
+                l.primary_points_mm.iter().chain(&l.secondary_points_mm).chain(std::iter::once(&l.tertiary_point_mm)).any(|p|!bounded_point(p)){
+                return Err("invalid same-case datum locator observation".into())
+            }
+        }
+        for v in &o.checks{
+            if !checks.contains_key(v.check_id.as_str())||!check_ids.insert(v.check_id.as_str())||!present(&v.source){return Err("duplicate or undocumented zone observation".into())}
+            let k=checks[v.check_id.as_str()];
+            let compatible=match (&k.zone,&v.observation){
+                (Zone::FixedNormalForm{..}|Zone::ParallelSlab{..}|Zone::PerpendicularSlab{..}|Zone::PlaneProfileFixed,Observation::Points{..})=>true,
+                (Zone::AxisParallelism{..}|Zone::AxisPosition{material:None},Observation::AxisSegment{observed_size_mm:None,size_source:None,..})=>true,
+                (Zone::AxisPosition{material:Some(_)},Observation::AxisSegment{observed_size_mm:Some(size),size_source:Some(source),..})=>
+                    size.is_finite()&&*size>0.0&&present(source),
+                _=>false,
+            };
+            if !compatible{return Err("observed geometry or size evidence does not match reviewed zone".into())}
+            match &v.observation{
+                Observation::Points{points_mm}=>{
+                    if !(3..=4096).contains(&points_mm.len())||points_mm.iter().any(|p|!bounded_point(p)){return Err("invalid finite zone sample set".into())}
+                    total_points=total_points.saturating_add(points_mm.len());
+                }
+                Observation::AxisSegment{endpoints_mm,..}=>{
+                    if endpoints_mm.iter().any(|p|!bounded_point(p)){return Err("invalid observed axis endpoints".into())}
+                    total_points=total_points.saturating_add(2);
+                }
+            }
+        }
+    }
+    if total_points>65536{return Err("joint GD&T observation budget exceeded".into())}
+    Ok(by_case)
+}
 pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let s=&r.model;let scene=exchange.validate().map_err(|e|format!("{e:?}"))?;
     if !(1..=16).contains(&r.datum_systems.len())||!(1..=32).contains(&r.checks.len())||
@@ -162,34 +210,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             }
         }
     }
-    let mut by_case=BTreeMap::new();let mut total_points=0usize;
-    for o in &r.observations{
-        let c=s.cases.iter().find(|c|c.id==o.case_id).ok_or("observation case absent from manufacturing model")?;
-        if c.values!=o.expected_variable_values||!present(&o.same_case_evidence)||by_case.insert(o.case_id.as_str(),o).is_some()||
-            o.checks.len()>r.checks.len()||o.locators.len()>systems.len(){return Err("stale or undocumented same-case observations".into())}
-        let mut check_ids=BTreeSet::new();let mut locator_ids=BTreeSet::new();
-        for l in &o.locators{
-            if !systems.get(l.datum_system_id.as_str()).is_some_and(|d|matches!(&d.mode,DatumMode::Observed321{..}))||
-                !locator_ids.insert(l.datum_system_id.as_str())||!present(&l.source)||
-                l.primary_points_mm.iter().chain(&l.secondary_points_mm).chain(std::iter::once(&l.tertiary_point_mm)).any(|p|!bounded_point(p)){
-                return Err("invalid same-case datum locator observation".into())
-            }
-        }
-        for v in &o.checks{
-            if !ids.contains(v.check_id.as_str())||!check_ids.insert(v.check_id.as_str())||!present(&v.source){return Err("duplicate or undocumented zone observation".into())}
-            match &v.observation{
-                Observation::Points{points_mm}=>{
-                    if !(3..=4096).contains(&points_mm.len())||points_mm.iter().any(|p|!bounded_point(p)){return Err("invalid finite zone sample set".into())}
-                    total_points=total_points.saturating_add(points_mm.len());
-                }
-                Observation::AxisSegment{endpoints_mm,..}=>{
-                    if endpoints_mm.iter().any(|p|!bounded_point(p)){return Err("invalid observed axis endpoints".into())}
-                    total_points=total_points.saturating_add(2);
-                }
-            }
-        }
-    }
-    if total_points>65536{return Err("joint GD&T observation budget exceeded".into())}
+    let by_case=observation_index(r)?;
     parametric_pose::validate_scenario(exchange,&s.assembly)?;
     let propagation=prop::evaluate(exchange,s)?;
     let mut cases=Vec::new();let mut targets:Vec<_>=r.checks.iter().map(|c|TargetSummary{check_id:c.id.clone(),feature:c.feature.clone(),passed:0,failed:0,unknown:0,observed_max_deviation_mm:None}).collect();

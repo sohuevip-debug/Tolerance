@@ -10,6 +10,7 @@ use crate::{fit,parametric_joint_gdt as joint,parametric_joint_pattern as patter
 pub enum Analysis{Individual{request:joint::Request},Pattern{request:pattern::Request}}
 impl Analysis{
     pub(crate) fn joint(&self)->&joint::Request{match self{Self::Individual{request}=>request,Self::Pattern{request}=>&request.analysis}}
+    pub(crate) fn joint_mut(&mut self)->&mut joint::Request{match self{Self::Individual{request}=>request,Self::Pattern{request}=>&mut request.analysis}}
     fn patterns(&self)->&[pattern::Group]{match self{Self::Individual{..}=>&[],Self::Pattern{request}=>&request.patterns}}
 }
 #[derive(Debug,Serialize)]
@@ -25,7 +26,7 @@ pub enum TargetKind{Dimension,Zone,Pattern}
 #[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TargetPolicy{pub kind:TargetKind,pub id:String,pub minimum_pass_fraction:f64}
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route{
     pub id:String,pub process_evidence:String,pub cost_evidence:String,
@@ -34,7 +35,7 @@ pub struct Route{
     /// Includes all recurring costs, excludes the separately specified lot setup.
     pub recurring_cost_per_started_unit:f64,pub setup_cost_per_lot:f64,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request{
     pub analysis:Analysis,pub routes:Vec<Route>,pub baseline_route_id:String,
@@ -86,7 +87,7 @@ fn dominates(a:&RouteResult,b:&RouteResult)->bool{
         a.targets.iter().zip(&b.targets).any(|(x,y)|x.pass_fraction_bounds[0]>y.pass_fraction_bounds[0]);
     no_worse&&strict
 }
-pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)->Result<Report,String>{
+pub(crate) fn validate_route_membership(r:&Request)->Result<(),String>{
     let a=r.analysis.joint();
     if !(2..=16).contains(&r.routes.len())||!present(&r.reviewer)||!present(&r.comparability_evidence)||!present(&r.cost_unit)||
         !(1..=100_000_000).contains(&r.lot_size)||!fraction(r.minimum_joint_pass_fraction)||!fraction(r.maximum_unknown_fraction)||
@@ -94,6 +95,7 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
         return Err("process comparison requires reviewed route evidence and independent bounded cases (continuation disabled)".into())
     }
     let ids:BTreeSet<_>=a.model.cases.iter().map(|v|v.id.as_str()).collect();
+    if ids.len()!=a.model.cases.len()||ids.iter().any(|id|!present(id)||*id=="nominal"){return Err("invalid or duplicate route case identity".into())}
     let mut seen=BTreeSet::new();let mut routes=BTreeSet::new();
     for route in &r.routes{
         if !present(&route.id)||!routes.insert(route.id.as_str())||!present(&route.process_evidence)||!present(&route.cost_evidence)||
@@ -107,6 +109,11 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
         }
     }
     if seen!=ids||!routes.contains(r.baseline_route_id.as_str()){return Err("all model cases must be assigned exactly once and baseline route must exist".into())}
+    Ok(())
+}
+pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)->Result<Report,String>{
+    validate_route_membership(r)?;
+    let a=r.analysis.joint();
     let mut inventory=BTreeMap::<(TargetKind,&str),Vec<FaceKey>>::new();
     for m in &a.model.measurements{inventory.insert((TargetKind::Dimension,m.id.as_str()),vec![m.a.face.clone(),m.b.face.clone()]);}
     for k in &a.checks{inventory.insert((TargetKind::Zone,k.id.as_str()),vec![k.feature.clone()]);}
