@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions){
-        let q=if r.job==Job::FloatingCaseProcessOptions{&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingDatumDiagnostics){
+        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -61,7 +61,27 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["finite_existence_bounds"]),first(t,&["unknown_fraction"]),first(t,&["total_cost_per_started_unit"]),first(t,&["meets_finite_policy"]));
             }
         }
-        out.push_str("\nNumerical first-order witnesses only; no physical seated pose, yield or whole-profile certification.\n");
+        if r.job==Job::FloatingCaseSensitivity{
+            metrics(out,v,&["anchor_case_id","anchor_status","requires_engineering_confirmation"]);
+            out.push_str("\n| Variable | Direction | Actual delta | Unit | Transition | Existence change bounds |\n|---|---|---|---|---|---|\n");
+            for t in v["variables"].as_array().into_iter().flatten(){for ch in t["challenges"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["variable_id"]),first(ch,&["direction"]),first(ch,&["actual_delta"]),first(t,&["unit"]),first(ch,&["transition"]),first(ch,&["existence_change_bounds"]));
+            }}
+        }else if r.job==Job::FloatingDatumDiagnostics{
+            let d=&v["datum_diagnostics"];
+            metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);
+            out.push_str("\n| Frame | Priority | Case | Original | Released | Interpretation |\n|---|---|---|---|---|---|\n");
+            for t in d["comparisons"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["frame_id"]),first(t,&["priority"]),first(t,&["case_id"]),first(t,&["original_status"]),first(t,&["released_status"]),first(t,&["interpretation"]));
+            }
+        }
+        if q["profile_bounds"].as_array().is_some_and(|a|!a.is_empty()){
+            out.push_str("\n| Profile | Original signed limits mm | Sufficient node limits mm | Interpolation remainder mm |\n|---|---|---|---|\n");
+            for t in q["profile_bounds"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["id"]),first(t,&["original_limits_mm"]),first(t,&["sufficient_node_limits_mm"]),first(t,&["interpolation_remainder_mm"]));
+            }
+        }
+        out.push_str("\nNumerical first-order witnesses only; no physical seated pose, yield or arbitrary whole-profile certification. Modeled profile sufficient limits rely on reviewed interpolation.\n");
     }else if r.job==Job::ParametricReviewPacket{
         metrics(out,v,&["model_id","training_data_id","total_ranked_rows","omitted_review_rows","excluded_not_functional"]);
     }else if r.job==Job::ParametricReviewRound{

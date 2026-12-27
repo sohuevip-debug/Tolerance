@@ -765,3 +765,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Explicit datum stage constraint conflict diagnosis (development only)
 - `--floating-datum-diagnostics trim.json cylinders.json request.json`: re-use the compiled floating model and fixed-case acceptance, counterfactually omit only the selected stage locator rows / required ideal boundary. Preserve all other bands, target scope, fixed vectors and column bounds. Compare to original case, report potential-rank evidence and recovered numerical witness or contradictory monotonicity requiring review. Never change original model, assume ordered seating or approve a physical datum release. No compile/tests.
+
+### Modeled profile and floating diagnostics workbench (development only)
+- Add two jobs (67 total), show necessary/sufficient profile search evidence and inward limits, per-variable challenge transition bounds and selected datum stage release comparison, nominal face links and stamped engineering report. No finite pose preview, physical datum change, yield or compile/tests.

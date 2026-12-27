@@ -14,7 +14,10 @@ fn case(ui:&mut egui::Ui,t:&Value){
     ui.label(format!("{} · {}",text(&t["id"]),text(&t["status"])));
     ui.label(format!("Signed manufacturing offsets: {}",text(&t["values"])));
     if t["status"].as_str()==Some("outside_reviewed_model_domain"){ui.label(format!("Outside variables: {}",text(&t["outside_variable_ids"]))) ;return}
-    ui.collapsing("Selected common configuration search",|ui|search(ui,&t["selected_search"]));
+    ui.collapsing(format!("Selected search · {}",text(&t["selected_search_scope"])),|ui|search(ui,&t["selected_search"]));
+    if !t["necessary_profile_search"].is_null(){
+        ui.collapsing("Necessary profile node search (not a whole-field witness)",|ui|search(ui,&t["necessary_profile_search"]));
+    }
     ui.collapsing("Base assembly / datum feasibility diagnosis",|ui|search(ui,&t["base_search"]));
     let w=&t["witness"];
     if !w.is_null(){
@@ -34,7 +37,7 @@ fn case(ui:&mut egui::Ui,t:&Value){
 }
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut highlight=false;
-    let q=if job==Job::FloatingCaseProcessOptions{&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
+    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
     ui.small("Fixed manufacturing offsets and shared adjustable columns in a reviewed first-order numerical model; no physical seating or manufacturing-yield certificate.");
     ui.label(format!("Witnessed {} · infeasible in model {} · unresolved {} · outside domain {}",text(&q["witnessed"]),text(&q["infeasible_in_model"]),text(&q["unresolved"]),text(&q["outside_domain"])));
@@ -52,7 +55,11 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                 }
             });
         }
-        ui.small("Profile node selections are node checks, not whole-profile qualification.");
+        ui.small("Profile node selections are node checks. Whole-field selections require explicit interpolation evidence; contracted node limits are sufficient, original node limits necessary.");
+        for t in q["profile_bounds"].as_array().into_iter().flatten(){
+            ui.label(format!("Profile {} · original limits {} mm · sufficient node limits {} mm",text(&t["id"]),text(&t["original_limits_mm"]),text(&t["sufficient_node_limits_mm"])));
+            ui.label(format!("Interpolation remainder {} mm · nominal geometry error (reported separately) {} mm",text(&t["interpolation_remainder_mm"]),text(&t["geometry_error_mm"])));
+        }
     });
     if job==Job::FloatingCaseProcessOptions{
         ui.heading(format!("Route {}",text(&item["id"])));
@@ -65,6 +72,30 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                 ui.collapsing(format!("{} · {}",text(id),text(&t["status"])),|ui|case(ui,t));
             }
         }
+    }else if job==Job::FloatingCaseSensitivity{
+        ui.heading(format!("Variable challenge · {} ({})",text(&item["variable_id"]),text(&item["unit"])));
+        ui.label(format!("Anchor {} · {} · offsets {}",text(&report["anchor_case_id"]),text(&report["anchor_status"]),text(&report["anchor_values"])));
+        ui.label(format!("Witness losses {} · recoveries {} · unresolved {} · outside {}",text(&item["observed_loss_count"]),text(&item["observed_recovery_count"]),text(&item["unresolved_count"]),text(&item["outside_domain_count"])));
+        ui.small("One-variable challenges compare model existence, not a derivative or sensitivity of unique assembly pose.");
+        for ch in item["challenges"].as_array().into_iter().flatten(){
+            ui.collapsing(format!("{} · actual delta {} · {}",text(&ch["direction"]),text(&ch["actual_delta"]),text(&ch["transition"])),|ui|{
+                ui.label(format!("Requested delta {} · actual delta {} {} · change bounds {}",text(&ch["requested_delta"]),text(&ch["actual_delta"]),text(&ch["unit"]),text(&ch["existence_change_bounds"])));
+                ui.label(format!("Step evidence: {}",text(&ch["evidence"])));
+                if let Some(t)=q["cases"].as_array().and_then(|a|a.iter().find(|t|t["id"]==ch["case_id"])){case(ui,t);}
+            });
+        }
+    }else if job==Job::FloatingDatumDiagnostics{
+        let d=&report["datum_diagnostics"];
+        ui.heading(format!("Counterfactual datum stage · {} / {}",text(&item["frame_id"]),text(&item["priority"])));
+        ui.label(format!("Recovered model witnesses {} · contradictory classifications {}",text(&d["recovered_model_witnesses"]),text(&d["contradictory_classifications"])));
+        ui.label(format!("Original {} · released {} · {}",text(&item["original_status"]),text(&item["released_status"]),text(&item["interpretation"])));
+        ui.label(format!("Removed row indices {} · removed required boundary {}",text(&item["removed_row_indices"]),text(&item["removed_required_boundary_index"])));
+        ui.label(format!("Original potential rank before {} / after {}",text(&item["original_potential_rank_before"]),text(&item["original_potential_rank_after"])));
+        ui.small("Counterfactual omission of one model stage only. Not an actual datum change or standards-priority seating result.");
+        if let Ok(k)=serde_json::from_value::<FaceKey>(item["face"].clone()){
+            if ui.button(format!("Nominal datum face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);highlight=true;}
+        }
+        ui.collapsing("Counterfactual case and numerical witness",|ui|case(ui,&item["released_case"]));
     }else{case(ui,item)}
     highlight
 }
