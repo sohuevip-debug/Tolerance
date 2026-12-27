@@ -42,9 +42,8 @@ pub(crate) fn discover_with_contacts(scene:&ValidatedScene,planes:&TrimInput,ran
     patches.sort_by(|a,b|a.face.cmp(&b.face));
     let contact_pairs:BTreeSet<_>=contacts.candidates.iter().map(|c|((&c.a).min(&c.b),(&c.a).max(&c.b))).collect();
     let mut candidates=Vec::new();let mut checked=0;let mut truncated=false;let mut contact_pair_exclusions=0usize;
-    'pairs:for (i,a) in patches.iter().enumerate(){for b in &patches[i+1..]{
-        if checked==p.max_pair_checks{truncated=true;break 'pairs}checked+=1;
-        if a.face.occurrence_key==b.face.occurrence_key{continue}
+    for (a,b) in contact::cross_occurrence_pairs(&patches,|p|p.face.occurrence_key.as_str())?{
+        if checked==p.max_pair_checks{truncated=true;break}checked+=1;
         // A pair already retained by the finite-contact policy is not an
         // independently inferred open functional gap. Explicit targets and
         // confirmed contact tolerances remain available in the existing jobs.
@@ -72,7 +71,7 @@ pub(crate) fn discover_with_contacts(scene:&ValidatedScene,planes:&TrimInput,ran
         if area<p.min_overlap_mm2{continue}
         candidates.push(Candidate{target:Target{start:a.face.clone(),end:b.face.clone(),direction:n},
             nominal_gap_mm:nominal,projected_overlap_mm2:area,separation_interval_mm:[lo,hi],geometry_error_sum_mm:error});
-    }}
+    }
     candidates.sort_by(|a,b|b.projected_overlap_mm2.total_cmp(&a.projected_overlap_mm2)
         .then_with(||a.nominal_gap_mm.total_cmp(&b.nominal_gap_mm)).then_with(||a.target.start.cmp(&b.target.start)).then_with(||a.target.end.cmp(&b.target.end)));
     let candidate_count=candidates.len();let mut reviewed=0;let mut rejections=Vec::new();let mut output=Vec::new();let mut targets=Vec::new();

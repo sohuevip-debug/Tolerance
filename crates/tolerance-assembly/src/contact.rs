@@ -34,7 +34,7 @@ pub struct ContactCandidate {
 #[derive(Debug,Serialize)]
 pub struct ContactReport {
     pub candidates:Vec<ContactCandidate>,
-    pub checked_pairs:usize,
+    /// Cross-occurrence pairs evaluated; same-body pairs are ineligible.\n    pub checked_pairs:usize,
     pub truncated:bool,
     pub skipped_unsupported:usize,
 }
@@ -105,6 +105,22 @@ pub(crate) fn overlap(p:Vec<P2>,q:&[P2])->Result<f64,String>{
     if !a.is_finite(){return Err("area overflow".into())}Ok(a)
 }
 struct Patch<'a>{data:&'a PlanarPatch,n:[f64;3],point:[f64;3],error:f64}
+/// Enumerate only cross-occurrence pairs in an already occurrence-sorted
+/// catalog. Same-body exclusions cost O(n), not O(n²) pair budget/work.
+pub(crate) fn cross_occurrence_pairs<'a,T:'a>(items:&'a [T],key:impl Fn(&'a T)->&'a str)
+    ->Result<impl Iterator<Item=(&'a T,&'a T)>+'a,String>{
+    let mut ends=vec![items.len();items.len()];
+    let mut end=items.len();
+    for i in (0..items.len()).rev(){
+        if i+1<items.len(){
+            let a=key(&items[i]);let b=key(&items[i+1]);
+            if a>b{return Err("cross-occurrence catalog is not sorted".into())}
+            if a!=b{end=i+1;}
+        }
+        ends[i]=end;
+    }
+    Ok(items.iter().zip(ends).flat_map(move |(a,end)|items[end..].iter().map(move |b|(a,b))))
+}
 pub fn discover(scene:&ValidatedScene,input:&TrimInput,policy:ContactPolicy)->Result<ContactReport,String>{
     if input.document_key!=scene.document_key{return Err("trim document mismatch".into())}
     if !policy.max_gap_mm.is_finite()||policy.max_gap_mm<=0.||!policy.min_overlap_mm2.is_finite()||
@@ -137,11 +153,10 @@ pub fn discover(scene:&ValidatedScene,input:&TrimInput,policy:ContactPolicy)->Re
         patches.insert(&p.face,Patch{data:p,n,point:plane.point_mm,error});
     }
     let patches:Vec<_>=patches.into_values().collect();
-    for (i,a) in patches.iter().enumerate(){for b in &patches[i+1..]{
+    for (a,b) in cross_occurrence_pairs(&patches,|p|p.data.face.occurrence_key.as_str())?{
         if report.checked_pairs>=policy.max_pairs{report.truncated=true;return Ok(report)}
         report.checked_pairs+=1;
-        if a.data.face.occurrence_key==b.data.face.occurrence_key||
-            dot(a.n,b.n)>=0.||norm(cross(a.n,b.n))>1e-10{continue}
+        if dot(a.n,b.n)>=0.||norm(cross(a.n,b.n))>1e-10{continue}
         // Bound separation over both complete convex domains, not only anchors.
         let mut gap=0.0_f64;
         for d in a.data.vertices_mm.iter().map(|p|dot(b.n,sub(*p,b.point)).abs())
@@ -161,7 +176,7 @@ pub fn discover(scene:&ValidatedScene,input:&TrimInput,policy:ContactPolicy)->Re
         if area<policy.min_overlap_mm2{continue}
         report.candidates.push(ContactCandidate{a:a.data.face.clone(),b:b.data.face.clone(),projected_overlap_mm2:area,
             max_absolute_separation_mm:gap,requires_engineering_confirmation:true});
-    }}
+    }
     Ok(report)
 }
 

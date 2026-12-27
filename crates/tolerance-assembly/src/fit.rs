@@ -37,7 +37,7 @@ pub struct FitCandidate {
 pub struct FitReport {
     pub candidates:Vec<FitCandidate>,
     pub skipped_unsupported:usize,
-    pub checked_pairs:usize,pub truncated:bool,
+    /// Cross-occurrence, opposite material-side pairs evaluated.\n    pub checked_pairs:usize,pub truncated:bool,
 }
 #[derive(Clone,Copy)]
 pub struct FitPolicy {
@@ -84,12 +84,19 @@ pub fn discover(scene:&ValidatedScene,input:&CylinderTrimInput,policy:FitPolicy)
         policy.max_pairs==0||policy.max_pairs>1_000_000||input.cylinders.len()>100_000{return Err("invalid fit policy".into())}
     let (bands,skipped_unsupported)=validated_bands(scene,input)?;
     let mut out=FitReport{candidates:vec![],skipped_unsupported,checked_pairs:0,truncated:false};
-    for (i,a) in bands.iter().enumerate(){for b in &bands[i+1..]{
+    // Material-side roles are already validated sidecar evidence. Same-role
+    // and same-occurrence pairs cannot be fits, so neither consumes search
+    // budget. Both filtered lists retain the stable FaceKey ordering.
+    let holes:Vec<_>=bands.iter().filter(|b|b.p.material_side==MaterialSide::OutsideRadius).collect();
+    let shafts:Vec<_>=bands.iter().filter(|b|b.p.material_side==MaterialSide::InsideRadius).collect();
+    for h in holes{
+        let occurrence=h.p.face.occurrence_key.as_str();
+        let lo=shafts.partition_point(|s|s.p.face.occurrence_key.as_str()<occurrence);
+        let hi=shafts.partition_point(|s|s.p.face.occurrence_key.as_str()<=occurrence);
+        for &s in shafts[..lo].iter().chain(&shafts[hi..]){
         if out.checked_pairs>=policy.max_pairs{out.truncated=true;return Ok(out)}
         out.checked_pairs+=1;
-        if a.p.face.occurrence_key==b.p.face.occurrence_key||a.p.material_side==b.p.material_side||
-           !aligned(a.c.axis_direction,b.c.axis_direction,1e-10){continue}
-        let (h,s)=if a.p.material_side==MaterialSide::OutsideRadius{(a,b)}else{(b,a)};
+        if !aligned(h.c.axis_direction,s.c.axis_direction,1e-10){continue}
         let mut off=0.0_f64;
         for d in h.p.axis_endpoints_mm.iter().map(|p|offset(*p,s.c)).chain(s.p.axis_endpoints_mm.iter().map(|p|offset(*p,h.c))){
             if !d.is_finite(){return Err("axis offset overflow".into())}off=off.max(d);
