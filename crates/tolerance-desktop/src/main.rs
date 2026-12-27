@@ -19,7 +19,7 @@ use std::{path::PathBuf,sync::mpsc::{self,Receiver,TryRecvError},thread,time::{D
 use tolerance_workbench::{self as wb,Geometry,GeometryFiles,Job,Project,Report};
 use tolerance_drafton_bridge::exchange::{FaceKey,AnalyticSurface};
 use viewport::{Preview,View};
-use wb::{candidate_review::{self,Kind,ReviewSession,Attachment},catalog::Family,guided::{Goal,Phase}};
+use wb::{candidate_review::{self,Kind,ReviewSession},casebook::{self,Case},catalog::Family,guided::{Goal,Phase}};
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page { Model, Target, Analyze, Optimize, Report }
 impl Page{
@@ -27,7 +27,7 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Attachment),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
@@ -73,7 +73,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
     }
 }
 impl Workbench{
-    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
+    fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.casebook.active=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
     fn invalidate_report(&mut self){self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
@@ -116,14 +116,19 @@ impl Workbench{
                 self.candidate_review=Some(session);self.page=Page::Target;self.show_report=false;self.show_native=false;self.show_pose=false;
                 self.status="Candidate source verified. Complete engineering review; no calculation yet.".into();
             }
-            Ok(Finished::CandidateAttachment(a))=>{
-                let job=a.kind.destination();
-                if a.paths.len()!=job.roles().len(){self.status="Unexpected candidate attachment schema".into();return}
-                self.project.jobs.insert(job,a.paths);
-                self.invalidate_report();
-                self.goal=match a.kind{Kind::Axial=>Goal::Axial,Kind::Radial=>Goal::Radial};
-                self.phase=Phase::Analysis;self.job=job;self.family=job.family();self.page=Page::Analyze;
-                self.show_report=false;self.status=format!("Reviewed request attached from {}. Run calculation explicitly.",a.directory.display());
+            Ok(Finished::CandidateAttachment(c))=>{
+                match self.project.casebook.add(c.clone()){
+                    Ok(())=>{self.apply_case(c,None,None);self.status="Reviewed target saved as an independent case. Run calculation explicitly.".into();}
+                    Err(e)=>self.status=e,
+                }
+            }
+            Ok(Finished::CaseActivated(a))=>self.apply_case(a.case,a.report,a.notice),
+            Ok(Finished::CaseCalculated(c))=>{
+                if let Some(case)=self.project.casebook.cases.iter_mut().find(|a|a.directory==c.id){
+                    case.result=Some(c.result);
+                    self.project.record_report(c.report);self.finish_report();
+                    self.status="Case calculation archived independently. Review results and save the project.".into();
+                }else{self.status="Case no longer exists in project; report file retained.".into();}
             }
             Ok(Finished::Overview(v))=>{self.overview=Some(v);self.status="Evidence inventory refreshed; current means source stamps matched, not engineering approval.".into();}
             Ok(Finished::Guided(reports))=>{
@@ -139,6 +144,17 @@ impl Workbench{
             Ok(Finished::Selection(d))=>{self.status=if d.path.is_some(){"Nominal dimension and candidate path created; not approved.".into()}else{format!("Nominal annotation only: {}",d.path_error.as_deref().unwrap_or("no path"))};self.dimension=Some(d);self.show_report=false;}
             Err(e)=>{self.status=e;self.report_current=false;self.native_current=false;self.native_pair=None;}
         }
+    }
+    fn apply_case(&mut self,c:Case,report:Option<Report>,notice:Option<String>){
+        let job=c.job;
+        self.invalidate_report();
+        self.project.jobs.insert(job,c.paths());
+        self.project.casebook.active=Some(c.directory.clone());
+        self.goal=if job==Job::ApprovedAxial{Goal::Axial}else{Goal::Radial};
+        self.phase=Phase::Analysis;self.job=job;self.family=job.family();self.page=Page::Analyze;
+        self.show_report=false;self.acknowledged=false;
+        self.status=notice.unwrap_or_else(||format!("Opened reviewed target {}",c.label));
+        if let Some(r)=report{self.project.record_report(r);self.finish_report();}
     }
     fn finish_report(&mut self){
         self.candidate_review=None;
@@ -248,6 +264,29 @@ impl Workbench{
             ui.small("Unified request defaults are editable search bounds, not tolerance requirements.");
         }
     }
+    fn case_controls(&mut self,ui:&mut egui::Ui){
+        let mut open=None;
+        ui.collapsing(format!("Reviewed target cases ({})",self.project.casebook.cases.len()),|ui|{
+            ui.small("Independent target inputs and results; combined manufacturing yield is not inferred.");
+            if self.project.casebook.cases.is_empty(){ui.label("Review an axial or radial candidate to create a case.");}
+            for c in &self.project.casebook.cases{
+                ui.push_id(&c.directory,|ui|{
+                    let active=self.project.casebook.active.as_ref()==Some(&c.directory);
+                    ui.label(format!("{}{}",c.label,if active{" · active"}else{""}));
+                    ui.small(&c.document_key);
+                    let same_revision=self.project.document_key.as_ref()==Some(&c.document_key)&&c.inputs.get(..3)==Some(self.project.geometry_stamps.as_slice());
+                    if !same_revision{ui.colored_label(Color32::YELLOW,"Different geometry revision");}
+                    else if c.result.is_some(){ui.small("Stored result · verify on open");}
+                    else{ui.small("Reviewed inputs · no stored result");}
+                    if ui.add_enabled(same_revision&&self.geometry.is_some(),egui::Button::new("Open case")).clicked(){open=Some(c.directory.clone());}
+                });
+            }
+        });
+        if let Some(id)=open{
+            let p=self.project.clone();let ctx=ui.ctx().clone();
+            self.start(&ctx,move||casebook::activate(&p,&id).map(Finished::CaseActivated));
+        }
+    }
     fn candidate_controls(&mut self,ui:&mut egui::Ui){
         if self.candidate_review.is_some(){
             let mut cancel=false;let mut save=false;
@@ -274,7 +313,11 @@ impl Workbench{
                     let dir=parent.join(format!("tolerance-review-{clock}"));
                     if let Some(session)=self.candidate_review.clone(){
                         let p=self.project.clone();let ctx=ui.ctx().clone();
-                        self.start(&ctx,move||candidate_review::save_review(&p,&session,&dir).map(Finished::CandidateAttachment));
+                        self.start(&ctx,move||{
+                            if p.casebook.cases.len()>=casebook::MAX_CASES{return Err("Reviewed case limit reached".into())}
+                            let a=candidate_review::save_review(&p,&session,&dir)?;
+                            casebook::from_review(&p,&session,&a).map(Finished::CandidateAttachment)
+                        });
                     }
                 }
             }
@@ -379,7 +422,11 @@ impl Workbench{
             ui.label(job.label());
             for (role,path) in job.roles().iter().zip(self.project.args_mut(job)){changed|=field(ui,role,path,true);}
         }
-        if changed{self.invalidate_report();}
+        if changed{
+            self.project.casebook.active=None;self.invalidate_report();
+        }
+        let case_id=if phase==Phase::Analysis&&jobs.len()==1{casebook::active_for(&self.project,jobs[0]).map(|c|c.directory.clone())}else{None};
+        if case_id.is_some(){ui.small("Calculating the active reviewed target case; report will be archived separately.");}
         let gaps=wb::guided::missing(&self.project,self.goal,phase);
         if !gaps.is_empty(){ui.colored_label(Color32::YELLOW,"Required inputs");for gap in &gaps{ui.small(gap);}}
         if phase.requires_confirmation(){
@@ -390,7 +437,11 @@ impl Workbench{
         if ui.add_enabled(ready,egui::Button::new(if optimization{"Calculate optimization proposal"}else{"Run selected analysis stage"})).clicked(){
             let p=self.project.clone();let goal=self.goal;let ack=self.acknowledged;let ctx=ui.ctx().clone();
             self.acknowledged=false;self.report_current=false;
-            self.start(&ctx,move||wb::guided::run_guided(&p,goal,phase,ack).map(Finished::Guided));
+            if let Some(id)=case_id{
+                self.start(&ctx,move||casebook::calculate(&p,&id,ack).map(Finished::CaseCalculated));
+            }else{
+                self.start(&ctx,move||wb::guided::run_guided(&p,goal,phase,ack).map(Finished::Guided));
+            }
         }
     }
     fn route_evidence(&mut self,ui:&mut egui::Ui){
@@ -442,7 +493,14 @@ impl Workbench{
         });
         let mut changed=false;
         for (role,path) in self.job.roles().iter().zip(self.project.args_mut(self.job)){changed|=field(ui,role,path,true);}
-        if changed{self.invalidate_report();}
+        if changed{
+            if self.project.casebook.active.as_deref().and_then(|id|self.project.casebook.get(id)).is_some_and(|c|c.job==self.job){self.project.casebook.active=None;}
+            self.invalidate_report();
+        }
+        if casebook::active_for(&self.project,self.job).is_some(){
+            ui.small("Active reviewed case: use guided reviewed calculation to archive its result.");
+            return
+        }
         if ui.add_enabled(self.geometry.is_some(),egui::Button::new("Run expert task")).clicked(){
             let p=self.project.clone();let j=self.job;let ctx=ui.ctx().clone();
             self.report_current=false;self.acknowledged=false;self.start(&ctx,move||wb::run(&p,j).map(Finished::Report));
@@ -453,7 +511,7 @@ impl Workbench{
         match self.page{
             Page::Model=>self.model_controls(ui),
             Page::Target=>{
-                self.goal_picker(ui);self.candidate_controls(ui);
+                self.goal_picker(ui);self.case_controls(ui);self.candidate_controls(ui);
                 if self.candidate_review.is_none(){ui.separator();self.target_tools(ui);}
             },
             Page::Analyze=>self.guided_controls(ui,false),
@@ -462,6 +520,7 @@ impl Workbench{
                 if self.report_current{ui.label("Current calculation evidence available.");}else{ui.label("No current calculation evidence.");}
                 ui.small("Review source, limitations and approval state in the report view.");
                 if self.project.report.as_ref().is_some_and(|r|matches!(r.job,Job::AutoModel|Job::DraftAxial|Job::DraftRadial))&&ui.button("Review candidate targets").clicked(){self.page=Page::Target;self.show_report=false;self.show_native=false;}
+                self.case_controls(ui);
                 self.route_evidence(ui);
                 if ui.button("Show report").clicked(){self.show_report=true;self.show_native=false;}
             }
