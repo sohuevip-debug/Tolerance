@@ -30,7 +30,7 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),JointPolicy(shared_review::PolicyDraft),JointPolicyAttachment(joint_review::Attachment),JointProcess(joint_review::ProcessDraft),GdtHandoff(wb::gdt_handoff::Completed),GdtMatrix(wb::gdt_matrix::Review),SensitivityReview(Value),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),JointPolicy(shared_review::PolicyDraft),JointPolicyAttachment(joint_review::Attachment),JointProcess(joint_review::ProcessDraft),GdtHandoff(wb::gdt_handoff::Completed),GdtMatrix(wb::gdt_matrix::Review),SensitivityReview(Value),RiskReview(Value),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
@@ -38,13 +38,13 @@ struct Workbench{
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
-    report_section:usize,network_state:network::State,gdt_matrix:Option<wb::gdt_matrix::Review>,matrix_frontier_only:bool,matrix_row:usize,sensitivity_review:Option<Value>,sensitivity_row:usize,
+    report_section:usize,network_state:network::State,gdt_matrix:Option<wb::gdt_matrix::Review>,matrix_frontier_only:bool,matrix_row:usize,sensitivity_review:Option<Value>,sensitivity_row:usize,risk_review:Option<Value>,risk_row:usize,
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
     job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,case_summary:None,show_case_summary:false,shared_selected:BTreeSet::new(),shared_draft:None,shared_reviewer:String::new(),shared_source:String::new(),shared_confirmed:false,shared_policy:None,policy_confirmed:false,joint_selected:BTreeSet::new(),joint_rotation:String::new(),spatial_draft:None,spatial_confirmed:false,joint_draft:None,joint_confirmed:false,policy_route:Job::OptimizeShared,joint_process:None,process_confirmed:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
-    report_section:0,network_state:network::State::default(),gdt_matrix:None,matrix_frontier_only:false,matrix_row:0,sensitivity_review:None,sensitivity_row:0,show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
+    report_section:0,network_state:network::State::default(),gdt_matrix:None,matrix_frontier_only:false,matrix_row:0,sensitivity_review:None,sensitivity_row:0,risk_review:None,risk_row:0,show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
 fn field(ui:&mut egui::Ui,label:&str,path:&mut PathBuf,json:bool)->bool{
     ui.label(label);
@@ -77,7 +77,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
 }
 impl Workbench{
     fn clear_geometry(&mut self){self.joint_selected.clear();self.shared_selected.clear();self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.casebook.active=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
-    fn invalidate_report(&mut self){self.gdt_matrix=None;self.sensitivity_review=None;self.joint_process=None;self.process_confirmed=false;self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;self.shared_policy=None;self.policy_confirmed=false;self.shared_draft=None;self.shared_confirmed=false;self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn invalidate_report(&mut self){self.gdt_matrix=None;self.sensitivity_review=None;self.risk_review=None;self.joint_process=None;self.process_confirmed=false;self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;self.shared_policy=None;self.policy_confirmed=false;self.shared_draft=None;self.shared_confirmed=false;self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
@@ -94,7 +94,7 @@ impl Workbench{
         thread::spawn(move||{let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_|Err("background operation panicked".into()));let _=tx.send(result);ctx.request_repaint();});
         self.worker=Some(rx);self.status="Working in background…".into();
     }
-    fn load(&mut self,ctx:&egui::Context){self.gdt_matrix=None;self.sensitivity_review=None;
+    fn load(&mut self,ctx:&egui::Context){self.gdt_matrix=None;self.sensitivity_review=None;self.risk_review=None;
         self.joint_process=None;self.process_confirmed=false;
         self.joint_selected.clear();self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;
         self.shared_policy=None;self.policy_confirmed=false;
@@ -181,6 +181,10 @@ impl Workbench{
                 self.case_summary=Some(v);self.show_case_summary=true;self.show_report=true;self.show_native=false;self.page=Page::Report;
                 self.status="Reviewed case summary refreshed; counts are independent, not joint yield.".into();
             }
+            Ok(Finished::RiskReview(v))=>{
+                self.risk_review=Some(v);self.risk_row=0;self.page=Page::Report;self.show_report=true;self.show_native=false;self.show_case_summary=false;
+                self.status="Risk and knowledge evidence refreshed. No specifications or semantic labels changed.".into();
+            }
             Ok(Finished::SensitivityReview(v))=>{
                 self.sensitivity_review=Some(v);self.sensitivity_row=0;self.page=Page::Report;self.show_report=true;self.show_native=false;self.show_case_summary=false;
                 self.status="Local dimensional conflict screening refreshed; no specifications or production records modified.".into();
@@ -229,7 +233,7 @@ impl Workbench{
         self.status=notice.unwrap_or_else(||format!("Opened reviewed target {}",c.label));
         if let Some(r)=report{self.project.record_report(r);self.finish_report();}
     }
-    fn finish_report(&mut self){self.gdt_matrix=None;self.sensitivity_review=None;
+    fn finish_report(&mut self){self.gdt_matrix=None;self.sensitivity_review=None;self.risk_review=None;
         self.joint_process=None;self.process_confirmed=false;
         self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;
         self.shared_policy=None;self.policy_confirmed=false;
@@ -402,6 +406,77 @@ impl Workbench{
     fn prepare_joint_policy(&mut self,ui:&mut egui::Ui){
         let p=self.project.clone();let ctx=ui.ctx().clone();self.shared_policy=None;self.policy_confirmed=false;
         self.start(&ctx,move||joint_review::prepare_policy(&p).map(Finished::JointPolicy));
+    }
+    fn risk_review_controls(&mut self,ui:&mut egui::Ui){
+        if !wb::risk_review::available(&self.project){return}
+        let mut refresh=false;let mut export=false;
+        ui.collapsing("Risk, knowledge and semantic review evidence",|ui|{
+            ui.small("Links current reviewed target witnesses to separately supplied knowledge and measured capability. No causal attribution or automatic limits.");
+            if ui.button("Refresh risk evidence").clicked(){refresh=true;}
+            if ui.button("Export risk and knowledge review").clicked(){export=true;}
+        });
+        if refresh{
+            let p=self.project.clone();let ctx=ui.ctx().clone();self.risk_review=None;
+            self.start(&ctx,move||wb::risk_review::build(&p).map(Finished::RiskReview));
+        }else if export{
+            if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("risk-knowledge-review.json").save_file(){
+                let p=self.project.clone();let ctx=ui.ctx().clone();
+                self.start(&ctx,move||{let v=wb::risk_review::build(&p)?;wb::write_json(&path,&v)?;Ok(Finished::CaseExport(path))});
+            }
+        }
+    }
+    fn risk_review_view(&mut self,ui:&mut egui::Ui){
+        let Some(v)=&self.risk_review else{return};
+        let mut close=false;let mut face=None;
+        ui.horizontal(|ui|{ui.heading("Risk and knowledge evidence");if ui.small_button("Close").clicked(){close=true;}});
+        ui.small("Snapshot checked at refresh. Model sample risk, actual measurement capability and rule suggestions are distinct.");
+        let metric=|x:&Value|x.as_f64().map(|n|format!("{n:.5}")).unwrap_or_else(||"—".into());
+        ui.label(format!("Joint pass shortfall: {} · unresolved excess: {}",metric(&v["joint_risk"]["joint_pass_shortfall"]),metric(&v["joint_risk"]["unknown_fraction_excess"])));
+        if let Some(rows)=v["targets"].as_array(){
+            egui::ComboBox::from_id_salt("risk_target_review").selected_text(rows.get(self.risk_row).and_then(|r|r["measurement_id"].as_str()).unwrap_or("Select target")).show_ui(ui,|ui|{
+                for (i,r) in rows.iter().enumerate(){ui.selectable_value(&mut self.risk_row,i,r["measurement_id"].as_str().unwrap_or(""));}
+            });
+            if let Some(r)=rows.get(self.risk_row){
+                let q=&r["risk"];
+                ui.label(format!("Functional limits {} … {} mm",metric(&r["functional_limits_mm"][0]),metric(&r["functional_limits_mm"][1])));
+                ui.small(r["functional_source"].as_str().unwrap_or(""));
+                ui.label(format!("Finite sample pass bounds {} … {} · required {}",metric(&q["pass_fraction_bounds"][0]),metric(&q["pass_fraction_bounds"][1]),metric(&q["required_pass_fraction"])));
+                if let Some(flags)=q["risk_flags"].as_array(){for f in flags{ui.colored_label(Color32::YELLOW,f.as_str().unwrap_or("Risk flag"));}}
+                let measured=&q["measured_capability"];
+                if measured.is_object(){
+                    ui.collapsing("Separate measured capability",|ui|{
+                        ui.label(format!("Subgroups {} · measured records {}",measured["subgroup_count"],measured["sample_count"]));
+                        ui.label(format!("Cp {} · Cpk {} · Pp {} · Ppk {}",metric(&measured["cp_cpk"]["spread"]),metric(&measured["cp_cpk"]["centered"]),metric(&measured["pp_ppk"]["spread"]),metric(&measured["pp_ppk"]["centered"])));
+                        ui.small(measured["status"].as_str().unwrap_or(""));
+                        ui.small(measured["source"].as_str().unwrap_or(""));
+                    });
+                }else{ui.small("No separately supplied measured capability for this target.");}
+                if let Some(s)=r["direct_witness_face_knowledge"].as_array(){
+                    ui.collapsing(format!("Native witness rule suggestions ({})",s.len()),|ui|{
+                        ui.small("Feature characteristic limits do not equal functional target limits; independent engineering confirmation required.");
+                        for item in s{
+                            ui.label(format!("{} · {}",item["id"].as_str().unwrap_or(""),item["status"].as_str().unwrap_or("")));
+                            ui.small(format!("Characteristic nominal: {} {}",metric(&item["nominal_characteristic"]),item["characteristic_unit"].as_str().unwrap_or("")));
+                            ui.small(format!("Suggested characteristic limits {} … {}",metric(&item["suggested_absolute_size_limits"][0]),metric(&item["suggested_absolute_size_limits"][1])));
+                            ui.small(format!("Rule: {} · {}",item["standard_rule"]["source"]["document"].as_str().unwrap_or(""),item["standard_rule"]["source"]["clause_or_table"].as_str().unwrap_or("")));
+                        }
+                    });
+                }
+                let mut faces=Vec::new();let mut budget=256;face_keys(&r["witnesses"],&mut faces,&mut budget);
+                for f in faces{
+                    let exists=self.project.document_key.as_deref()==v["document_key"].as_str()&&self.geometry.as_ref().is_some_and(|g|
+                        g.scene.faces.iter().any(|p|p.key==f)||g.parametric_patches.iter().any(|p|p.key==f));
+                    if ui.add_enabled(exists,egui::Button::new(format!("Locate witness {} #{}",f.occurrence_key,f.topology_id))).clicked(){face=Some(f);}
+                }
+            }
+        }
+        let sem=&v["semantic_context"];
+        ui.small(format!("AI review context: {}",sem["status"].as_str().unwrap_or("unavailable")));
+        if sem["model_id"].is_string(){ui.small(format!("Reviewed model: {} · reviewer: {} · deferred feedback: {}",sem["model_id"].as_str().unwrap_or(""),sem["reviewer"].as_str().unwrap_or(""),sem["feedback_context"]["deferred"].as_u64().map(|n|n.to_string()).unwrap_or_else(||"—".into())));}
+        ui.small("Use the reviewed engineering model edit handoff to propose independently evidenced changes; prior risk results do not transfer to a revised model.");
+        if let Some(f)=face{self.selected=Some(f);self.show_report=false;self.show_native=false;self.show_pose=false;}
+        if close{self.risk_review=None;}
+        ui.separator();
     }
     fn sensitivity_review_controls(&mut self,ui:&mut egui::Ui){
         if !wb::sensitivity_review::available(&self.project){return}
@@ -1111,7 +1186,7 @@ impl Workbench{
                 if self.project.report.as_ref().is_some_and(|r|matches!(r.job,Job::AutoModel|Job::DraftAxial|Job::DraftRadial))&&ui.button("Review candidate targets").clicked(){self.page=Page::Target;self.show_report=false;self.show_native=false;}
                 if self.report_current&&self.project.report.as_ref().is_some_and(|r|r.job==Job::Shared)&&ui.button("Prepare shared allocation policy").clicked(){self.prepare_shared_policy(ui);}
                 if self.report_current&&self.project.report.as_ref().is_some_and(|r|r.job==Job::JointFit)&&ui.button("Prepare joint allocation policy").clicked(){self.prepare_joint_policy(ui);}
-                self.joint_process_controls(ui);self.gdt_handoff_controls(ui);self.gdt_matrix_controls(ui);self.sensitivity_review_controls(ui);
+                self.joint_process_controls(ui);self.gdt_handoff_controls(ui);self.gdt_matrix_controls(ui);self.sensitivity_review_controls(ui);self.risk_review_controls(ui);
                 self.case_controls(ui);
                 if !self.project.casebook.cases.is_empty()&&ui.button("Independent target summary").clicked(){self.refresh_case_summary(ui);}
                 self.route_evidence(ui);
@@ -1158,7 +1233,7 @@ impl Workbench{
         if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
     }
     fn report_ui(&mut self,ui:&mut egui::Ui){
-        self.gdt_matrix_view(ui);self.sensitivity_review_view(ui);
+        self.gdt_matrix_view(ui);self.sensitivity_review_view(ui);self.risk_review_view(ui);
         if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
         if ui.button("Export multi-stage engineering summary").clicked(){
             if let Some(path)=rfd::FileDialog::new().add_filter("Markdown",&["md"]).set_file_name("engineering-summary.md").save_file(){
