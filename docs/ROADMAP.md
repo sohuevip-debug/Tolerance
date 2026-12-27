@@ -887,3 +887,7 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 - Use the existing shared-stackup exact canonical endpoint/normalized-axis identity and sign to suppress inferred duplicates; retain every explicitly identified target and report equivalent explicit identities without merging limits or tolerance decisions.
 - Planar contact and gap discovery spend pair-check budget on cross-occurrence pairs only. Cylindrical fit discovery considers cross-occurrence opposite material-side pairs only. Stable IDs and geometric criteria remain unchanged; fit enumeration is hole-first. Truncation remains explicit, no unsupported topology promoted.
 - No new worker task, button, solver, test or compilation.
+
+### Shared axial variable drafting (development only)
+- Index repeated source-face dimensions already produced by the multi-target nominal path draft using the existing shared-stackup exact identity and coefficient sign. Preserve each target/edge use, canonical signed nominal and asymmetric deviation, source, link kind and semantic blocking status. Report contradictions and missing bounds before review, with an explicit 4096-identity index limit; do not assign physical variable IDs or approve any shared variable.
+- The approved shared-stackup evaluator additionally compares the signed canonical nominal for every reuse, and still requires exact reviewed bounds, origin and identity. No statistical independence or correlation is inferred. No new job or build/test.

@@ -24,7 +24,7 @@ pub struct ReviewedTarget{
 pub struct Identity{pub a:FaceKey,pub b:FaceKey,pub axis_bits:[u64;3]}
 #[derive(Debug,Serialize)]
 struct Variable{
-    id:String,identity:Identity,direction:[f64;3],lower_mm:f64,upper_mm:f64,
+    id:String,identity:Identity,direction:[f64;3],canonical_nominal_mm:f64,lower_mm:f64,upper_mm:f64,
     origin:Value,kind:String,
 }
 #[derive(Debug,Serialize)]
@@ -63,19 +63,20 @@ pub fn evaluate(scene:&ValidatedScene,trim:&TrimInput,rules:&Catalog,ctx:&Contex
         for (e,id) in report.edges.iter().zip(&t.variable_ids){
             if id.trim().is_empty(){return Err("empty physical variable ID".into())}
             let (identity,dir,sign)=canonical(&e.from,&e.to,t.target.direction)?;
+            let nominal=sign*e.nominal_mm;
             let (lower,upper)=if sign>0.{(e.lower_deviation_mm,e.upper_deviation_mm)}else{(-e.upper_deviation_mm,-e.lower_deviation_mm)};
             let origin=serde_json::to_value(&e.origin).map_err(|e|e.to_string())?;
             let col=if let Some(&col)=by_id.get(id){
                 let v=&variables[col];
-                if v.identity!=identity||v.lower_mm!=lower||v.upper_mm!=upper||v.origin!=origin||v.kind!=e.kind{
-                    return Err(format!("conflicting physical identity, bounds or evidence for shared variable {id}"))
+                if v.identity!=identity||v.canonical_nominal_mm!=nominal||v.lower_mm!=lower||v.upper_mm!=upper||v.origin!=origin||v.kind!=e.kind{
+                    return Err(format!("conflicting physical identity, nominal, bounds or evidence for shared variable {id}"))
                 }
                 col
             }else{
                 if variables.len()>=128{return Err("shared variable budget exceeded".into())}
                 if by_identity.contains_key(&identity){return Err("same exact physical dimension assigned multiple independent IDs".into())}
                 let col=variables.len();by_identity.insert(identity.clone(),id.clone());by_id.insert(id.clone(),col);
-                variables.push(Variable{id:id.clone(),identity,direction:dir,lower_mm:lower,upper_mm:upper,origin,kind:e.kind.into()});col
+                variables.push(Variable{id:id.clone(),identity,direction:dir,canonical_nominal_mm:nominal,lower_mm:lower,upper_mm:upper,origin,kind:e.kind.into()});col
             };
             *row.entry(col).or_default()+=sign;
         }
