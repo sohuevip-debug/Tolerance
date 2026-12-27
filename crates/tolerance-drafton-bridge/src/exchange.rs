@@ -44,6 +44,7 @@ pub struct LocalFace {
 pub enum LocalSurface {
     Plane { point: [f64; 3], normal: [f64; 3] },
     Cylinder { axis_point: [f64; 3], axis: [f64; 3], radius: f64 },
+    Parametric { patch: crate::parametric::Patch },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -87,10 +88,10 @@ fn rigid(m: &[f64; 16]) -> bool {
     [a,b,c].iter().all(|v| (dot(*v,*v)-1.0).abs()<=1e-10) &&
         dot(a,b).abs()<=1e-10 && dot(a,c).abs()<=1e-10 && dot(b,c).abs()<=1e-10
 }
-fn direction(m: &[f64;16], p: [f64;3]) -> [f64;3] {
+pub(crate) fn direction(m: &[f64;16], p: [f64;3]) -> [f64;3] {
     [m[0]*p[0]+m[4]*p[1]+m[8]*p[2],m[1]*p[0]+m[5]*p[1]+m[9]*p[2],m[2]*p[0]+m[6]*p[1]+m[10]*p[2]]
 }
-fn point_mm(m: &[f64;16], p:[f64;3], scale:f64) -> [f64;3] {
+pub(crate) fn point_mm(m: &[f64;16], p:[f64;3], scale:f64) -> [f64;3] {
     let d=direction(m,p);
     [(d[0]+m[12])*scale,(d[1]+m[13])*scale,(d[2]+m[14])*scale]
 }
@@ -143,6 +144,11 @@ impl Exchange {
                         let r=radius*scale;
                         if !valid_point(p)||!r.is_finite()||r<=0.0 {return Err(error(GeometryError::InvalidGeometry));}
                         AnalyticSurface::Cylinder(WorldCylinder{witness,axis_point_mm:p,axis_direction:n,radius_mm:r,capability})
+                    }
+                    LocalSurface::Parametric{patch}=>{
+                        patch.validate().map_err(error)?;
+                        diagnostics.push(format!("{} / {}: parametric face reserved for profile solver",key.occurrence_key,key.topology_id));
+                        continue;
                     }
                 };
                 faces.push(ExactFace{key,geometric_error_mm:tol,surface});

@@ -6,6 +6,7 @@
 //! This library intentionally neither re-parses STEP nor reimplements OCCT.
 
 pub mod exchange;
+pub mod parametric;
 pub mod display;
 pub mod interference;
 
