@@ -434,8 +434,24 @@ impl Workbench{
             if let Some(q)=vars.get(self.sensitivity_row){
                 let unit=q["unit"].as_str().unwrap_or("");
                 ui.label(format!("Probe: {} {} · known intersection: {} {}",interval(&q["probe_interval"]),unit,interval(&q["known_intersection"]),unit));
-                ui.label(q["status"].as_str().unwrap_or(""));
-                ui.small(q["review_action"].as_str().unwrap_or(""));
+                let status=match q["status"].as_str().unwrap_or(""){
+                    "fixed_zero_interval_not_adjustable"=>"Fixed variable, not adjustable",
+                    "unprobed_no_advice"=>"Not probed; no adjustment advice",
+                    "one_or_more_targets_no_linear_offset_in_probe"=>"One or more targets have no linear offset in the probe",
+                    "known_targets_disjoint_in_single_variable_probe"=>"Known target intervals are disjoint",
+                    "partial_screen_unresolved_targets"=>"Partial screen; unresolved targets remain",
+                    "local_single_variable_interval_for_review"=>"Local interval available for engineering review",
+                    _=>"Unresolved screen",
+                };
+                ui.label(status);
+                let action=match q["review_action"].as_str().unwrap_or(""){
+                    "retain_fixed_variable"=>"Retain the fixed variable.",
+                    "review_probe_coverage_before_any_adjustment"=>"Review probe coverage before proposing an adjustment.",
+                    "review_nominal_geometry_and_multiple_variables_with_nonlinear_solver"=>"Review nominal geometry and multiple variables with the nonlinear solver.",
+                    "choose_explicit_offset_vector_for_independent_nonlinear_recalculation"=>"Choose an explicit offset vector for independent nonlinear recalculation.",
+                    _=>"Review source evidence.",
+                };
+                ui.small(action);
                 ui.label(format!("Unresolved targets: {} · independently unreachable in probe: {}",q["unresolved_targets"].as_u64().unwrap_or(0),q["independently_unreachable_targets"].as_u64().unwrap_or(0)));
                 if let Some(targets)=q["target_results"].as_array(){
                     egui::Grid::new("sensitivity_conflict_grid").striped(true).show(ui,|ui|{
@@ -449,6 +465,47 @@ impl Workbench{
                 }
                 if let Some(conflicts)=q["pair_conflicts"].as_array(){
                     for c in conflicts{ui.colored_label(Color32::YELLOW,format!("Disjoint local intervals: {} / {}",c["first_measurement_id"].as_str().unwrap_or(""),c["second_measurement_id"].as_str().unwrap_or("")));}
+                }
+                let metric=|x:&Value|x.as_f64().map(|n|format!("{n:+.6}")).unwrap_or_else(||"—".into());
+                let contribution=&v["process_contribution_context"];
+                if contribution["status"].as_str()==Some("same_probe_model_external_process_context_only"){
+                    ui.collapsing("External process: signed variable contribution",|ui|{
+                        ui.small(format!("In-domain records: {} · outside domain: {}",contribution["in_box_records"].as_u64().unwrap_or(0),contribution["outside_records"].as_u64().unwrap_or(0)));
+                        ui.small("Separate empirical population; signed covariance terms are not per-face or process cost shares.");
+                        if let Some(targets)=contribution["targets"].as_array(){
+                            egui::Grid::new("sensitivity_contribution_context").striped(true).show(ui,|ui|{
+                                for label in ["Target","Slope mm/unit","Signed variance mm²","Signed share"]{ui.strong(label);}ui.end_row();
+                                for t in targets{
+                                    if let Some(c)=t["contributions"].as_array().and_then(|a|a.iter().find(|c|c["variable_id"].as_str()==q["variable_id"].as_str())){
+                                        ui.label(t["measurement_id"].as_str().unwrap_or(""));
+                                        ui.label(metric(&c["slope_mm_per_unit"]));
+                                        ui.label(metric(&c["signed_variance_mm2"]));
+                                        ui.label(metric(&c["signed_share"]));ui.end_row();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+                let route=&v["route_record_context"];
+                if route["status"].as_str()==Some("same_model_dimensional_record_context_only"){
+                    ui.collapsing("Observed routes: dimensional target outcomes",|ui|{
+                        ui.small("Same dimensional model, different explicit offsets from the nominal probes. Not a variable-level causal attribution.");
+                        if let Some(routes)=route["routes"].as_array(){
+                            for r in routes{
+                                ui.strong(r["route_id"].as_str().unwrap_or(""));
+                                ui.small(format!("Records: {} · unrepresented: {}",r["record_count"].as_u64().unwrap_or(0),r["unrepresented_records"].as_u64().unwrap_or(0)));
+                                if let Some(targets)=r["dimensional_targets"].as_array(){
+                                    for t in targets{
+                                        ui.label(format!("{} · pass bounds {} · required lower {}",t["id"].as_str().unwrap_or(""),interval(&t["pass_fraction_bounds"]),metric(&t["required_pass_fraction"])));
+                                        ui.small(format!("Pass {} · observed failure {} · unknown {} · numerical estimate {}",
+                                            t["count"]["pass"].as_u64().unwrap_or(0),t["count"]["observed_failure"].as_u64().unwrap_or(0),
+                                            t["count"]["unknown"].as_u64().unwrap_or(0),t["count"]["numerical_estimate"].as_u64().unwrap_or(0)));
+                                    }
+                                }
+                            }
+                        }
+                    });
                 }
                 let mut faces=Vec::new();let mut budget=256;face_keys(&q["bound_faces"],&mut faces,&mut budget);
                 for f in faces{

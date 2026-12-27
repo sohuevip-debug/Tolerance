@@ -41,3 +41,5 @@ observations, or introduce a second nonlinear solver.
 
 No automatic widening or tightening of specifications, PMI release, route
 approval, process capability or production yield inference is performed.
+
+The review view displays the selected variable's signed contribution terms separately from each route's dimensional target pass bounds, failures, unknowns and numerical estimates. Missing variance terms remain blank; there is no inferred causal link between the nominal sensitivity, external covariance data and route-specific observed outcomes.
