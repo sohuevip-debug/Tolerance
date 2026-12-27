@@ -29,13 +29,30 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
     let inferred:model_draft::Request=serde_json::from_value(gaps["draft_request"].clone()).map_err(|e|e.to_string())?;
     let mut targets=request.explicit_targets;
     let mut seen=BTreeSet::new();
-    for t in &targets{if !seen.insert(t.id.clone()){return Err("duplicate explicit target ID".into())}}
-    let mut omitted=0usize;let mut merged=0usize;
+    let mut identities=BTreeMap::new();
+    let mut duplicate_explicit=Vec::new();
+    for t in &targets{
+        if !seen.insert(t.id.clone()){return Err("duplicate explicit target ID".into())}
+        // Use the existing shared-variable exact axis and endpoint convention.
+        // Explicit requests are never removed (they can have distinct limits
+        // or intent); only inferred, unconfirmed duplicates are suppressed.
+        if let Ok((key,_,sign))=crate::shared_stackup::canonical(&t.target.start,&t.target.end,t.target.direction){
+            if let Some((first,first_sign))=identities.get(&key){
+                duplicate_explicit.push(json!({"target_id":t.id,"other_target_id":first,"relative_sign":sign* *first_sign}));
+            }else{identities.insert(key,(t.id.clone(),sign));}
+        }
+    }
+    let mut omitted=0usize;let mut merged=0usize;let mut omissions=Vec::new();
     for mut t in inferred.targets{
-        if targets.len()==100{omitted+=1;continue}
-        if targets.iter().any(|e|e.target.start==t.target.start&&e.target.end==t.target.end&&e.target.direction==t.target.direction){omitted+=1;continue}
+        let (key,_,sign)=crate::shared_stackup::canonical(&t.target.start,&t.target.end,t.target.direction)?;
+        if let Some((id,other_sign))=identities.get(&key){
+            omitted+=1;omissions.push(json!({"inferred_target_id":t.id,"reason":"same_exact_endpoint_axis_identity",
+                "retained_target_id":id,"relative_sign":sign* *other_sign}));continue
+        }
+        if targets.len()==100{omitted+=1;omissions.push(json!({"inferred_target_id":t.id,"reason":"target_budget"}));continue}
         let base=format!("auto-{}",t.id);let mut id=base.clone();let mut i=0;
         while !seen.insert(id.clone()){i+=1;id=format!("{base}-{i}");}
+        identities.insert(key,(id.clone(),sign));
         t.id=id;targets.push(t);merged+=1;
     }
     let axial=if targets.is_empty(){None}else{Some(model_draft::build_with_contacts(scene,&model_draft::Request{document_key:scene.document_key.clone(),targets},&rank,catalog,ctx,&contacts)?)};
@@ -58,6 +75,6 @@ pub fn build(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInpu
     Ok(json!({"schema_version":1,"document_key":scene.document_key,"model_id":rank.model_id,
         "training_data_id":rank.training_data_id,"score_semantics":rank.score_semantics,"status":"automatic_recommendations_require_engineering_review",
         "analytic_coverage":{"scope":"exported_validated_analytic_faces_only","full_native_face_count":null,"complete_native_assembly_coverage":null,"occurrences":coverage,"source_diagnostics":scene.diagnostics,"planar_pair_checks":contacts.checked_pairs,"cylindrical_pair_checks":fits.checked_pairs,"planar_candidates":contacts.candidates.len(),"cylindrical_candidates":fits.candidates.len()},
-        "network":network,"rigid_drafts":rigid,"datum_drafts":datums,"hole_patterns":patterns,"functional_gaps":gaps,"inferred_targets_merged":merged,"inferred_targets_omitted":omitted,
+        "network":network,"rigid_drafts":rigid,"datum_drafts":datums,"hole_patterns":patterns,"functional_gaps":gaps,"inferred_targets_merged":merged,"inferred_targets_omitted":omitted,"inferred_target_omissions":omissions,"duplicate_explicit_target_identities":duplicate_explicit,
         "axial":axial,"radial":radial,"limitations":"No invented tolerances or functional limits, no automatic mate approval, no proven mechanical cycle or manufacturing yield"}))
 }
