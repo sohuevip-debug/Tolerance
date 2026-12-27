@@ -712,3 +712,5 @@ pub fn engineering_bundle(project:&Project)->Result<Value,String>{
 }
 
 pub mod project_report;
+
+pub mod catalog;
