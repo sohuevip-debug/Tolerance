@@ -96,3 +96,5 @@ frame and normal orientation. Cone V is converted from slant to axial units.
 This is a conservative *cover*: holes and concavities are not removed, so an
 inconclusive result is not proof of nonconformance. Periodic spline pcurves,
 degenerate edges and unsupported bases abstain. No tests run.
+
+Native adapter wired into Drafton `tolerance-native-integration` (not Drafton main); native compilation and model verification remain pending. Legacy display mappings omit parametric faces until the display validator is extended; their triangles remain visible as unmapped display-only geometry.
