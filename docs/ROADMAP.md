@@ -714,3 +714,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Case-linked GD&T workbench (development only)
 - Add two jobs (58 total), per-case datum and zone evidence, group results and material audit, nearest controlling zone margin and co-failure counts; native nominal face selection and revision-pinned markdown summary. No manufactured shape display or release implications. No compile/tests.
+
+### Datum evidence and local deformation boundary (development only)
+- Reject rigid occurrence datum mode if any of the defining faces has a local manufacturing binding. Require explicit observed locators or explicitly fixed nominal reference instead. Validate 3-2-1 policy bounds even when observations are unavailable; preserve datum mode, definition evidence and locator observation source in the report/workbench. No compile/tests.

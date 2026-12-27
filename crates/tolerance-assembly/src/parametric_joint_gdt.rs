@@ -62,7 +62,10 @@ pub struct Request{
     pub model:prop::Scenario,pub datum_systems:Vec<DatumSystem>,pub checks:Vec<Check>,pub observations:Vec<Observations>,
 }
 #[derive(Debug,Serialize)]
-pub struct FrameTrace{pub datum_system_id:String,pub nominal:gdt::Frame,pub located:Option<gdt::Frame>,pub diagnostic:Option<String>}
+pub struct FrameTrace{
+    pub datum_system_id:String,pub mode:&'static str,pub definition_evidence:String,
+    pub locator_observations_source:Option<String>,pub nominal:gdt::Frame,pub located:Option<gdt::Frame>,pub diagnostic:Option<String>,
+}
 #[derive(Debug,Serialize)]
 pub struct CheckTrace{pub check_id:String,pub feature:FaceKey,pub datum_system_id:String,pub result:Option<gdt::CheckResult>,pub status:&'static str}
 #[derive(Debug,Serialize)]
@@ -131,6 +134,16 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         if matches!(&d.mode,DatumMode::RigidOccurrence)&&!s.assembly.parts.iter().any(|p|p.occurrence_key==d.datum.primary.face.occurrence_key){
             return Err("rigid datum occurrence outside reviewed assembly".into())
         }
+        if matches!(&d.mode,DatumMode::RigidOccurrence)&&s.bindings.iter().any(|b|
+            [&d.datum.primary,&d.datum.secondary,&d.datum.tertiary].iter().any(|f|f.face==b.face)){
+            return Err("rigid datum frame cannot represent local manufacturing bindings on datum faces; supply observed 3-2-1 locators or explicitly choose nominal world reference".into())
+        }
+        if let DatumMode::Observed321{minimum_locator_span_mm,maximum_normal_angle_rad}=&d.mode{
+            if !minimum_locator_span_mm.is_finite()||*minimum_locator_span_mm<=0.0||
+                !maximum_normal_angle_rad.is_finite()||*maximum_normal_angle_rad<=0.0||*maximum_normal_angle_rad>0.5{
+                return Err("invalid reviewed 3-2-1 locator bounds".into())
+            }
+        }
     }
     let mut ids=BTreeSet::new();
     for c in &r.checks{
@@ -188,7 +201,9 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             let nominal=gdt::nominal_frame(&scene,&d.datum)?;
             let (located,diagnostic)=if dimensional_pass.is_none(){(None,Some("local manufacturing case unresolved".into()))}
                 else{match build_frame(&scene,d,&nominal,c,o,&s.assembly.reviewer){Ok(f)=>(Some(f),None),Err(e)=>(None,Some(e))}};
-            frames.push(FrameTrace{datum_system_id:d.id.clone(),nominal,located,diagnostic});
+            let mode=match &d.mode{DatumMode::NominalWorld=>"nominal_world",DatumMode::RigidOccurrence=>"rigid_occurrence",DatumMode::Observed321{..}=>"observed_321"};
+            let locator_observations_source=o.and_then(|o|o.locators.iter().find(|l|l.datum_system_id==d.id)).map(|l|l.source.clone());
+            frames.push(FrameTrace{datum_system_id:d.id.clone(),mode,definition_evidence:d.evidence.clone(),locator_observations_source,nominal,located,diagnostic});
         }
         let mut checks=Vec::new();
         for (j,k) in r.checks.iter().enumerate(){

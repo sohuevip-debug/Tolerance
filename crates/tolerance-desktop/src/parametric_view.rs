@@ -93,6 +93,8 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                         ui.label(format!("Case evidence: {}",text(&c["same_case_evidence"])));
                         if let Some(f)=c["frames"].as_array().and_then(|a|a.iter().find(|f|f["datum_system_id"]==q["datum_system_id"])){
                             ui.label(format!("Located frame: {} · diagnostic: {}",if f["located"].is_null(){"unresolved"}else{"available"},text(&f["diagnostic"])));
+                            ui.label(format!("Mode: {} · definition evidence: {}",text(&f["mode"]),text(&f["definition_evidence"])));
+                            ui.label(format!("Locator observations: {}",text(&f["locator_observations_source"])));
                         }
                         if !q["result"].is_null(){
                             let r=&q["result"];
