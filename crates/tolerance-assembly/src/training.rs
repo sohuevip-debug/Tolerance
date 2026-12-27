@@ -3,7 +3,9 @@
 //! caller must curate family identifiers and engineering labels.
 use crate::semantic::{self,FeatureBatch,LinearRanker,FEATURE_SCHEMA};
 use serde::{Deserialize,Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap,BTreeSet};
+use crate::{contact::TrimInput,fit::CylinderTrimInput};
+use tolerance_drafton_bridge::exchange::{AnalyticSurface,Exchange,FaceKey};
 
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +39,8 @@ pub struct TrainingReport {
     pub training_families:usize,
     pub held_out_families:usize,
     pub held_out:Metrics,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub reviewed_data:Option<Vec<ReviewedAudit>>,
     pub status:&'static str,
 }
 fn load_rows<'a>(groups:&'a [LabeledAssembly],scale:f64,docs:&mut BTreeSet<&'a str>,
@@ -104,7 +108,98 @@ pub fn train(data:&Dataset)->Result<TrainingReport,String>{
     Ok(TrainingReport{model,training_rows:train.len(),held_out_rows:test.len(),training_families:tf.len(),held_out_families:hf.len(),
         held_out:Metrics{true_positive:tp,false_positive:fp,true_negative:tn,false_negative:fn_,
             precision:ratio(tp,tp+fp),recall:ratio(tp,tp+fn_),f1:ratio(2*tp,2*tp+fp+fn_)},
-        status:"supervised_baseline_uncalibrated_candidate_ranking_not_geometry_recall"})
+        reviewed_data:None,status:"supervised_baseline_uncalibrated_candidate_ranking_not_geometry_recall"})
+}
+/// Optional strict input to the existing semantic training command. Unlike
+/// legacy positional feature batches, every decision is matched against a
+/// freshly generated exact analytic candidate in its original revision.
+pub const REVIEWED_SCHEMA:&str="tolerance.analytic_reviewed_training.v1";
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedDataset{
+    pub schema:String,pub dataset_id:String,pub model_id:String,pub reference_length_mm:f64,
+    pub train:Vec<ReviewedAssembly>,pub test:Vec<ReviewedAssembly>,
+}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedAssembly{
+    pub document_key:String,pub family_id:String,pub family_assignment_evidence:String,pub reviewer:String,pub source:String,
+    pub exchange:Exchange,pub planar_trim:TrimInput,pub cylinder_trim:CylinderTrimInput,
+    pub decisions:Vec<ReviewedDecision>,
+}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedDecision{
+    pub a:FaceKey,pub b:FaceKey,pub a_occt_tshape_id:u64,pub b_occt_tshape_id:u64,
+    pub relation_kind:String,pub expected_features:[f64;8],
+    /// None is deferred. Missing decisions are also unlabeled, not negatives.
+    pub confirmed_relation:Option<bool>,pub engineering_evidence:String,
+}
+#[derive(Debug,Serialize)]
+pub struct ReviewedAudit{
+    pub split:&'static str,pub document_key:String,pub family_id:String,pub family_assignment_evidence:String,
+    pub reviewer:String,pub source:String,pub geometry_candidate_count:usize,pub confirmed_positive:usize,
+    pub confirmed_negative:usize,pub deferred:usize,pub unlabeled:usize,
+}
+fn rebuild_reviewed(group:&ReviewedAssembly,scale:f64,split:&'static str)->Result<(LabeledAssembly,ReviewedAudit),String>{
+    if group.document_key!=group.exchange.document_key||[&group.family_id,&group.family_assignment_evidence,&group.reviewer,&group.source].iter().any(|s|s.trim().is_empty())||
+        group.decisions.is_empty()||group.decisions.len()>100_000{return Err("invalid reviewed training provenance or decision budget".into())}
+    let scene=group.exchange.validate().map_err(|e|format!("invalid native exchange: {e:?}"))?;
+    let batch=semantic::features(&scene,&group.planar_trim,&group.cylinder_trim,scale)?;
+    let witnesses:BTreeMap<_,_>=scene.faces.iter().map(|f|{
+        let w=match &f.surface{AnalyticSurface::Plane(p)=>&p.witness,AnalyticSurface::Cylinder(c)=>&c.witness};
+        (&f.key,w.occt_tshape_id)
+    }).collect();
+    let mut decisions=BTreeMap::new();
+    for d in &group.decisions{
+        if d.engineering_evidence.trim().is_empty()||decisions.insert((d.a.clone(),d.b.clone()),d).is_some(){
+            return Err("duplicate reviewed pair or missing engineering evidence".into())
+        }
+    }
+    let mut rows=Vec::new();let mut labels=Vec::new();let mut deferred=0usize;let mut unlabeled=0usize;
+    let geometry_candidate_count=batch.rows.len();
+    for row in batch.rows{
+        let Some(d)=decisions.remove(&(row.a.clone(),row.b.clone()))else{unlabeled+=1;continue};
+        if d.relation_kind!=row.relation_kind||d.expected_features!=row.values||
+            witnesses.get(&row.a).copied().flatten()!=Some(d.a_occt_tshape_id)||
+            witnesses.get(&row.b).copied().flatten()!=Some(d.b_occt_tshape_id){
+            return Err("reviewed relation identity, native face or feature snapshot mismatch".into())
+        }
+        if let Some(label)=d.confirmed_relation{rows.push(row);labels.push(label);}else{deferred+=1;}
+    }
+    if !decisions.is_empty(){return Err("reviewed relation no longer exists in current native candidate set".into())}
+    if rows.is_empty(){return Err("reviewed assembly has no confirmed labels".into())}
+    let positive=labels.iter().filter(|&&y|y).count();
+    let audit=ReviewedAudit{split,document_key:scene.document_key.clone(),family_id:group.family_id.clone(),
+        family_assignment_evidence:group.family_assignment_evidence.clone(),reviewer:group.reviewer.clone(),source:group.source.clone(),
+        geometry_candidate_count,confirmed_positive:positive,confirmed_negative:labels.len()-positive,deferred,unlabeled};
+    let labeled=LabeledAssembly{family_id:group.family_id.clone(),label_source:group.source.clone(),
+        batch:FeatureBatch{document_key:batch.document_key,feature_schema:batch.feature_schema,feature_names:batch.feature_names,
+            reference_length_mm:batch.reference_length_mm,rows},labels};
+    Ok((labeled,audit))
+}
+pub fn train_reviewed(input:&ReviewedDataset)->Result<TrainingReport,String>{
+    if input.schema!=REVIEWED_SCHEMA||input.train.is_empty()||input.test.is_empty()||
+        input.train.len().saturating_add(input.test.len())>256{
+        return Err("invalid reviewed dataset schema or assembly budget".into())
+    }
+    let mut docs=BTreeSet::new();let train_families:BTreeSet<_>=input.train.iter().map(|g|&g.family_id).collect();
+    if input.test.iter().any(|g|train_families.contains(&g.family_id))||input.train.iter().chain(&input.test).any(|g|!docs.insert(&g.document_key)){
+        return Err("reviewed dataset document or assembly-family leakage".into())
+    }
+    let mut audit=Vec::new();let mut train_rows=Vec::new();let mut test_rows=Vec::new();
+    for (split,groups,out) in [("train",&input.train,&mut train_rows),("held_out",&input.test,&mut test_rows)]{
+        let mut count=0usize;
+        for group in groups{
+            let (labeled,record)=rebuild_reviewed(group,input.reference_length_mm,split)?;
+            count+=labeled.labels.len();if count>100_000{return Err("reviewed split label budget exceeded".into())}
+            out.push(labeled);audit.push(record);
+        }
+    }
+    let mut report=train(&Dataset{dataset_id:input.dataset_id.clone(),model_id:input.model_id.clone(),
+        reference_length_mm:input.reference_length_mm,train:train_rows,test:test_rows})?;
+    report.reviewed_data=Some(audit);
+    Ok(report)
 }
 #[cfg(test)]
 mod tests{

@@ -669,8 +669,14 @@ fn run()->Result<(),String>{
         return Ok(())
     }
     if args.len()==2 && args[0]=="--semantic-train" {
-        let data:tolerance_assembly::training::Dataset=serde_json::from_str(&fs::read_to_string(&args[1]).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-        let report=tolerance_assembly::training::train(&data)?;
+        let raw:serde_json::Value=serde_json::from_str(&fs::read_to_string(&args[1]).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        let report=if raw.get("schema").is_some(){
+            let data:tolerance_assembly::training::ReviewedDataset=serde_json::from_value(raw).map_err(|e|e.to_string())?;
+            tolerance_assembly::training::train_reviewed(&data)?
+        }else{
+            let data:tolerance_assembly::training::Dataset=serde_json::from_value(raw).map_err(|e|e.to_string())?;
+            tolerance_assembly::training::train(&data)?
+        };
         println!("{}",serde_json::to_string_pretty(&report).map_err(|e|e.to_string())?);
         return Ok(());
     }
