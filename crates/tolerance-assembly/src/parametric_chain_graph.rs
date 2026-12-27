@@ -83,9 +83,9 @@ fn gap_range(m:&pose::Mate,residual:f64)->[f64;2]{
 }
 fn intersect(a:[f64;2],b:[f64;2])->[f64;2]{[a[0].max(b[0]),a[1].min(b[1])]}
 fn empty(a:[f64;2])->bool{a[0]>a[1]}
-fn fixed_contact_checks(s:&Scenario)->(Vec<FixedContactGapGroup>,Vec<FixedContactTargetCheck>){
+pub(crate) fn fixed_contact_checks(assembly:&pose::Scenario,measurements:&[crate::parametric_propagation::Measurement])->(Vec<FixedContactGapGroup>,Vec<FixedContactTargetCheck>){
     use crate::parametric_propagation::MeasureKind;
-    let mates=&s.assembly.mates;let residual=s.assembly.residual_mm;
+    let mates=&assembly.mates;let residual=assembly.residual_mm;
     let mut used=vec![false;mates.len()];let mut groups=Vec::new();let mut checks=Vec::new();
     for (i,a) in mates.iter().enumerate(){
         if used[i]||!fixed(a){continue}
@@ -98,7 +98,7 @@ fn fixed_contact_checks(s:&Scenario)->(Vec<FixedContactGapGroup>,Vec<FixedContac
             ideal_distance=ideal_distance.min(b.max_pair_distance_mm);
             relaxed_distance=relaxed_distance.min(b.max_pair_distance_mm+residual);
         }
-        for m in &s.measurements{
+        for m in measurements{
             let direct=witness_equal(&a.a,&m.a)&&witness_equal(&a.b,&m.b);
             let reverse=witness_equal(&a.a,&m.b)&&witness_equal(&a.b,&m.a);
             let distance_range=|gap:[f64;2],max:f64|{
@@ -336,7 +336,7 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let unbound_reviewed_face_count=faces.values().filter(|f|f.bound_variable_ids.is_empty()).count();
     let equivalent_measurement_limit_groups=crate::parametric_measurement::equivalent_limit_groups(&s.measurements);
     let exact_scalar_limit_conflict_count=equivalent_measurement_limit_groups.iter().filter(|g|g.conflicting).count();
-    let (fixed_contact_gap_groups,fixed_contact_target_checks)=fixed_contact_checks(s);
+    let (fixed_contact_gap_groups,fixed_contact_target_checks)=fixed_contact_checks(&s.assembly,&s.measurements);
     let sliding_contacts_excluded_from_scalar_checks=s.assembly.mates.iter().filter(|m|!fixed(m)).count();
     let nonfixed_variables_without_structural_target_link=s.variables.iter().filter(|v|[v.lower,v.upper]!=[0.0,0.0]&&
         !targets.iter().any(|t|t.links.iter().any(|l|l.variable_id==v.id))).map(|v|v.id.clone()).collect();

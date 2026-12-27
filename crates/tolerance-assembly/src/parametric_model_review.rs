@@ -45,6 +45,18 @@ pub struct Trace{
     pub verified_a_point_mm:V,pub verified_b_point_mm:V,pub verified_a_normal:V,pub verified_b_normal:V,
 }
 #[derive(Debug,Serialize)]
+pub struct StructuralReviewAdvisories{
+    pub cross_component_target_ids:Vec<String>,
+    pub targets_with_multiple_equally_near_references:Vec<String>,
+    pub targets_with_unbound_endpoint_faces:Vec<String>,
+    pub targets_without_potential_nonfixed_variables:Vec<String>,
+    pub nonfixed_variables_without_structural_target_link:Vec<String>,
+    pub multiply_bound_nonfixed_effect_channel_count:usize,
+    pub equivalent_nonfixed_variable_action_count:usize,
+    pub components_with_multiple_fixed_occurrences:Vec<usize>,
+    pub nonzero_fixed_occurrences:Vec<String>,
+}
+#[derive(Debug,Serialize)]
 pub struct Report{
     pub status:&'static str,pub document_key:String,pub model_id:String,pub training_data_id:String,
     pub reviewer:String,pub source:String,pub scope_evidence:String,
@@ -53,6 +65,9 @@ pub struct Report{
     pub traces:Vec<Trace>,pub pose_scenario:pose::Scenario,
     pub propagation_scenario:Option<propagation::Scenario>,
     pub structural_audit:Option<crate::parametric_chain_graph::Report>,
+    pub structural_review_advisories:Option<StructuralReviewAdvisories>,
+    pub pose_only_fixed_contact_gap_groups:Option<Vec<crate::parametric_chain_graph::FixedContactGapGroup>>,
+    pub pose_only_sliding_contacts_excluded:Option<usize>,
     pub requires_scalar_conflict_resolution_before_use:bool,pub scope_coverage_gaps_reported:bool,
     pub omitted_draft_contacts:usize,pub pairs_without_retained_candidates:usize,
 }
@@ -118,7 +133,27 @@ pub fn approve(exchange:&Exchange,request:&draft::Request,model:&ai::Model,r:&Re
         let audit=crate::parametric_chain_graph::analyze(exchange,&p)?;
         (Some(p),Some(audit))
     }else{(None,None)};
-    let requires_scalar_conflict_resolution_before_use=structural_audit.as_ref().is_some_and(|a|
+    let structural_review_advisories=structural_audit.as_ref().map(|a|StructuralReviewAdvisories{
+        cross_component_target_ids:a.cross_component_target_ids.clone(),
+        targets_with_multiple_equally_near_references:a.targets.iter().filter(|t|t.endpoint_reference_paths.iter()
+            .any(|p|p.equally_near_fixed_occurrences.len()>1)).map(|t|t.measurement_id.clone()).collect(),
+        targets_with_unbound_endpoint_faces:a.targets.iter().filter(|t|!t.endpoints_without_direct_bindings.is_empty()).map(|t|t.measurement_id.clone()).collect(),
+        targets_without_potential_nonfixed_variables:a.targets.iter().filter(|t|t.potential_nonfixed_variable_ids.is_empty()).map(|t|t.measurement_id.clone()).collect(),
+        nonfixed_variables_without_structural_target_link:a.nonfixed_variables_without_structural_target_link.clone(),
+        multiply_bound_nonfixed_effect_channel_count:a.multiply_bound_effect_channels.iter().filter(|c|c.nonfixed_variable_ids.len()>1).count(),
+        equivalent_nonfixed_variable_action_count:a.equivalent_variable_actions.iter().filter(|v|v.both_nonfixed).count(),
+        components_with_multiple_fixed_occurrences:a.components.iter().filter(|c|c.fixed_occurrences.len()>1).map(|c|c.index).collect(),
+        nonzero_fixed_occurrences:a.components.iter().flat_map(|c|c.nonzero_fixed_occurrences.iter().cloned()).collect(),
+    });
+    // Contacts-only review must not report an unevaluated propagation model
+    // as conflict-free. Reuse the narrow fixed-witness scalar checks.
+    let pose_only_fixed_contact_gap_groups=if structural_audit.is_none(){
+        Some(crate::parametric_chain_graph::fixed_contact_checks(&s,&[]).0)
+    }else{None};
+    let pose_only_sliding_contacts_excluded=structural_audit.is_none().then(||
+        s.mates.iter().filter(|m|m.a_sliding.is_some()||m.b_sliding.is_some()).count());
+    let requires_scalar_conflict_resolution_before_use=pose_only_fixed_contact_gap_groups.as_ref().is_some_and(|g|
+        g.iter().any(|q|q.residual_relaxed_conflict))||structural_audit.as_ref().is_some_and(|a|
         a.exact_scalar_limit_conflict_count>0||a.fixed_contact_gap_groups.iter().any(|g|g.residual_relaxed_conflict)||
         a.fixed_contact_target_checks.iter().any(|g|g.residual_relaxed_disjoint));
     let scope_coverage_gaps_reported=partial||!omitted_occurrences.is_empty()||
@@ -129,6 +164,7 @@ pub fn approve(exchange:&Exchange,request:&draft::Request,model:&ai::Model,r:&Re
         training_data_id:r.training_data_id.clone(),reviewer:r.reviewer.clone(),source:r.source.clone(),scope_evidence:r.scope_evidence.clone(),
         candidate_search_incomplete:partial,omitted_search_pairs:d.omitted_search_pairs,
         unselected_ranked_pairs:d.review_queue.len()-selected.len(),unselected_occurrences:omitted_occurrences,
-        traces,pose_scenario:s,propagation_scenario,structural_audit,requires_scalar_conflict_resolution_before_use,
+        traces,pose_scenario:s,propagation_scenario,structural_audit,structural_review_advisories,pose_only_fixed_contact_gap_groups,
+        pose_only_sliding_contacts_excluded,requires_scalar_conflict_resolution_before_use,
         scope_coverage_gaps_reported,omitted_draft_contacts:d.omitted_draft_contacts,pairs_without_retained_candidates:d.pairs_without_retained_candidates})
 }
