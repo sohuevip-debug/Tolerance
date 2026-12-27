@@ -468,7 +468,7 @@ impl Workbench{
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
             &list[self.report_item]
         }else{content};
-        if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingDatumDiagnostics){
+        if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingDatumDiagnostics){
             if floating_case_view::show(ui,r.job,content,item,&mut self.selected){self.show_report=false;self.show_shaded=false;self.show_pose=false;self.native_pair=None;}
         }
         if parametric_view::show(ui,r.job,content,item,&mut self.selected){self.show_report=false;self.show_shaded=false;self.show_pose=false;self.native_pair=None;}
@@ -573,6 +573,21 @@ impl Workbench{
                 if ui.button("Export controlling manufacturing cases").clicked(){
                     let cases=serde_json::json!({"document_key":r.document_key,"variable_order":content["variable_order"],"cases":v});
                     match self.project.report_current().and_then(|ok|if ok{save_json("controlling-manufacturing-cases.json",&cases)}else{Err("report inputs changed; rerun search".into())}){
+                        Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                    }
+                }
+            }
+        }
+        if r.job==Job::FloatingJointAllocation&&ui.button("Prepare selected allocation engineering review").clicked(){
+            match wb::prepare_joint_allocation_review(&self.project,r,self.report_item){
+                Ok(v)=>{self.editor=serde_json::to_string_pretty(&v).unwrap_or_default();self.editor_title="joint-allocation-review.json".into();}
+                Err(e)=>self.status=e,
+            }
+        }
+        if r.job==Job::FloatingJointAllocationReview{
+            if let Some(v)=content.get("proposal").filter(|v|v.is_object()){
+                if ui.button("Export versioned change proposal (not release)").clicked(){
+                    match self.project.report_current().and_then(|ok|if ok{save_json("joint-allocation-change-proposal.json",v)}else{Err("report inputs changed; rerun engineering review".into())}){
                         Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
                     }
                 }

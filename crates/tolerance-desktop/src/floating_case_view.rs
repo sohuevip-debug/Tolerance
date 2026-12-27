@@ -49,7 +49,7 @@ fn case(ui:&mut egui::Ui,t:&Value){
 }
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut highlight=false;
-    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
+    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
     ui.small("Fixed manufacturing offsets and shared adjustable columns in a reviewed first-order numerical model; no physical seating or manufacturing-yield certificate.");
     ui.label(format!("Witnessed {} · infeasible in model {} · unresolved {} · outside domain {}",text(&q["witnessed"]),text(&q["infeasible_in_model"]),text(&q["unresolved"]),text(&q["outside_domain"])));
@@ -213,6 +213,20 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.label(format!("Envelope evidence {} · cost evidence {}",text(&item["process_envelope_source"]),text(&item["cost_source"])));
             case(ui,&item["result"]);
         }
+    }else if job==Job::FloatingJointAllocationReview{
+        ui.heading("Versioned allocation engineering review");
+        ui.label(format!("Option {} · {} · reviewer {}",text(&report["selected_option_id"]),text(&report["status"]),text(&report["reviewer"])));
+        for g in report["gates"].as_array().into_iter().flatten(){
+            ui.label(format!("{} · satisfied {}",text(&g["name"]),text(&g["satisfied"])));
+        }
+        let p=&report["proposal"];
+        if !p.is_null(){
+            ui.label(format!("Proposed revision {} → {}",text(&p["revision"]["parent_revision_id"]),text(&p["revision"]["proposed_revision_id"])));
+            for c in p["revision"]["changes"].as_array().into_iter().flatten(){
+                ui.label(format!("{} ({}) · {} → {} · {}",text(&c["variable_id"]),text(&c["unit"]),text(&c["expected_original"]),text(&c["proposed"]),text(&c["independent_engineering_evidence"])));
+            }
+        }
+        ui.colored_label(Color32::YELLOW,"Proposal only. Reanalysis mandatory; no CAD or PMI modification or engineering release.");
     }else if job==Job::FloatingDatumDiagnostics{
         let d=&report["datum_diagnostics"];
         ui.heading(format!("Counterfactual datum stage · {} / {}",text(&item["frame_id"]),text(&item["priority"])));

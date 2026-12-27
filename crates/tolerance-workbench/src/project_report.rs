@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingDatumDiagnostics){
-        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingDatumDiagnostics){
+        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -142,6 +142,21 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["process_route_id"]),first(t,&["proposed_intervals"]),first(t,&["reviewed_process_envelope"]),first(t,&["recurring_cost_per_started_unit"]),first(t,&["fixed_adjustable_full_box_proof"]),first(t,&["screening_status"]),first(t,&["dominated_by_option_ids"]));
             }
             out.push_str("\nPareto among proven-eligible reviewed options, not global optimization, physical assembly assurance or tolerance release. Unknown alternatives remain open.\n");
+        }else if r.job==Job::FloatingJointAllocationReview{
+            metrics(out,v,&["selected_option_id","status","reviewer","requires_engineering_confirmation","cad_or_pmi_modified","engineering_release_authorized"]);
+            out.push_str("\n| Review gate | Satisfied |\n|---|---|\n");
+            for t in v["gates"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} |",first(t,&["name"]),first(t,&["satisfied"]));
+            }
+            let p=&v["proposal"];
+            if !p.is_null(){
+                metrics(out,&p["revision"],&["parent_revision_id","proposed_revision_id","source"]);
+                out.push_str("\n| Variable | Unit | Original | Proposed | Independent evidence |\n|---|---|---|---|---|\n");
+                for c in p["revision"]["changes"].as_array().into_iter().flatten(){
+                    let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(c,&["variable_id"]),first(c,&["unit"]),first(c,&["expected_original"]),first(c,&["proposed"]),first(c,&["independent_engineering_evidence"]));
+                }
+            }
+            out.push_str("\nVersioned proposal only. Reanalysis mandatory; no automatic model/drawing modification or engineering release.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);

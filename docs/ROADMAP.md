@@ -813,3 +813,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Versioned joint allocation engineering proposal (development only)
 - `--floating-joint-allocation-review trim.json cylinders.json request.json`: explicit snapshot of document, anchor, variable order, target scope, candidate, cost policy and original Pareto IDs. Recalculate current allocation; proposal only when selected option remains on unchanged Pareto front with whole-box proof, contained process envelope and cost gate. Independent engineering evidence and expected original/proposed bound for every changed axis; parent and proposed revision IDs required. Output a proposal record only; no scenario/geometry/PMI edit, no release, reanalysis mandatory. No tests.
+
+### Allocation proposal review workbench (development only)
+- Add 74th job, create an intentionally incomplete review template only from the current stamped original allocation input and eligible Pareto selection. Leave reviewer, revision IDs, independent evidence and acknowledgement unset. Show recalculated gates, revision changes and export proposal only while the review report is current. No automatic scenario application, release, or tests.
