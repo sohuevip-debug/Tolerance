@@ -7,6 +7,7 @@
 
 pub mod exchange;
 pub mod parametric;
+pub mod parametric_candidate;
 pub mod nurbs_patch;
 pub mod display;
 pub mod interference;

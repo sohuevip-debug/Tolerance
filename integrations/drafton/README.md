@@ -4,7 +4,7 @@ This source module targets Drafton's current interfaces (ConsumedScene / ExactGe
 It is intentionally kept outside the Tolerance Cargo workspace. It is wired into the separate [Drafton integration branch](https://github.com/sohuevip-debug/Drafton/tree/tolerance-native-integration) (commit `52ba06c68fc48ed47d3c3647f10b31c6ccefd16f`), not the main branch. Native compilation and real model validation remain pending.
 Before linking/distributing sources confirm the AGPL / PolyForm-NC licensing boundary.
 
-1. From a local Drafton checkout, copy `tolerance_export.rs` , `tolerance_trim.rs` and `tolerance_interference.rs` into `src/` and
+1. From a local Drafton checkout, copy `tolerance_parametric.rs`, `tolerance_export.rs` , `tolerance_trim.rs` and `tolerance_interference.rs` into `src/` and
    review/apply `main.patch` with `git apply --check` then `git apply`. The patch is
    based on the current headless main entrypoint and adds no external dependencies.
 2. Build Drafton with its normal native dependency workflow. Run
@@ -79,3 +79,6 @@ exports the existing consumed placed viewport triangles in mm, with a
 conservative mapping to already verified analytic topology IDs. Display only;
 unmapped triangles are not geometry evidence. Bounded export reports omissions.
 Integrated on the separate branch at 8eb4d13aa7c39da7838be77337d2c69c0733a9fe; not built or tested.
+
+## Native parametric candidate inventory
+The exporter records cone, sphere, ring torus and nonperiodic B-spline support from the mapped native OCCT face, including edge identity, native wire count, seam flags and exact p-curve basis data. Candidates are ignored by solvers until reviewed. Native UV bounds are inventory hints, not trimming certificates. NURBS regularity is not inferred from samples. No build or tests run.

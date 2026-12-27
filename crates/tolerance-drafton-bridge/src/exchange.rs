@@ -45,6 +45,7 @@ pub enum LocalSurface {
     Plane { point: [f64; 3], normal: [f64; 3] },
     Cylinder { axis_point: [f64; 3], axis: [f64; 3], radius: f64 },
     Parametric { patch: crate::parametric::Patch },
+    ParametricCandidate { candidate: crate::parametric_candidate::Candidate },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -144,6 +145,10 @@ impl Exchange {
                         let r=radius*scale;
                         if !valid_point(p)||!r.is_finite()||r<=0.0 {return Err(error(GeometryError::InvalidGeometry));}
                         AnalyticSurface::Cylinder(WorldCylinder{witness,axis_point_mm:p,axis_direction:n,radius_mm:r,capability})
+                    }
+                    LocalSurface::ParametricCandidate{..}=>{
+                        diagnostics.push(format!("{} / {}: native parametric candidate requires review",key.occurrence_key,key.topology_id));
+                        continue;
                     }
                     LocalSurface::Parametric{patch}=>{
                         patch.validate().map_err(error)?;
