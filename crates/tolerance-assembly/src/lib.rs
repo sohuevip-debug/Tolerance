@@ -300,3 +300,5 @@ pub mod parametric_measurement;
 pub mod parametric_scenario_edit;
 
 pub mod parametric_chain_graph;
+
+pub mod parametric_allocation_compare;

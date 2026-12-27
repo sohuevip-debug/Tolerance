@@ -660,3 +660,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Reviewed multi-loop structural contact and variable graph (development only)
 - `--parametric-chain-graph scenario.json` validates the existing reviewed joint model, constructs a contact multigraph and deterministic spanning forest, identifies fundamental closed loops including parallel contacts, and maps every functional target to exact direct bindings and conservative contact-mediated candidate links. Emit shared-variable target coupling and reviewed native face inventory; unbound does not mean missing tolerance. Reachability is not numerical influence, independence, or additive stack-up. Reuse solver validation only. No compile/tests.
+
+### Paired allocation comparison (development only)
+- `--parametric-allocation-compare request.json`: compare two explicitly evidenced cost/offset-scale allocations across identical joint process records and the same reviewed model. Reuse existing local nonlinear solver and sample-start policy; keep pass/fail/unknown 3x3 transitions for joint and each target, paired pass-change bounds, jointly resolved value/margin changes, cost contrast and bounded trace examples. Unknown outcomes remain unknown; no changed CAD, tolerance approval, or production-yield claim. No compile/tests.
