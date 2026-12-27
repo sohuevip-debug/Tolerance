@@ -233,13 +233,14 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
         let d=&report["adaptive_projection"];
         ui.heading("Adaptive joint manufacturing projection");
         ui.label(format!("Axis order {} · queries {} · exhausted {}",text(&d["axes"]),text(&d["queries_used"]),text(&d["query_budget_exhausted"])));
+        ui.label(format!("Reviewed root {} · piecewise cover {} · {}",text(&d["root_intervals"]),text(&d["piecewise_sufficient_cover"]),text(&d["cover_status"])));
         ui.label(format!("Leaves {} · sufficient {} · empty {} · unresolved {}",text(&d["leaf_ids"]),text(&d["sufficient_leaf_ids"]),text(&d["proven_empty_leaf_ids"]),text(&d["unresolved_leaf_ids"])));
         if !item["result"].is_null(){
             ui.label(format!("Node {} · parent {} · depth {} · children {} · {}",text(&item["id"]),text(&item["parent_id"]),text(&item["depth"]),text(&item["child_ids"]),text(&item["leaf_reason"])));
             ui.label(format!("Intervals {} · split axis {} at {} · {}",text(&item["intervals"]),text(&item["split_axis"]),text(&item["split_value"]),text(&item["status"])));
             case(ui,&item["result"]);
         }
-        ui.small("The unresolved leaves remain in the outer domain. No volume probability or physical seating inference.");
+        ui.small("All sufficient leaves prove a numerical configuration for every root point, not one fixed pose or continuous adjustment across leaves. Unresolved leaves remain outer possibilities.");
     }else if job==Job::FloatingBoxExpansion{
         let d=&report["box_expansion"];
         ui.heading("Reviewed tolerance-box expansion");

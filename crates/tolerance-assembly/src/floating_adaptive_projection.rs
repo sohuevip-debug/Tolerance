@@ -11,7 +11,10 @@ pub struct Axis{pub variable_id:String,pub unit:String,pub evidence:String}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy{
-    pub reviewer:String,pub source:String,pub axes:Vec<Axis>,pub max_queries:usize,pub max_depth:usize,pub minimum_relative_axis_width:f64,
+    pub reviewer:String,pub source:String,pub axes:Vec<Axis>,
+    /// Optional explicitly reviewed sub-box; None projects full model domain.
+    #[serde(default)]pub candidate_box:Option<Vec<be::Interval>>,
+    pub max_queries:usize,pub max_depth:usize,pub minimum_relative_axis_width:f64,
 }
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,9 +28,9 @@ pub struct Node{
 #[derive(Debug,Serialize)]
 pub struct Report{
     pub reviewer:String,pub source:String,pub basis:&'static str,pub axes:Vec<Axis>,pub anchor_case_id:String,pub anchor_status:&'static str,
-    pub anchor_values:Vec<f64>,pub nodes:Vec<Node>,pub leaf_ids:Vec<usize>,pub possible_outer_leaf_ids:Vec<usize>,
+    pub anchor_values:Vec<f64>,pub root_intervals:Vec<be::Interval>,pub nodes:Vec<Node>,pub leaf_ids:Vec<usize>,pub possible_outer_leaf_ids:Vec<usize>,
     pub proven_empty_leaf_ids:Vec<usize>,pub sufficient_leaf_ids:Vec<usize>,pub unresolved_leaf_ids:Vec<usize>,
-    pub queries_used:usize,pub query_budget_exhausted:bool,pub requires_engineering_confirmation:bool,
+    pub queries_used:usize,pub query_budget_exhausted:bool,pub cover_status:&'static str,pub piecewise_sufficient_cover:bool,pub requires_engineering_confirmation:bool,
 }
 fn split(bounds:&[be::Interval],original:&[be::Interval],minimum:f64)->Option<(usize,f64)>{
     let mut best:Option<(usize,f64,f64)>=None;
@@ -70,6 +73,12 @@ pub(crate) fn project(c:&qual::Context<'_>,q:&qual::CaseSet,baseline:&qual::Repo
         }
         columns.push(i);original.push(be::Interval(v.lower,v.upper));
     }
+    if let Some(b)=&r.candidate_box{
+        if b.len()!=original.len()||b.iter().zip(&original).any(|(x,o)|!x.0.is_finite()||!x.1.is_finite()||x.0>=x.1||x.0<o.0||x.1>o.1){
+            return Err("candidate adaptive cover box must be nondegenerate and within reviewed manufacturing domains".into())
+        }
+        original=b.clone();
+    }
     joint::budget(c,q,r.max_queries)?;
     let mut nodes=evaluated_nodes(c,q,&columns,&[original.clone()],0,None,0)?;
     // Breadth-first stable splitting. Never discard an unresolved leaf when
@@ -104,9 +113,18 @@ pub(crate) fn project(c:&qual::Context<'_>,q:&qual::CaseSet,baseline:&qual::Repo
         }
     }
     let used=nodes.len();let exhausted=nodes.iter().any(|n|n.leaf_reason=="query_budget");
+    // Structural coverage follows from retaining both closed children of
+    // every split. A leaf's own fixed adjustable witness suffices for all
+    // its manufacturing points; different leaves may have different poses.
+    // Success of this test is sufficient to prove that every point has
+    // at least one numerical configuration; failure is not necessary evidence.
+    let covered=!leaves.is_empty()&&sufficient.len()==leaves.len();
+    let cover_status=if covered{"piecewise_sufficient_for_every_point_in_root_box"}
+        else if !empty.is_empty(){"root_box_contains_proven_infeasible_manufacturing_points"}
+        else{"whole_root_box_coverage_unresolved"};
     Ok(Report{reviewer:r.reviewer.clone(),source:r.source.clone(),
-        basis:"Adaptive closed-box partition of 2..4 manufacturing axes with other offsets fixed at anchor. Split unresolved leaves along largest relative axis width, deterministic breadth-first. Leaves cover original reviewed box. Empty leaves are proven excluded; sufficient leaves hold under one fixed adjustable numerical configuration each, which may differ between leaves; remaining leaves are outer possibilities only. Boundaries overlap. No volume-based probability, unique pose, global optimum or engineering release.",
-        axes:r.axes.clone(),anchor_case_id:q.cases[0].id.clone(),anchor_status:base.status,anchor_values:q.cases[0].values.clone(),
+        basis:"Adaptive closed-box partition of 2..4 manufacturing axes with other offsets fixed at anchor. Split unresolved leaves along largest relative axis width, deterministic breadth-first. Leaves cover the full reviewed root box or explicit candidate sub-box. Empty leaves are proven excluded; sufficient leaves hold under one fixed adjustable numerical configuration each, which may differ between leaves; remaining leaves are outer possibilities only. Boundaries overlap. All leaves sufficient proves for every manufacturing point existence of at least one numerical adjustable configuration; no assertion of one shared pose across leaves or a continuous adjustment path. An empty leaf provides a counterexample to universal model feasibility; unknown leaves prevent proof. No volume probability, unique pose, global optimum or engineering release.",
+        axes:r.axes.clone(),anchor_case_id:q.cases[0].id.clone(),anchor_status:base.status,anchor_values:q.cases[0].values.clone(),root_intervals:original,
         nodes,leaf_ids:leaves,possible_outer_leaf_ids:outer,proven_empty_leaf_ids:empty,sufficient_leaf_ids:sufficient,unresolved_leaf_ids:unresolved,
-        queries_used:used,query_budget_exhausted:exhausted,requires_engineering_confirmation:true})
+        queries_used:used,query_budget_exhausted:exhausted,cover_status,piecewise_sufficient_cover:covered,requires_engineering_confirmation:true})
 }

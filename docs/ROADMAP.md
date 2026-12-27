@@ -828,3 +828,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Adaptive, expansion and independent reconstruction workbench (development only)
 - Add 75th–77th jobs. Show adaptive parent/child records and unresolved leaves, continuous expansion attempts and candidate draft with cost review warning, original review and independently recalculated rebuilt model evidence. Prepare incomplete rebuild request only from stamped successful review; no inferred anchor. Export candidate/rebuilt draft only from current report. No automatic scenario replacement or tests.
+
+### Piecewise sufficient candidate-box feasibility (development only)
+- Optional reviewed nondegenerate adaptive candidate sub-box inside original manufacturing limits. Every closed split retains both children; all leaf uncontracted fixed-adjustable proofs together establish conditional for-every-manufacturing-point existence of some numerical adjustment, possibly different per leaf. A proven-empty leaf disproves universal model feasibility for that root, remaining unresolved leaves imply unknown. Report root bounds and coverage status in workbench and engineering summary. No continuous pose path, single fixed configuration, probability, physical guarantee, or automatic optimization eligibility change. No tests.

@@ -159,7 +159,7 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
             out.push_str("\nVersioned proposal only. Reanalysis mandatory; no automatic model/drawing modification or engineering release.\n");
         }else if r.job==Job::FloatingAdaptiveProjection{
             let d=&v["adaptive_projection"];
-            metrics(out,d,&["axes","queries_used","query_budget_exhausted","leaf_ids","possible_outer_leaf_ids","sufficient_leaf_ids","proven_empty_leaf_ids","unresolved_leaf_ids"]);
+            metrics(out,d,&["axes","root_intervals","queries_used","query_budget_exhausted","leaf_ids","possible_outer_leaf_ids","sufficient_leaf_ids","proven_empty_leaf_ids","unresolved_leaf_ids","piecewise_sufficient_cover","cover_status"]);
             out.push_str("\n| Node | Parent | Depth | Intervals | Status | Leaf reason |\n|---|---|---|---|---|---|\n");
             for t in d["nodes"].as_array().into_iter().flatten(){
                 let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["parent_id"]),first(t,&["depth"]),first(t,&["intervals"]),first(t,&["status"]),first(t,&["leaf_reason"]));
