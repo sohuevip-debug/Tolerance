@@ -37,7 +37,7 @@ fn case(ui:&mut egui::Ui,t:&Value){
 }
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut highlight=false;
-    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
+    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
     ui.small("Fixed manufacturing offsets and shared adjustable columns in a reviewed first-order numerical model; no physical seating or manufacturing-yield certificate.");
     ui.label(format!("Witnessed {} · infeasible in model {} · unresolved {} · outside domain {}",text(&q["witnessed"]),text(&q["infeasible_in_model"]),text(&q["unresolved"]),text(&q["outside_domain"])));
@@ -61,6 +61,32 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.label(format!("Interpolation remainder {} mm · nominal geometry error (reported separately) {} mm",text(&t["interpolation_remainder_mm"]),text(&t["geometry_error_mm"])));
         }
     });
+    if !q["influence"].is_null(){
+        let g=&q["influence"];
+        ui.collapsing("Structural manufacturing influence (not sensitivity)",|ui|{
+            ui.small(text(&g["basis"]));
+            ui.label(format!("Shared-support pair candidates: {} (up to 64 shown)",text(&g["total_pair_candidates"])));
+            for v in g["variables"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("{} ({})",text(&v["variable_id"]),text(&v["unit"])),|ui|{
+                    ui.label(format!("Direct selected {} · potential indirect {} · adjustable columns {}",text(&v["direct_selected_factors"]),text(&v["potential_indirect_selected_factors"]),text(&v["reachable_adjustable_columns"])));
+                    for l in v["direct_links"].as_array().into_iter().flatten(){
+                        if let Some(f)=l["factor_index"].as_u64().and_then(|i|g["factors"].as_array().and_then(|a|a.get(i as usize))){
+                            ui.label(format!("#{} {} · {} nonzero rows · coefficient range {} {} per {}",text(&l["factor_index"]),text(&f["id"]),text(&l["nonzero_rows"]),text(&l["coefficient_range"]),text(&f["unit"]),text(&v["unit"])));
+                        }
+                    }
+                });
+            }
+            ui.collapsing("Compiled factor index",|ui|{
+                for (i,f) in g["factors"].as_array().into_iter().flatten().enumerate(){
+                    ui.label(format!("#{} {} · {} · selected {} · required {} · adjustable {}",i,text(&f["id"]),text(&f["kind"]),text(&f["selected"]),text(&f["required"]),text(&f["adjustable_columns"])));
+                }
+            });
+            for p in g["pair_candidates"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · directly shared {} · possibly shared {}",text(&p["variable_ids"]),text(&p["shared_direct_selected_count"]),text(&p["shared_possible_selected_count"])));
+            }
+            ui.small("Candidate ranking does not supply a step magnitude or approve engineering semantics.");
+        });
+    }
     if job==Job::FloatingCaseProcessOptions{
         ui.heading(format!("Route {}",text(&item["id"])));
         ui.label(format!("Baseline {} · preferred {} · Pareto {}",text(&report["baseline_route_id"]),text(&report["preferred_route_id"]),text(&report["pareto_route_ids"])));
@@ -83,6 +109,22 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                 ui.label(format!("Step evidence: {}",text(&ch["evidence"])));
                 if let Some(t)=q["cases"].as_array().and_then(|a|a.iter().find(|t|t["id"]==ch["case_id"])){case(ui,t);}
             });
+        }
+    }else if job==Job::FloatingCaseInteractions{
+        ui.heading(format!("Coupled challenge · {}",text(&item["id"])));
+        ui.label(format!("Anchor {} · {} · offsets {}",text(&report["anchor_case_id"]),text(&report["anchor_status"]),text(&report["anchor_values"])));
+        for (key,label) in [("a","A"),("b","B")]{
+            let x=&item[key];
+            ui.label(format!("{}: {} · requested {} · realized {} {} · evidence {}",label,text(&x["variable_id"]),text(&x["requested_delta"]),text(&x["actual_delta"]),text(&x["unit"]),text(&x["evidence"])));
+        }
+        ui.label(format!("{} · existence contrast {}",text(&item["interpretation"]),text(&item["interaction_bounds"])));
+        ui.label(format!("Shared direct factors {} · possible factors {}",text(&item["shared_direct_selected_factors"]),text(&item["shared_possible_selected_factors"])));
+        ui.small("Contrast of four model-existence indicators only. No mixed derivative, covariance or yield.");
+        for (i,id) in item["case_ids"].as_array().into_iter().flatten().enumerate(){
+            if let Some(t)=q["cases"].as_array().and_then(|a|a.iter().find(|t|t["id"]==*id)){
+                let label=["A only","B only","A+B"].get(i).copied().unwrap_or("Case");
+                ui.collapsing(format!("{} · {}",label,text(&t["status"])),|ui|case(ui,t));
+            }
         }
     }else if job==Job::FloatingDatumDiagnostics{
         let d=&report["datum_diagnostics"];

@@ -462,13 +462,13 @@ impl Workbench{
                 });
             }
         }
-        let list=if r.job==Job::FloatingCaseQualification{content["case_qualification"]["cases"].as_array()}else if r.job==Job::FloatingCaseProcessOptions{content["routes"].as_array()}else if r.job==Job::FloatingCaseSensitivity{content["variables"].as_array()}else if r.job==Job::FloatingDatumDiagnostics{content["datum_diagnostics"]["comparisons"].as_array()}else if r.job==Job::ParametricGdtSpecOptions{content["options"].as_array()}else if r.job==Job::ParametricGdtObservationIntake{content["coverage"].as_array()}else{["targets","comparisons","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits","groups"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()))};
+        let list=if r.job==Job::FloatingCaseQualification{content["case_qualification"]["cases"].as_array()}else if r.job==Job::FloatingCaseProcessOptions{content["routes"].as_array()}else if r.job==Job::FloatingCaseSensitivity{content["variables"].as_array()}else if r.job==Job::FloatingCaseInteractions{content["pairs"].as_array()}else if r.job==Job::FloatingDatumDiagnostics{content["datum_diagnostics"]["comparisons"].as_array()}else if r.job==Job::ParametricGdtSpecOptions{content["options"].as_array()}else if r.job==Job::ParametricGdtObservationIntake{content["coverage"].as_array()}else{["targets","comparisons","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits","groups"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()))};
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
             &list[self.report_item]
         }else{content};
-        if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingDatumDiagnostics){
+        if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingDatumDiagnostics){
             if floating_case_view::show(ui,r.job,content,item,&mut self.selected){self.show_report=false;self.show_shaded=false;self.show_pose=false;self.native_pair=None;}
         }
         if parametric_view::show(ui,r.job,content,item,&mut self.selected){self.show_report=false;self.show_shaded=false;self.show_pose=false;self.native_pair=None;}

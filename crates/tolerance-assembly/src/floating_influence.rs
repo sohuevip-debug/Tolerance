@@ -40,7 +40,7 @@ pub(crate) fn build(c:&Context<'_>,a:&be::Acceptance)->Report{
     let mut inputs=Vec::new();
     for (i,row) in c.rows.iter().enumerate(){
         let (id,unit)=if let Some(desc)=c.system.rows.get(i){
-            (desc.id.clone(),if desc.rhs_unit=="mm"{"normalized_translation".into()}else{desc.rhs_unit.clone()})
+            (desc.id.clone(),if desc.rhs_unit=="mm"{"normalized_translation".into()}else{desc.rhs_unit.to_owned()})
         }else{(format!("datum_locator/{i}"),"mm".into())};
         add(&mut inputs,"assembly_row",i,id,unit,false,true,vec![&row.coefficients]);
     }

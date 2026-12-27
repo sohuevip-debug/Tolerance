@@ -777,3 +777,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Explicit two-variable coupled qualification (development only)
 - `--floating-case-interactions trim.json cylinders.json request.json`: same reviewed floating model, one anchor and 1–10 documented variable pairs with signed steps in their original units. Generate A, B, A+B cases without clipping; reuse aggregate case search limits and compare binary existence contrast with unresolved intervals. Structural shared factors are included for investigation, never proof of causal interaction. No probability, derivative, physical seating or tests.
+
+### Structural and coupled challenge workbench (development only)
+- Add 68th job, expose compiled factor index, variable links and structural candidate pairs, reviewed four-state challenge offsets, status/contrast and underlying case witnesses. Engineering summary preserves index mapping and challenge state distinctions. Existing revision-pinned nominal face highlighting remains unchanged. No tests or physical pose preview.

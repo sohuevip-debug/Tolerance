@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingDatumDiagnostics){
-        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingDatumDiagnostics){
+        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -61,12 +61,32 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["finite_existence_bounds"]),first(t,&["unknown_fraction"]),first(t,&["total_cost_per_started_unit"]),first(t,&["meets_finite_policy"]));
             }
         }
+        let g=&q["influence"];
+        if !g.is_null(){
+            out.push_str("\nStructural coefficient support only; not actual sensitivity.\n");
+            metrics(out,g,&["total_pair_candidates"]);
+            out.push_str("\n| Variable | Unit | Direct selected factors | Potential indirect selected factors |\n|---|---|---|---|\n");
+            for t in g["variables"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["variable_id"]),first(t,&["unit"]),first(t,&["direct_selected_factors"]),first(t,&["potential_indirect_selected_factors"]));
+            }
+            out.push_str("\n| Factor index | Compiled ID | Unit | Selected | Required |\n|---|---|---|---|---|\n");
+            for (i,t) in g["factors"].as_array().into_iter().flatten().enumerate(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} |",i,first(t,&["id"]),first(t,&["unit"]),first(t,&["selected"]),first(t,&["required"]));
+            }
+        }
         if r.job==Job::FloatingCaseSensitivity{
             metrics(out,v,&["anchor_case_id","anchor_status","requires_engineering_confirmation"]);
             out.push_str("\n| Variable | Direction | Actual delta | Unit | Transition | Existence change bounds |\n|---|---|---|---|---|---|\n");
             for t in v["variables"].as_array().into_iter().flatten(){for ch in t["challenges"].as_array().into_iter().flatten(){
                 let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["variable_id"]),first(ch,&["direction"]),first(ch,&["actual_delta"]),first(t,&["unit"]),first(ch,&["transition"]),first(ch,&["existence_change_bounds"]));
             }}
+        }else if r.job==Job::FloatingCaseInteractions{
+            metrics(out,v,&["anchor_case_id","anchor_status","requires_engineering_confirmation"]);
+            out.push_str("\n| Pair | A signed delta | B signed delta | States (A, B, AB) | Existence contrast | Interpretation |\n|---|---|---|---|---|---|\n");
+            for t in v["pairs"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {}: {} {} | {}: {} {} | {} | {} | {} |",first(t,&["id"]),first(&t["a"],&["variable_id"]),first(&t["a"],&["actual_delta"]),first(&t["a"],&["unit"]),first(&t["b"],&["variable_id"]),first(&t["b"],&["actual_delta"]),first(&t["b"],&["unit"]),first(t,&["statuses"]),first(t,&["interaction_bounds"]),first(t,&["interpretation"]));
+            }
+            out.push_str("\nFour-state discrete contrast; not derivative, covariance or manufacturing yield.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);
