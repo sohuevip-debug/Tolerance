@@ -8,7 +8,7 @@ use tolerance_drafton_bridge::exchange::FaceKey;
 use crate::{floating_envelope as floating,cylinder_field,profile_field,mobility};
 #[derive(Clone,Copy,Debug,Deserialize,Serialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum TargetKind{Dimension,AxisZone,AxisGauge,PlanarSlab,CompositePattern,MultiPinGauge,CylindricalField,ProfileNodes}
+pub enum TargetKind{Dimension,AxisZone,AxisGauge,PlanarSlab,CompositePattern,MultiPinGauge,CylindricalField,ProfileNodes,ProfileField}
 #[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target{pub kind:TargetKind,pub id:String,pub evidence:String}
@@ -47,14 +47,21 @@ pub struct Witness{
     pub composite_patterns:Vec<PlanarMotion>,pub multi_pin_gauges:Vec<PlanarMotion>,
 }
 #[derive(Debug,Serialize)]
+pub struct ProfileBound{
+    pub id:String,pub face:FaceKey,pub original_limits_mm:be::Interval,pub sufficient_node_limits_mm:Option<be::Interval>,
+    pub interpolation_remainder_mm:f64,pub geometry_error_mm:f64,
+}
+#[derive(Debug,Serialize)]
 pub struct CaseResult{
     pub id:String,pub values:Vec<f64>,pub outside_variable_ids:Vec<String>,pub status:&'static str,
-    pub selected_search:Option<Search>,pub base_search:Option<Search>,pub witness:Option<Witness>,
+    pub selected_search:Option<Search>,pub necessary_profile_search:Option<Search>,pub selected_search_scope:&'static str,
+    pub base_search:Option<Search>,pub witness:Option<Witness>,
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
     pub reviewer:String,pub source:String,pub basis:&'static str,pub reference_origin_mm:[f64;3],pub reference_length_mm:f64,
     pub variable_order:Vec<String>,pub selected_targets:Vec<SelectedTarget>,pub acceptance:be::Acceptance,
+    pub profile_bounds:Vec<ProfileBound>,
     pub cases:Vec<CaseResult>,pub witnessed:usize,pub infeasible_in_model:usize,pub unresolved:usize,pub outside_domain:usize,
     pub finite_existence_bounds:[f64;2],
 }
@@ -86,6 +93,7 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
         return Err("invalid fixed manufacturing case set or variable order".into())
     }
     let mut selected=Vec::new();let mut seen=BTreeSet::new();let mut a=be::Acceptance::default();
+    let mut profile_bounds=Vec::new();let mut sufficient_probes=c.probes.to_vec();let mut sufficient_empty=false;let mut profile_contracted=false;
     for t in &r.targets{
         if t.id.trim().is_empty()||t.evidence.trim().is_empty()||!seen.insert((t.kind,t.id.as_str())){return Err("duplicate or undocumented fixed-case target".into())}
         let faces=match t.kind{
@@ -116,9 +124,22 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
                 if f.roundness_slab_indices.is_empty()&&f.cylindricity_slab_index.is_none()&&f.straightness_axis_indices.is_empty(){return Err("cylindrical field has no modeled acceptance outputs".into())}
                 a.slabs.extend_from_slice(&f.roundness_slab_indices);a.slabs.extend(f.cylindricity_slab_index);a.axes.extend_from_slice(&f.straightness_axis_indices);vec![f.face.clone()]
             }
-            TargetKind::ProfileNodes=>{
-                let f=c.profile_fields.iter().find(|v|v.id==t.id).ok_or("unknown profile node target")?;
-                a.probes.extend_from_slice(&f.probe_indices);vec![f.face.clone()]
+            TargetKind::ProfileNodes|TargetKind::ProfileField=>{
+                let f=c.profile_fields.iter().find(|v|v.id==t.id).ok_or("unknown profile target")?;
+                if r.targets.iter().any(|v|v.id==t.id&&v.kind!=t.kind&&matches!(v.kind,TargetKind::ProfileNodes|TargetKind::ProfileField)){
+                    return Err("select either profile nodes or the modeled whole field, not both".into())
+                }
+                a.probes.extend_from_slice(&f.probe_indices);
+                if t.kind==TargetKind::ProfileField{
+                    let inner=profile_field::conservative_node_limits(f)?;
+                    profile_contracted|=f.interpolation_remainder_mm>0.0;
+                    if let Some(v)=inner{for &i in &f.probe_indices{
+                        sufficient_probes.get_mut(i).ok_or("missing selected profile probe")?.limits=v;
+                    }}else{sufficient_empty=true;}
+                    profile_bounds.push(ProfileBound{id:f.id.clone(),face:f.face.clone(),original_limits_mm:f.limits_mm,sufficient_node_limits_mm:inner,
+                        interpolation_remainder_mm:f.interpolation_remainder_mm,geometry_error_mm:f.geometry_error_mm});
+                }
+                vec![f.face.clone()]
             }
         };
         selected.push(SelectedTarget{kind:t.kind,id:t.id.clone(),evidence:t.evidence.clone(),faces});
@@ -128,7 +149,7 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
     let members=c.groups.iter().map(|q|q.axis_indices.len()).sum::<usize>();
     let per_node=c.rows.len().max(1).saturating_mul(r.policy.contraction_passes)
         .saturating_add(6*c.probes.len()+180*c.zones.len()+16*pairs+114*members+24*c.required.len()+24*a.gauges.len());
-    let runs=r.cases.len().saturating_mul(if r.diagnose_unqualified_cases{2}else{1});
+    let runs=r.cases.len().saturating_mul(1+(profile_contracted as usize)+(r.diagnose_unqualified_cases as usize));
     if r.policy.max_nodes==0||r.policy.max_nodes>8192||runs.saturating_mul(r.policy.max_nodes).saturating_mul(c.domain.len().max(1)).saturating_mul(per_node)>60_000_000{
         return Err("aggregate fixed-case interval work budget exceeded".into())
     }
@@ -142,22 +163,33 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
     for k in &r.cases{
         let outside_ids:Vec<_>=k.values.iter().zip(&s.variables).filter(|(x,v)|**x<v.lower||**x>v.upper).map(|(_,v)|v.id.clone()).collect();
         if !outside_ids.is_empty(){
-            outside+=1;cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),outside_variable_ids:outside_ids,status:"outside_reviewed_model_domain",selected_search:None,base_search:None,witness:None});continue
+            outside+=1;cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),outside_variable_ids:outside_ids,status:"outside_reviewed_model_domain",selected_search:None,necessary_profile_search:None,selected_search_scope:"not_evaluated",base_search:None,witness:None});continue
         }
         let mut domain=c.domain.to_vec();
         for (i,&x) in k.values.iter().enumerate(){domain[d+i]=be::Interval(x,x)}
-        let result=be::evaluate_with_acceptance(&domain,c.rows,c.probes,c.zones,c.slabs,c.groups,c.required,&a,r.policy)?;
-        let witness=result.first_witness.as_deref().map(|x|decode(c,x)).transpose()?;
+        // The contracted field is sufficient, original node limits are
+        // necessary. Only elimination under the necessary limits can prove
+        // no whole-field configuration. Never decode a node-only witness as
+        // a whole-field common configuration.
+        let result=if sufficient_empty{None}else{Some(be::evaluate_with_acceptance(&domain,c.rows,&sufficient_probes,c.zones,c.slabs,c.groups,c.required,&a,r.policy)?)};
+        let witness=result.as_ref().and_then(|r|r.first_witness.as_deref()).map(|x|decode(c,x)).transpose()?;
+        let necessary=if witness.is_none()&&profile_contracted{
+            Some(be::evaluate_with_acceptance(&domain,c.rows,c.probes,c.zones,c.slabs,c.groups,c.required,&a,r.policy)?)
+        }else{None};
+        let proven_empty=if profile_contracted{necessary.as_ref().is_some_and(|v|v.retained_boxes==0)}
+            else{result.as_ref().is_some_and(|v|v.retained_boxes==0)};
         let status=if witness.is_some(){witnessed+=1;"common_configuration_witness_in_linear_model"}
-            else if result.retained_boxes==0{infeasible+=1;"no_common_configuration_in_linear_model"}
+            else if proven_empty{infeasible+=1;"no_common_configuration_in_linear_model"}
             else{unresolved+=1;"common_configuration_unresolved"};
         let base_search=if witness.is_none()&&r.diagnose_unqualified_cases{
             Some(Search::from(be::evaluate_with_boundaries(&domain,c.rows,c.probes,c.zones,c.slabs,c.groups,c.required,r.policy)?))
         }else{None};
-        cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),outside_variable_ids:Vec::new(),status,selected_search:Some(Search::from(result)),base_search,witness});
+        let scope=if sufficient_empty{"sufficient_profile_interval_empty"}else if profile_contracted{"sufficient_contracted_profile_limits"}else{"selected_exact_model_limits"};
+        cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),outside_variable_ids:Vec::new(),status,selected_search:result.map(Search::from),
+            necessary_profile_search:necessary.map(Search::from),selected_search_scope:scope,base_search,witness});
     }
     let n=cases.len() as f64;
-    Ok(Report{reviewer:r.reviewer.clone(),source:r.source.clone(),basis:"Existence of a common configuration for explicitly selected constraints and fixed manufacturing offsets in the reviewed numerical first-order model. Adjustable body, datum, pattern and gauge columns remain shared within each case. A witness is not a physical seated pose; no universal quantifier over unlisted manufacturing states. ProfileNodes selects sampled node limits only, not whole-profile interpolation certification. Outside-domain and unresolved cases widen finite existence bounds; no probability or standard compliance.",
-        reference_origin_mm:c.system.reference_origin_mm,reference_length_mm:c.system.reference_length_mm,variable_order:ids,selected_targets:selected,acceptance:a,cases,
+    Ok(Report{reviewer:r.reviewer.clone(),source:r.source.clone(),basis:"Existence of a common configuration for explicitly selected constraints and fixed manufacturing offsets in the reviewed numerical first-order model. Adjustable body, datum, pattern and gauge columns remain shared within each case. A witness is not a physical seated pose; no universal quantifier over unlisted manufacturing states. ProfileNodes selects sampled nodes only. ProfileField requires confirmed interpolation; inward-contracted node limits give sufficient modeled whole-field feasibility, and original node limits give necessary infeasibility evidence. A gap between these searches is unknown. Nominal geometry error is reported separately, not certified or absorbed into the model. Outside-domain and unresolved cases widen finite existence bounds; no probability or standard compliance.",
+        reference_origin_mm:c.system.reference_origin_mm,reference_length_mm:c.system.reference_length_mm,variable_order:ids,selected_targets:selected,acceptance:a,profile_bounds,cases,
         witnessed,infeasible_in_model:infeasible,unresolved,outside_domain:outside,finite_existence_bounds:[witnessed as f64/n,(witnessed+unresolved+outside) as f64/n]})
 }

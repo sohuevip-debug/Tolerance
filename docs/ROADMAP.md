@@ -756,3 +756,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Conditional floating workbench (development only)
 - Add two jobs (65 total), selected scope and native nominal face highlights, per-case search/pruning and base diagnosis, decoded first-order body/datum/common-pattern motion vectors, route cost and existence-bound report. Never feed the numerical linear witness to rigid pose preview or native interference. No compile/tests.
+
+### Conservative modeled whole-profile acceptance (development only)
+- Add explicit ProfileField selection and opt-in interpolation evidence. Contract signed profile node limits inward by the existing outward interpolation remainder; reuse common-vector interval search. If no sufficient witness, search original necessary node limits: only complete exclusion there proves model infeasibility. Empty contracted interval or node-only witness remains unknown. Preserve raw nominal geometry error separately, not a physical whole-surface certificate or arbitrary NURBS implementation. No compile/tests.

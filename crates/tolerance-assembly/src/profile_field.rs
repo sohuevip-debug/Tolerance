@@ -25,14 +25,17 @@ pub struct Offset{pub nominal_mm:f64,#[serde(default)]pub effects_mm_per_unit:Ve
 #[serde(deny_unknown_fields)]
 pub struct Profile{
     pub id:String,pub face:FaceKey,pub source:String,pub confirmed:bool,
-    pub confirmed_corresponding_normal_field:bool,pub reference:Reference,pub geometry:Geometry,
+    pub confirmed_corresponding_normal_field:bool,
+    /// Independent confirmation of affine / piecewise linear node offset interpolation over the modeled support.
+    #[serde(default)]pub confirmed_interpolation_model:bool,
+    pub reference:Reference,pub geometry:Geometry,
     pub limits_mm:be::Interval,pub offsets:Vec<Offset>,
 }
 #[derive(Debug,Serialize)]
 pub struct Trace{
     pub id:String,pub face:FaceKey,pub nodes_mm:Vec<V>,pub normals_world:Vec<V>,
     pub probe_indices:Vec<usize>,pub coefficients_mm_per_unit:Vec<Vec<f64>>,
-    pub interpolation_remainder_mm:f64,pub geometry_error_mm:f64,
+    pub interpolation_remainder_mm:f64,pub geometry_error_mm:f64,pub confirmed_interpolation_model:bool,
     pub limits_mm:be::Interval,pub outer_profile_bounds_mm:Option<be::Interval>,
     pub outer_bounds_within_limits:Option<bool>,pub witnessed_node_violation:bool,
 }
@@ -150,9 +153,24 @@ pub(crate) fn append(scene:&ValidatedScene,planes:&contact::TrimInput,cylinders:
             probe_indices.push(probes.len());coefficients.push(row.clone());probes.push(be::Probe{coefficients:row,nominal:offset.nominal_mm,limits:q.limits_mm});
         }
         out.push(Trace{id:q.id.clone(),face:q.face.clone(),nodes_mm:nodes,normals_world:normals,probe_indices,
-            coefficients_mm_per_unit:coefficients,interpolation_remainder_mm:remainder,geometry_error_mm:face.geometric_error_mm,limits_mm:q.limits_mm,
+            coefficients_mm_per_unit:coefficients,interpolation_remainder_mm:remainder,geometry_error_mm:face.geometric_error_mm,confirmed_interpolation_model:q.confirmed_interpolation_model,limits_mm:q.limits_mm,
             outer_profile_bounds_mm:None,outer_bounds_within_limits:None,witnessed_node_violation:false});
     }Ok(out)
+}
+/// Sufficient node limits for the entire reviewed interpolated field.
+/// Round inward so the node limit plus the outward remainder lies within
+/// the original signed zone. None means this sufficient condition is empty,
+/// not that the actual interpolated field is infeasible.
+pub(crate) fn conservative_node_limits(t:&Trace)->Result<Option<be::Interval>,String>{
+    if !t.confirmed_interpolation_model{return Err("whole-field profile requires explicit reviewed interpolation model".into())}
+    let e=t.interpolation_remainder_mm;
+    if !e.is_finite()||e<0.0||!t.limits_mm.0.is_finite()||!t.limits_mm.1.is_finite()||t.limits_mm.0>t.limits_mm.1{
+        return Err("invalid profile interpolation bound".into())
+    }
+    if e==0.0{return Ok(Some(t.limits_mm))}
+    let lo=up_signed(t.limits_mm.0+e);let hi=down_signed(t.limits_mm.1-e);
+    if !lo.is_finite()||!hi.is_finite(){return Err("profile contraction arithmetic overflow".into())}
+    Ok((lo<=hi).then_some(be::Interval(lo,hi)))
 }
 pub(crate) fn finish(traces:&mut [Trace],report:&be::Report)->Result<(),String>{
     for t in traces{
