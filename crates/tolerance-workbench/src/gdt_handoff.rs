@@ -13,9 +13,9 @@ use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as 
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview,AllocationGdtPlan,AllocationPatternPlan}
 impl Stage{
-    pub const ALL:[Self;22]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview];
+    pub const ALL:[Self;24]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview,Self::AllocationGdtPlan,Self::AllocationPatternPlan];
     pub fn source(self)->Job{match self{
         Self::Joint|Self::PropagationSensitivity=>Job::ParametricPropagation,
         Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess|Self::JointSensitivity=>Job::ParametricJointGdt,
@@ -23,7 +23,7 @@ impl Stage{
         Self::RouteSpecification|Self::RouteSensitivity=>Job::ParametricGdtProcessOptions,
         Self::SensitivityContribution|Self::SensitivityFollowup|Self::SensitivityAllocation|Self::SensitivityContinuousAllocation=>Job::ParametricJointSensitivity,
         Self::ContributionAllocation|Self::ContributionContinuousAllocation=>Job::ParametricContribution,
-        Self::AllocationAdvice|Self::AllocationCompare=>Job::ParametricAllocation,
+        Self::AllocationAdvice|Self::AllocationCompare|Self::AllocationGdtPlan|Self::AllocationPatternPlan=>Job::ParametricAllocation,
         Self::ContinuousCompare=>Job::ParametricContinuousAllocation,
         Self::AllocationReview=>Job::ParametricAllocationCompare,
         Self::Intake=>Job::ParametricGdtProcessPlan,Self::Evaluate=>Job::ParametricGdtObservationIntake,
@@ -41,6 +41,10 @@ impl Stage{
         Self::AllocationAdvice=>Job::ParametricAllocationAdvice,
         Self::AllocationCompare|Self::ContinuousCompare=>Job::ParametricAllocationCompare,
         Self::AllocationReview=>Job::ParametricAllocationReview,
+        Self::AllocationGdtPlan|Self::AllocationPatternPlan=>Job::ParametricGdtProcessPlan,
+    }}
+    pub(crate) fn support_job(self)->Option<Job>{match self{
+        Self::AllocationGdtPlan=>Some(Job::ParametricJointGdt),Self::AllocationPatternPlan=>Some(Job::ParametricJointPattern),_=>None,
     }}
     pub fn label(self)->&'static str{match self{
         Self::Joint=>"Define reviewed GD&T and same-case observations",Self::CommonDatum=>"Common datum qualification policy",
@@ -55,6 +59,8 @@ impl Stage{
         Self::AllocationAdvice=>"Explain baseline and recommended-context changes",
         Self::AllocationCompare|Self::ContinuousCompare=>"Compare selected evaluated process option against baseline",
         Self::AllocationReview=>"Review paired allocation and independent engineering bounds",
+        Self::AllocationGdtPlan=>"Plan new GD&T acquisition from evaluated dimensional catalog",
+        Self::AllocationPatternPlan=>"Plan new pattern acquisition from evaluated dimensional catalog",
     }}
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -90,7 +96,7 @@ fn parse<T:serde::de::DeserializeOwned>(v:&Value)->Result<T,String>{
     serde_json::from_value(v.clone()).map_err(|e|e.to_string())
 }
 pub fn available(project:&Project)->impl Iterator<Item=Stage>+'_{
-    Stage::ALL.into_iter().filter(move |s|project.report.iter().chain(project.report_history.iter()).any(|r|r.job==s.source()&&(s!=&Stage::RouteSpecification||r.payload["analysis"]["kind"].as_str()==Some("individual"))))
+    Stage::ALL.into_iter().filter(move |s|project.report.iter().chain(project.report_history.iter()).any(|r|r.job==s.source()&&(s!=&Stage::RouteSpecification||r.payload["analysis"]["kind"].as_str()==Some("individual")))&&s.support_job().map_or(true,|j|project.report.iter().chain(project.report_history.iter()).any(|r|r.job==j)))
 }
 fn specification_fields(analysis:Value)->Result<(Value,Value),String>{
     let a:joint::Request=parse(&analysis)?;
@@ -135,6 +141,7 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
         Stage::AllocationAdvice=>(source_request(r)?,json!({})),
         Stage::AllocationCompare|Stage::ContinuousCompare=>super::allocation_handoff::comparison_fields(source_request(r)?,r,stage==Stage::ContinuousCompare)?,
         Stage::AllocationReview=>super::allocation_handoff::review_fields(source_request(r)?)?,
+        Stage::AllocationGdtPlan|Stage::AllocationPatternPlan=>super::allocation_handoff::gdt_plan_fields(project,r,source_request(r)?,stage.support_job().ok_or("missing GD&T support job")?)?,
         Stage::SensitivityFollowup=>{
             let source=source_request(r)?;let a:sensitivity::Request=parse(&source)?;
             let variables:Vec<_>=a.sensitivity.model.variables.iter().map(|_|Value::Null).collect();
@@ -218,6 +225,7 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         }
         model["cases"]=cases;model["continuation"]=json!(false);model
     }else if matches!(draft.stage,Stage::AllocationCompare|Stage::ContinuousCompare){super::allocation_handoff::compile_comparison(Value::Object(request))?}
+    else if matches!(draft.stage,Stage::AllocationGdtPlan|Stage::AllocationPatternPlan){super::allocation_handoff::compile_gdt_plan(Value::Object(request))?}
     else{Value::Object(request)};
     // Only schema validation here; the original CLI remains the numerical and
     // engineering validation authority, including case and face identities.
@@ -236,6 +244,7 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::SensitivityContinuousAllocation|Stage::ContributionContinuousAllocation=>{let _:continuous::Request=parse(&request)?;}
         Stage::AllocationCompare|Stage::ContinuousCompare=>{let _:compare::Request=parse(&request)?;}
         Stage::AllocationReview=>{let _:allocation_review::Request=parse(&request)?;}
+        Stage::AllocationGdtPlan|Stage::AllocationPatternPlan=>{let _:plan::Request=parse(&request)?;}
     }
     Ok(request)
 }
@@ -259,6 +268,17 @@ pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,Str
     let directory=parent.join(format!("gdt-handoff-{}",super::nonce()));
     std::fs::create_dir(&directory).map_err(|e|format!("create handoff archive: {e}"))?;
     let request_path=directory.join("request.json");
+    let support_archive=if let Some(job)=draft.stage.support_job(){
+        let support=current(project,job)?;let original=support.inputs.get(3).ok_or("missing support request")?;
+        if original.bytes>MAX_JSON{return Err("support request exceeds archive budget".into())}
+        let report_path=directory.join("support-report.json");let input_path=directory.join("support-request.json");
+        super::write_json(&report_path,support)?;std::fs::copy(&original.path,&input_path).map_err(|e|e.to_string())?;
+        let copied=stamp(&input_path)?;let report_file=stamp(&report_path)?;
+        if copied.sha256!=original.sha256||copied.bytes!=original.bytes||stamp(&original.path)?!=*original{
+            return Err("GD&T support source changed while archiving".into())
+        }
+        Some(json!({"job":job,"report":report_file,"request":copied,"evidence":draft.locked["support_evidence"]}))
+    }else{None};
     let source_report_path=directory.join("source-report.json");
     let source_request_path=directory.join("source-request.json");
     super::write_json(&source_report_path,source_report)?;
@@ -284,11 +304,16 @@ pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,Str
     let audit=json!({"schema_version":1,"stage":draft.stage,"source":draft.source,
         "external_handoff_input":external,"archived_handoff":archive_stamp,
         "archived_source_report":source_report_copy,"archived_source_request":source_copy,
+        "support_archive":support_archive,
         "request":request_stamp,"output_report_sha256":report_hash(&report)?,
         "decision_status":"calculation_only_not_engineering_release"});
     super::write_json(&directory.join("report.json"),&report)?;
     super::write_json(&directory.join("provenance.json"),&audit)?;
     if !next.report_is_current(&report)?||stamp(&source_report_path)?!=source_report_copy||stamp(&source_request_path)?!=source_copy{return Err("calculation inputs changed before attachment".into())}
+    if let Some(a)=&support_archive{
+        let rf:Stamp=parse(&a["report"])?;let rq:Stamp=parse(&a["request"])?;
+        if stamp(&rf.path)?!=rf||stamp(&rq.path)?!=rq{return Err("support archive changed before attachment".into())}
+    }
     Ok(Completed{job,request_path,directory,report})
 }
 /// Export acquisition instructions, not fabricated observations. The receiving
@@ -373,10 +398,26 @@ pub fn archive_evidence(report:&Report)->Value{
             }
             if stamp(&source_file.path)?!=source_file||stamp(&source_request.path)?!=source_request{return Err("source snapshot changed while reading".into())}
         }
+        let supporting=if let Some(job)=stage.support_job(){
+            let a=&manifest["support_archive"];
+            let expected:Evidence=parse(&draft.locked["support_evidence"])?;
+            let stated:Evidence=parse(&a["evidence"])?;
+            let stated_job:Job=parse(&a["job"])?;
+            let rf=archived_stamp(directory,a,"report","support-report.json")?;
+            let rq=archived_stamp(directory,a,"request","support-request.json")?;
+            let r:Report=read_json(&rf.path,MAX_JSON)?;
+            let original=r.inputs.get(3).ok_or("support report lacks request")?;
+            if stated_job!=job||r.job!=job||expected!=stated||r.document_key!=expected.document_key||
+                r.inputs!=expected.inputs||r.executable!=expected.executable||report_hash(&r)?!=expected.report_sha256||
+                rq.sha256!=original.sha256||rq.bytes!=original.bytes||expected.document_key!=saved_source.document_key||
+                expected.inputs.get(..3)!=saved_source.inputs.get(..3)||expected.executable!=saved_source.executable||
+                stamp(&rf.path)?!=rf||stamp(&rq.path)?!=rq{return Err("archived support calculation does not match locked evidence".into())}
+            Some(expected)
+        }else{None};
         if stamp(&request.path)?!=request||stamp(&handoff.path)?!=handoff{return Err("archive inputs changed while reading".into())}
         Ok(Some(json!({"job":report.job,"stage":stage,"directory":directory,
             "status":if complete{"source_and_result_content_matched"}else{"result_matched_source_digest_only"},
-            "source":saved_source,"output_report_sha256":report_hash(report)?,"engineering_approval":false})))
+            "source":saved_source,"support_source":supporting,"output_report_sha256":report_hash(report)?,"engineering_approval":false})))
     })();
     match outcome{
         Ok(Some(v))=>v,Ok(None)=>json!({"job":report.job,"status":"no_handoff_archive"}),

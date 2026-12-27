@@ -75,3 +75,86 @@ pub(crate) fn review_fields(source:Value)->Result<(Value,Value),String>{
         "maximum_after_cost_per_unit":null,"minimum_paired_joint_pass_change":null,"maximum_observed_joint_regressions":null,
         "acknowledge_sample_only":false,"requested_revision":null}})))
 }
+
+/// Bridge a dimensional catalog screening into a new GD&T acquisition plan.
+/// The reviewed joint/pattern definitions are a separate stamped source;
+/// previous point/axis observations are not transferred to new records.
+pub(crate) fn gdt_plan_fields(project:&super::Project,allocation_report:&Report,source:Value,support_job:super::Job)->Result<(Value,Value),String>{
+    use crate::gdt_handoff::{self,Evidence};
+    use tolerance_assembly::{parametric_joint_gdt as joint,parametric_joint_pattern as pattern};
+    let a:allocation::Request=parse(&source)?;
+    let support=gdt_handoff::current(project,support_job)?;
+    if allocation_report.document_key!=support.document_key||allocation_report.executable!=support.executable||
+        allocation_report.inputs.get(..3)!=support.inputs.get(..3){return Err("allocation and GD&T source geometry or executable differs".into())}
+    let mut request=gdt_handoff::source_request(support)?;
+    let pattern_mode=support_job==super::Job::ParametricJointPattern;
+    if pattern_mode{let _:pattern::Request=parse(&request)?;}else{let _:joint::Request=parse(&request)?;}
+    let j=if pattern_mode{&mut request["analysis"]}else{&mut request};
+    j["model"]["cases"]=json!([]);j["model"]["continuation"]=json!(false);j["observations"]=json!([]);
+    if j["model"]!=source["model"]{return Err("allocation and GD&T dimensional models differ after removal of old cases; re-establish the same reviewed model".into())}
+    let joint:joint::Request=parse(j)?;
+    let mut targets:Vec<_>=joint.model.measurements.iter().map(|m|json!({"kind":"dimension","id":m.id,"minimum_pass_fraction":null})).collect();
+    targets.extend(joint.checks.iter().map(|c|json!({"kind":"zone","id":c.id,"minimum_pass_fraction":null})));
+    if pattern_mode{
+        let p:pattern::Request=parse(&request)?;
+        targets.extend(p.patterns.iter().map(|g|json!({"kind":"pattern","id":g.id,"minimum_pass_fraction":null})));
+    }
+    let rows=allocation_report.payload["alternatives"].as_array().ok_or("missing discrete alternatives")?;
+    let baseline=allocation_report.payload["baseline_index"].as_u64().ok_or("missing allocation baseline")?;
+    if !(2..=256).contains(&rows.len()){return Err("need at least two evaluated discrete configurations".into())}
+    let mut options=Vec::new();let mut seen=std::collections::BTreeSet::new();
+    for row in rows{
+        let idx=row["index"].as_u64().ok_or("invalid allocation option index")?;
+        let choices=row["choices"].as_array().ok_or("missing evaluated catalog choices")?;
+        if !seen.insert(idx)||choices.len()!=a.catalogs.len(){return Err("invalid evaluated option inventory".into())}
+        let mut ids=Vec::new();
+        for (choice,catalog) in choices.iter().zip(&a.catalogs){
+            let level:allocation::Level=parse(&choice["level"])?;
+            let original=catalog.levels.iter().find(|l|l.id==level.id).ok_or("reported choice outside fixed catalog")?;
+            if choice["variable_id"].as_str()!=Some(catalog.variable_id.as_str())||
+                serde_json::to_value(original).map_err(|e|e.to_string())?!=choice["level"]{
+                return Err("reported level does not match reviewed catalog".into())
+            }
+            ids.push(level.id);
+        }
+        options.push(json!({"index":idx,"level_ids":ids,"dimensional_sample_policy_met":row["meets_sample_policy"],
+            "dimensional_pass_fraction_bounds":row["joint_pass_fraction_bounds"],"catalog_cost_per_unit":row["total_cost_per_unit"]}));
+    }
+    if !seen.contains(&baseline){return Err("missing baseline option".into())}
+    let identity=Evidence{document_key:support.document_key.clone(),report_sha256:super::report_hash(support)?,inputs:support.inputs.clone(),executable:support.executable.clone()};
+    if !project.report_is_current(support)?{return Err("GD&T source changed during preparation".into())}
+    let kind=if pattern_mode{"pattern"}else{"individual"};
+    Ok((json!({"analysis":{"kind":kind,"request":request},"process":source["process"],"catalogs":source["catalogs"],
+        "cost_unit":a.policy.cost_unit,"allocation_baseline_index":baseline,"evaluated_options":options,"support_evidence":identity}),
+        json!({"candidates":[{"id":"","option_index":baseline,"process_evidence":"","cost_evidence":"","base_recurring_cost_per_started_unit":null,"setup_cost_per_lot":null},
+            {"id":"","option_index":null,"process_evidence":"","cost_evidence":"","base_recurring_cost_per_started_unit":null,"setup_cost_per_lot":null}],
+            "baseline_route_id":"","planner":"","planning_evidence":"","lot_size":null,"objective":null,
+            "minimum_joint_pass_fraction":null,"maximum_unknown_fraction":null,"targets":targets,"maximum_records_per_candidate":null})))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CandidateSelection{
+    id:String,option_index:u64,process_evidence:String,cost_evidence:String,
+    base_recurring_cost_per_started_unit:f64,setup_cost_per_lot:f64,
+}
+pub(crate) fn compile_gdt_plan(mut v:Value)->Result<Value,String>{
+    let baseline=v["allocation_baseline_index"].as_u64().ok_or("missing allocation baseline")?;
+    let route_id=v["baseline_route_id"].as_str().ok_or("missing baseline route ID")?;
+    let selections:Vec<CandidateSelection>=parse(&v["candidates"])?;
+    if !(2..=16).contains(&selections.len()){return Err("select 2–16 evaluated catalog combinations".into())}
+    let options=v["evaluated_options"].as_array().ok_or("missing evaluated choices")?;
+    let mut seen=std::collections::BTreeSet::new();let mut ids=std::collections::BTreeSet::new();
+    let mut candidates=Vec::new();let mut found=false;
+    for c in selections{
+        if c.id.trim().is_empty()||!ids.insert(c.id.clone())||!seen.insert(c.option_index){return Err("duplicate or blank acquisition route/configuration".into())}
+        if c.id==route_id{if c.option_index!=baseline{return Err("baseline route must identify the original scale-one combination".into())}found=true;}
+        let option=options.iter().find(|r|r["index"].as_u64()==Some(c.option_index)).ok_or("unknown evaluated catalog option")?;
+        candidates.push(json!({"id":c.id,"level_ids":option["level_ids"],"process_evidence":c.process_evidence,"cost_evidence":c.cost_evidence,
+            "base_recurring_cost_per_started_unit":c.base_recurring_cost_per_started_unit,"setup_cost_per_lot":c.setup_cost_per_lot}));
+    }
+    if !found{return Err("include the original allocation baseline as an acquisition route".into())}
+    let m=v.as_object_mut().ok_or("invalid GD&T plan contract")?;
+    m.remove("allocation_baseline_index");m.remove("evaluated_options");m.remove("support_evidence");
+    m.insert("candidates".into(),json!(candidates));
+    let _:tolerance_assembly::parametric_gdt_process_plan::Request=parse(&v)?;Ok(v)
+}
