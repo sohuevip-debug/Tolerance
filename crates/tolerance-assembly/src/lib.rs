@@ -290,3 +290,5 @@ pub mod parametric_continuous_allocation;
 pub mod parametric_semantic_feedback;
 
 pub mod parametric_knowledge;
+
+pub mod parametric_datum_targets;
