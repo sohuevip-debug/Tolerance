@@ -61,7 +61,7 @@ pub struct CaseResult{
 pub struct Report{
     pub reviewer:String,pub source:String,pub basis:&'static str,pub reference_origin_mm:[f64;3],pub reference_length_mm:f64,
     pub variable_order:Vec<String>,pub selected_targets:Vec<SelectedTarget>,pub acceptance:be::Acceptance,
-    pub profile_bounds:Vec<ProfileBound>,
+    pub profile_bounds:Vec<ProfileBound>,pub influence:crate::floating_influence::Report,
     pub cases:Vec<CaseResult>,pub witnessed:usize,pub infeasible_in_model:usize,pub unresolved:usize,pub outside_domain:usize,
     pub finite_existence_bounds:[f64;2],
 }
@@ -190,7 +190,8 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
             necessary_profile_search:necessary.map(Search::from),selected_search_scope:scope,base_search,witness});
     }
     let n=cases.len() as f64;
+    let influence=crate::floating_influence::build(c,&a);
     Ok(Report{reviewer:r.reviewer.clone(),source:r.source.clone(),basis:"Existence of a common configuration for explicitly selected constraints and fixed manufacturing offsets in the reviewed numerical first-order model. Adjustable body, datum, pattern and gauge columns remain shared within each case. A witness is not a physical seated pose; no universal quantifier over unlisted manufacturing states. ProfileNodes selects sampled nodes only. ProfileField requires confirmed interpolation; inward-contracted node limits give sufficient modeled whole-field feasibility, and original node limits give necessary infeasibility evidence. A gap between these searches is unknown. Nominal geometry error is reported separately, not certified or absorbed into the model. Outside-domain and unresolved cases widen finite existence bounds; no probability or standard compliance.",
-        reference_origin_mm:c.system.reference_origin_mm,reference_length_mm:c.system.reference_length_mm,variable_order:ids,selected_targets:selected,acceptance:a,profile_bounds,cases,
+        reference_origin_mm:c.system.reference_origin_mm,reference_length_mm:c.system.reference_length_mm,variable_order:ids,selected_targets:selected,acceptance:a,profile_bounds,influence,cases,
         witnessed,infeasible_in_model:infeasible,unresolved,outside_domain:outside,finite_existence_bounds:[witnessed as f64/n,(witnessed+unresolved+outside) as f64/n]})
 }

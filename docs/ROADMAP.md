@@ -771,3 +771,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Legacy profile report evidence boundary (development only)
 - Preserve node outer bounds and node inclusion separately. Only explicitly confirmed interpolation exposes modeled whole-field outer bounds/inclusion in the original floating report and desktop. Older requests without confirmation default to node-only evidence; no manufactured geometry certificate or compile/tests.
+
+### Fixed-state structural influence screening (development only)
+- Compile signed nonzero coefficient support from existing mate, datum, probe, zone and slab rows for the reviewed fixed-state acceptance scope. Separate direct coefficients from conservative adjustable-column connectivity; cap ranked shared-support candidate pairs at 64. Never infer perturbation steps, physical sensitivity, covariance or approval. No new geometry engine or tests.
