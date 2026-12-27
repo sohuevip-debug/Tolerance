@@ -6,18 +6,20 @@ use std::{collections::BTreeMap,path::Path};
 use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as joint,
     parametric_joint_gdt_policy as groups,parametric_joint_pattern as pattern,
     parametric_gdt_spec_options as specs,parametric_gdt_process_plan as plan,
-    parametric_gdt_observation_intake as intake,parametric_gdt_process_options as routes};
+    parametric_gdt_observation_intake as intake,parametric_gdt_process_options as routes,
+    parametric_joint_sensitivity as sensitivity,parametric_contribution as contribution};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution}
 impl Stage{
-    pub const ALL:[Self;9]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate];
+    pub const ALL:[Self;13]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution];
     pub fn source(self)->Job{match self{
-        Self::Joint=>Job::ParametricPropagation,
-        Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess=>Job::ParametricJointGdt,
+        Self::Joint|Self::PropagationSensitivity=>Job::ParametricPropagation,
+        Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess|Self::JointSensitivity=>Job::ParametricJointGdt,
         Self::PatternProcess=>Job::ParametricJointPattern,
-        Self::RouteSpecification=>Job::ParametricGdtProcessOptions,
+        Self::RouteSpecification|Self::RouteSensitivity=>Job::ParametricGdtProcessOptions,
+        Self::SensitivityContribution=>Job::ParametricJointSensitivity,
         Self::Intake=>Job::ParametricGdtProcessPlan,Self::Evaluate=>Job::ParametricGdtObservationIntake,
     }}
     pub fn destination(self)->Job{match self{
@@ -25,12 +27,16 @@ impl Stage{
         Self::Pattern=>Job::ParametricJointPattern,Self::Specification|Self::RouteSpecification=>Job::ParametricGdtSpecOptions,
         Self::IndividualProcess|Self::PatternProcess=>Job::ParametricGdtProcessPlan,
         Self::Intake=>Job::ParametricGdtObservationIntake,Self::Evaluate=>Job::ParametricGdtProcessOptions,
+        Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity=>Job::ParametricJointSensitivity,
+        Self::SensitivityContribution=>Job::ParametricContribution,
     }}
     pub fn label(self)->&'static str{match self{
         Self::Joint=>"Define reviewed GD&T and same-case observations",Self::CommonDatum=>"Common datum qualification policy",
         Self::Pattern=>"Reviewed movable pattern policy",Self::Specification=>"Compare specification alternatives",Self::RouteSpecification=>"Compare specifications on observed route records",
         Self::IndividualProcess=>"Plan independent process records (individual zones)",Self::PatternProcess=>"Plan independent process records (with pattern)",
         Self::Intake=>"Join external route observations",Self::Evaluate=>"Evaluate observed process routes",
+        Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity=>"Screen dimensional sensitivity (reviewed probe steps)",
+        Self::SensitivityContribution=>"Compare dimensional contribution with external process records",
     }}
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -75,6 +81,20 @@ fn specification_fields(analysis:Value)->Result<(Value,Value),String>{
     Ok((json!({"analysis":analysis}),json!({"reviewer":"","policy_source":"","minimum_finite_pass_fraction":null,"maximum_unknown_fraction":null,
         "bounds":bounds,"candidates":[{"id":"","source":"","limits":limits}]})))
 }
+fn sensitivity_fields(model:Value)->Result<(Value,Value),String>{
+    let m:prop::Scenario=parse(&model)?;
+    let steps:Vec<_>=m.variables.iter().filter(|v|v.lower<0.0&&v.upper>0.0).map(|v|json!({"variable_id":v.id,"step":null})).collect();
+    if steps.is_empty(){return Err("no variable has a symmetric nonzero in-domain probe; do not fabricate one-sided derivatives".into())}
+    Ok((json!({"model":model}),json!({"steps":steps,"interactions":[],"slope_relative_tolerance":null,"slope_absolute_tolerance":null,"relative_screening_threshold":null})))
+}
+/// Exact model extraction; even a pattern route only supplies dimensional
+/// witnesses, never an inferred derivative of an observed GD&T zone.
+pub(crate) fn route_model(source:&Value)->Result<Value,String>{
+    let _:routes::Request=parse(source)?;
+    let a=&source["analysis"];
+    let model=match a["kind"].as_str(){Some("individual")=>&a["request"]["model"],Some("pattern")=>&a["request"]["analysis"]["model"],_=>return Err("unsupported route analysis".into())};
+    let _:prop::Scenario=parse(model)?;Ok(model.clone())
+}
 pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
     let r=current(project,stage.source())?;
     let (locked,editable)=match stage{
@@ -82,6 +102,13 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
             let model=source_request(r)?;let typed:prop::Scenario=parse(&model)?;
             if typed.cases.is_empty(){return Err("joint analysis requires explicit manufacturing cases".into())}
             (json!({"model":model}),json!({"datum_systems":[],"checks":[],"observations":[]}))
+        }
+        Stage::PropagationSensitivity=>sensitivity_fields(source_request(r)?)?,
+        Stage::JointSensitivity=>{let source=source_request(r)?;let _:joint::Request=parse(&source)?;sensitivity_fields(source["model"].clone())?},
+        Stage::RouteSensitivity=>sensitivity_fields(route_model(&source_request(r)?)?)?,
+        Stage::SensitivityContribution=>{
+            let source=source_request(r)?;let _:sensitivity::Request=parse(&source)?;
+            (json!({"sensitivity":source["sensitivity"]}),json!({"process":null,"minimum_in_box_records":null,"maximum_outside_fraction":null,"local_linearization_evidence":""}))
         }
         Stage::RouteSpecification=>{
             let source=source_request(r)?;
@@ -136,7 +163,10 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         return Err("editable request fields do not match the handoff contract".into())
     }
     for (k,v) in editable{request.insert(k.clone(),v.clone());}
-    let request=Value::Object(request);
+    let request=if matches!(draft.stage,Stage::PropagationSensitivity|Stage::JointSensitivity|Stage::RouteSensitivity){
+        let threshold=request.remove("relative_screening_threshold").ok_or("missing sensitivity screening threshold")?;
+        json!({"sensitivity":Value::Object(request),"relative_screening_threshold":threshold})
+    }else{Value::Object(request)};
     // Only schema validation here; the original CLI remains the numerical and
     // engineering validation authority, including case and face identities.
     match draft.stage{
@@ -147,6 +177,8 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::IndividualProcess|Stage::PatternProcess=>{let _:plan::Request=parse(&request)?;}
         Stage::Intake=>{let _:intake::Request=parse(&request)?;}
         Stage::Evaluate=>{let _:routes::Request=parse(&request)?;}
+        Stage::PropagationSensitivity|Stage::JointSensitivity|Stage::RouteSensitivity=>{let _:sensitivity::Request=parse(&request)?;}
+        Stage::SensitivityContribution=>{let _:contribution::Request=parse(&request)?;}
     }
     Ok(request)
 }
