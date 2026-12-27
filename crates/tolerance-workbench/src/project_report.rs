@@ -97,6 +97,89 @@ fn render_shared(out:&mut String,v:&Value){
         }
     }
 }
+fn ids(v:&Value)->String{
+    let Some(a)=v.as_array() else{return "—".into()};
+    if a.is_empty(){return "none".into()}
+    let mut result=a.iter().take(32).map(|x|simple(x).unwrap_or_else(||"—".into())).collect::<Vec<_>>().join(", ");
+    if a.len()>32{let _=write!(result," (+{} more; see JSON)",a.len()-32);}
+    result
+}
+fn render_workflow(out:&mut String,v:&Value){
+    metrics(out,v,&["workflow_id","status","requested_stage","executed_stage","analysis_blocked_reason","structural_graph_location","engineering_release_authorized","cad_or_pmi_modified"]);
+    if v.get("requested_stage").is_some()&&v["executed_stage"].is_null(){
+        out.push_str("\nNumerical stage not executed. Review/correction evidence only.\n");
+    }
+    let r=&v["review"];
+    metrics(out,r,&["reviewer","source","model_id","training_data_id","candidate_search_incomplete","omitted_search_pairs","omitted_draft_contacts","unselected_ranked_pairs","pairs_without_retained_candidates","scope_coverage_gaps_reported","requires_scalar_conflict_resolution_before_use"]);
+    let _=writeln!(out,"- Unselected occurrences: {}\n- Additional reviewed measurement IDs: {}",ids(&r["unselected_occurrences"]),ids(&v["added_measurement_ids"]));
+    let graph=v.get("structural_graph").filter(|g|g.is_object()).unwrap_or(&r["structural_audit"]);
+    if graph.is_object(){
+        metrics(out,graph,&["total_contact_cycle_rank","exact_scalar_limit_conflict_count","unbound_reviewed_face_count","sliding_contacts_excluded_from_scalar_checks"]);
+    }else{out.push_str("\nNo manufacturing structural graph in this result.\n");}
+    if let Some(q)=v.get("nominal_pose").filter(|q|q.is_object()){
+        out.push_str("\n### Nominal local pose\n");
+        metrics(out,q,&["locally_satisfied","status"]);
+    }
+    if let Some(q)=v.get("nominal_manufacturing_case").filter(|q|q.is_object()){
+        out.push_str("\n### Nominal local manufacturing case\n");
+        metrics(out,q,&["id","status","diagnostic"]);
+        out.push_str("\n| Target | Nominal observed mm | Within engineering limits |\n|---|---:|---|\n");
+        for t in q["measurements"].as_array().into_iter().flatten().take(256){
+            let _=writeln!(out,"| {} | {} | {} |",first(t,&["id"]),first(t,&["value_mm"]),first(t,&["within_limits"]));
+        }
+    }
+    if let Some(q)=v.get("explicit_cases").filter(|q|q.is_object()){
+        out.push_str("\n### Explicit cases\n");
+        metrics(out,q,&["satisfied_cases","unresolved_cases","all_observed_within_limits"]);
+        target_table(out,q);
+    }
+    if let Some(q)=v.get("process_quality").filter(|q|q.is_object()){
+        out.push_str("\n### Supplied process records\n");
+        metrics(out,q,&["in_box","out_of_box","locally_resolved","unresolved_in_box","accepted","rejected","all_records_pass_fraction_bounds","omitted_trace_records"]);
+        target_table(out,q);
+    }
+    out.push_str("\nSeparate local numerical evidence only. Missing stages are not passes. No engineering release or inferred production yield.\n");
+}
+fn render_replay(out:&mut String,v:&Value){
+    metrics(out,v,&["replay_id","engineering_source","status","nominal_warm_start_requested","expected_count","reproduced_count","mismatch_count","unresolved_expected_count","expected_values_reproduced"]);
+    metrics(out,&v["case"],&["id","status","warm_started","cold_retried","diagnostic"]);
+    if let (Some(vars),Some(values))=(v["reviewed_variables"].as_array(),v["case"]["values"].as_array()){
+        if vars.len()==values.len()&&v["variable_order"].as_array().is_some_and(|order|order.len()==vars.len()&&order.iter().zip(vars).all(|(id,var)|id==&var["id"])){
+            out.push_str("\n| Reviewed variable | Offset | Unit | Reviewed bounds | Source |\n|---|---:|---|---|---|\n");
+            for (var,value) in vars.iter().zip(values).take(256){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(var,&["id"]),simple(value).unwrap_or_else(||"—".into()),first(var,&["unit"]),first(var,&["reviewed_bounds"]),first(var,&["source"]));
+            }
+            if vars.len()>256{let _=writeln!(out,"\n{} additional variables in the JSON report.",vars.len()-256);}
+        }else{out.push_str("\nVariable provenance unavailable: offset identity/order mismatch.\n");}
+    }else{out.push_str("\nReviewed variable provenance not present in this report.\n");}
+    out.push_str("\n| Target | Limits mm | Nominal mm | Replay mm | Deviation mm | Within limits | Expected mm | Allowed difference mm | Actual difference mm | Reproduction status |\n|---|---|---:|---:|---:|---|---:|---:|---:|---|\n");
+    for t in v["targets"].as_array().into_iter().flatten().take(256){
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",first(t,&["measurement_id"]),first(t,&["limits_mm"]),first(&t["nominal"]["geometry"],&["value_mm"]),first(&t["case"]["geometry"],&["value_mm"]),first(t,&["deviation_mm"]),first(t,&["case_within_limits"]),first(t,&["expected_mm"]),first(t,&["allowed_difference_mm"]),first(t,&["reproduction_difference_mm"]),first(t,&["expectation_status"]));
+    }
+    out.push_str("\nReproducing a prior calculation is independent of satisfying engineering limits. Rigid mesh motion is distinct from local manufactured witness offsets. No global feasibility certificate.\n");
+}
+fn render_revision(out:&mut String,v:&Value){
+    metrics(out,v,&["parent_revision_id","revision_id","reviewer","source","status","invalidate_old_solver_results"]);
+    let _=writeln!(out,"- Variables requiring new process review: {}",ids(&v["process_review_required_for_variables"]));
+    let r=&v["structural_revision"];
+    metrics(out,r,&["requires_conflict_resolution_before_use"]);
+    for (label,k) in [("Added","added_finding_keys"),("Removed","removed_finding_keys"),("Retained","retained_finding_keys")]{
+        if let Some(a)=r[k].as_array(){
+            let _=writeln!(out,"\n### {} conflict-finding keys ({})\n",label,a.len());
+            for f in a.iter().take(256){
+                let _=writeln!(out,"- {} · measurements {} · contacts {}",first(f,&["kind"]),ids(&f["measurement_ids"]),ids(&f["contact_ids"]));
+            }
+            if a.len()>256{let _=writeln!(out,"- {} additional findings in JSON.",a.len()-256);}
+        }
+    }
+    out.push_str("\n| Edit | Object | Evidence | Targets before | Targets after | Related variables | Related contacts |\n|---|---|---|---|---|---|---|\n");
+    for a in v["audits"].as_array().into_iter().flatten().take(256){
+        let impact=r["impacts"].as_array().into_iter().flatten().find(|i|i["edit_category"]==a["category"]&&i["object_id"]==a["object_id"]);
+        let (before,after,vars,contacts)=impact.map(|i|(ids(&i["before_related_target_ids"]),ids(&i["after_related_target_ids"]),ids(&i["affected_variable_ids"]),ids(&i["affected_contact_ids"]))).unwrap_or_else(||("—".into(),"—".into(),"—".into(),"—".into()));
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} |",first(a,&["category"]),first(a,&["object_id"]),first(a,&["evidence"]),before,after,vars,contacts);
+    }
+    out.push_str("\nRevised inputs have not been solved. Earlier solver results must not be reused as evidence for this revised numerical scenario, even when they still match their original input stamps. A removed finding key is not proof of conflict resolution. Structural links are not numerical sensitivity.\n");
+}
 fn render(out:&mut String,r:&Report)->Result<(),String>{
     let _=writeln!(out,"\n## {}\n\nReport SHA-256: `{}`",cell(r.job.label()),report_hash(r)?);
     let v=&r.payload;
@@ -291,8 +374,7 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         metrics(out,v,&["model_id","training_data_id","reviewed_confirmations","reviewed_corrections","reviewed_abstention_resolutions","deferred"]);
         out.push_str("\nSelected reviewed records only, not model accuracy.\n");
     }else if r.job==Job::ParametricWorkflow{
-        metrics(out,v,&["workflow_id","status","engineering_release_authorized","cad_or_pmi_modified"]);
-        metrics(out,&v["review"],&["reviewer","model_id","candidate_search_incomplete","unselected_ranked_pairs"]);
+        render_workflow(out,v);
     }else if r.job==Job::ParametricJointPattern{
         metrics(out,v,&["combined_pass","combined_fail_or_estimate","combined_unknown","combined_observed_failure","combined_floating_estimate_only","finite_pass_fraction_bounds"]);
         out.push_str("\n| Pattern | Datum | Pass | Failure or estimate | Unknown |\n|---|---|---|---|---|\n");
@@ -342,12 +424,9 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         }
         out.push_str("\nFinite case counts are not yield estimates. Full material and co-failure evidence is in the pinned JSON report.\n");
     }else if r.job==Job::ParametricReplay{
-        metrics(out,v,&["replay_id","status","expected_values_reproduced"]);
-        out.push_str("\n| Target | Nominal mm | Replay mm | Deviation mm | Within limits | Reproduced |\n|---|---|---|---|---|---|\n");
-        for t in v["targets"].as_array().into_iter().flatten(){
-            let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["measurement_id"]),first(&t["nominal"]["geometry"],&["value_mm"]),first(&t["case"]["geometry"],&["value_mm"]),first(t,&["deviation_mm"]),first(t,&["case_within_limits"]),first(t,&["expectation_met"]));
-        }
-        out.push_str("\nRigid mesh motion is distinct from local manufactured witness offsets.\n");
+        render_replay(out,v);
+    }else if r.job==Job::ParametricScenarioEdit{
+        render_revision(out,v);
     }else if r.job==Job::ParametricExtremes{
         metrics(out,v,&["resolved_probes","unknown_probes","observed_joint_violations","termination","global_bounds_certified"]);
         out.push_str("\n| Target | Limits mm | Observed minimum mm | Observed maximum mm | Observed margin mm |\n|---|---|---|---|---|\n");
@@ -470,6 +549,7 @@ pub fn markdown(project:&Project)->Result<String,String>{
     let _=writeln!(out,"**Project:** {}  \n**Geometry revision:** {}  \n**Current analysis stages:** {}  \n**Stale stages omitted:** {}",
         cell(&project.title),cell(key),reports.len(),omitted);
     out.push_str("\nThis summary is not an engineering approval. Results from different reviewed input scenarios are listed independently; no cross-stage compatibility is inferred from sharing a revision. Unknown local solver records are not production defects. See the complete JSON evidence for limitations and details.\n");
+    if reports.iter().any(|r|r.job==Job::ParametricScenarioEdit){out.push_str("\nA scenario revision is included. Original source-stamp freshness is not compatibility with the revised numerical scenario. Reanalysis is necessary before reusing numerical conclusions for revised inputs.\n");}
     for r in reports{render(&mut out,r)?;}
     if let Some(summary)=cases{render_cases(&mut out,&summary);}
     if let Some(c)=native{
