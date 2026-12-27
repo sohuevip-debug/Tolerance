@@ -744,3 +744,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Stamped observation intake handoff (development only)
 - Add the 63rd workbench job, per-case coverage and provenance, blank intake request export from planning, and prepared route evaluation export after intake. All handoffs check report input digests; no automatic evaluation or release. No compile/tests.
+
+### Common-vector bounded acceptance filter (development only)
+- Extend the existing outward interval search (not a second solver) to accept explicitly selected probe limits, material-aware axis zones, slabs, axis groups and ideal gauges on the same numerical vector. Preserve physical datum boundary filters; separately record acceptance-excluded and unresolved retained boxes. Empty selection keeps the previous envelope mode. No nonlinear solid/fixture proof, compile or tests.
