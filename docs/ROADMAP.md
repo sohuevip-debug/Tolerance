@@ -591,3 +591,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Deterministic finite assembly propagation (development only)
 - `--brep exchange.json --parametric-propagation scenario.json`: shared signed manufacturing variables and exact face/native ID bindings, explicit deterministic cases, nominal zero baseline and local pose/sliding re-solve, optional continuation seed with cold retry. Reviewed fixed UV functional measurement gap, projected distance or point distance; observed extrema and controlling cases, unresolved cases excluded from numerical observations. Constant feature translations only at this stage, not worst case, statistical yield or regenerated watertight B-Rep. No compile/tests.
+
+### Joint analytic size and shape modes (development only)
+- Shared case bindings add primary analytic radius, torus minor radius, reviewed feature tilt and quadratic directional UV form field alongside translations. Exact analytic and rational surface first derivatives with occurrence units, material-side normal reconstructed from perturbed tangents; deterministic order size → form → tilt → translation. Local singularity/fold and invalid size errors recorded as unresolved cases, not scrap. Form fields are reviewed parameterized displacement modes, not full GD&T zone envelopes or watertight regenerated CAD. No compile/tests.

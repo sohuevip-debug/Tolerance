@@ -4,7 +4,7 @@
 use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,BTreeSet};
 use tolerance_core::sdt::Variable;
-use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric::{self,WorldPatch,Sample}};
+use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric::{self,WorldPatch,Sample,Surface}};
 use crate::{parametric_pose as solver,parametric_constraints::{self,Witness},parametric_contact::{add,sub,norm,dot},finite_position as pose};
 type V=[f64;3];
 #[derive(Clone,Debug,Deserialize,Serialize)]
@@ -12,6 +12,13 @@ type V=[f64;3];
 pub enum Effect{
     /// Constant displacement in nominal world frame, applied before body pose.
     Translation{mm_per_unit:V},
+    /// Reference radius on cone/sphere, major radius on ring torus.
+    PrimaryRadius{mm_per_unit:f64},
+    TorusMinorRadius{mm_per_unit:f64},
+    /// A shared feature orientation error about a reviewed nominal-world pivot.
+    FeatureTilt{pivot_mm:V,rotation_rad_per_unit:V},
+    /// Directional displacement field on normalized UV: [1,u,v,u²,uv,v²].
+    UvForm{direction_world:V,coefficients_mm_per_unit:[f64;6]},
 }
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +53,7 @@ pub struct Value{pub id:String,pub value_mm:f64,pub deviation_from_baseline_mm:O
 #[derive(Debug,Serialize)]
 pub struct CaseReport{
     pub id:String,pub values:Vec<f64>,pub warm_started:bool,pub cold_retried:bool,
-    pub solution:solver::Report,pub measurements:Option<Vec<Value>>,pub status:&'static str,
+    pub solution:Option<solver::Report>,pub measurements:Option<Vec<Value>>,pub status:&'static str,pub diagnostic:Option<String>,
 }
 #[derive(Debug,Serialize)]
 pub struct MeasurementSummary{
@@ -89,16 +96,45 @@ impl<'a> Model<'a>{
             }
         }
         let mut binding_indices=Vec::new();let mut used=BTreeSet::new();let mut unique=BTreeSet::new();
+        let mut tilt_pivots=BTreeMap::<FaceKey,V>::new();
         for b in &s.bindings{
             let i=*ids.get(b.variable_id.as_str()).ok_or("unknown manufacturing variable")?;
             if b.source.trim().is_empty()||!eligible.contains(&b.face)||
                 !patches.iter().any(|p|p.key==b.face&&p.occt_tshape_id==b.occt_tshape_id){return Err("unbound or unreviewed manufacturing face".into())}
             let amp=s.variables[i].lower.abs().max(s.variables[i].upper.abs());
-            match &b.effect{Effect::Translation{mm_per_unit:v}=>{
-                if !v.iter().copied().all(finite)||norm(*v)==0.0||norm(*v)*amp>1e6||!unique.insert((i,b.face.clone(),0u8)){
-                    return Err("invalid or duplicate translation effect".into())
+            let patch=patches.iter().find(|p|p.key==b.face).ok_or("missing manufacturing patch")?;
+            let tag=match &b.effect{
+                Effect::Translation{mm_per_unit:v}=>{
+                    if !v.iter().copied().all(finite)||norm(*v)==0.0||norm(*v)*amp>1e6{return Err("invalid translation effect".into())}
+                    0
                 }
-            }}
+                Effect::PrimaryRadius{mm_per_unit:v}=>{
+                    if !finite(*v)||*v==0.0||v.abs()*amp>1e6||matches!(&patch.patch.surface,Surface::Nurbs{..}){
+                        return Err("primary radius requires reviewed analytic support".into())
+                    }
+                    1
+                }
+                Effect::TorusMinorRadius{mm_per_unit:v}=>{
+                    if !finite(*v)||*v==0.0||v.abs()*amp>1e6||!matches!(&patch.patch.surface,Surface::Torus{..}){
+                        return Err("minor radius requires ring torus".into())
+                    }
+                    2
+                }
+                Effect::FeatureTilt{pivot_mm,rotation_rad_per_unit:v}=>{
+                    if !pivot_mm.iter().chain(v.iter()).copied().all(finite)||norm(*v)==0.0||norm(*v)*amp>1.0||
+                        tilt_pivots.insert(b.face.clone(),*pivot_mm).is_some_and(|x|x!=*pivot_mm){
+                        return Err("invalid feature tilt or incompatible pivot".into())
+                    }
+                    3
+                }
+                Effect::UvForm{direction_world:d,coefficients_mm_per_unit:c}=>{
+                    let a=c.iter().map(|x|x.abs()).sum::<f64>();
+                    if !d.iter().chain(c.iter()).copied().all(finite)||(norm(*d)-1.0).abs()>1e-9||
+                        a==0.0||a*amp>1e6{return Err("invalid UV form mode".into())}
+                    4
+                }
+            };
+            if !unique.insert((i,b.face.clone(),tag)){return Err("duplicate manufacturing effect".into())}
             binding_indices.push(i);used.insert(i);
         }
         if used.len()!=s.variables.len(){return Err("unused manufacturing variable".into())}
@@ -113,13 +149,55 @@ impl<'a> Model<'a>{
         if work>30_000_000{return Err("propagation nonlinear work budget exceeded".into())}
         Ok(Self{exchange,s,patches,binding_indices})
     }
-    fn vary(&self,p:&WorldPatch,_uv:[f64;2],mut q:Sample,x:&[f64])->Result<Sample,String>{
+    fn vary(&self,p:&WorldPatch,uv:[f64;2],q:Sample,x:&[f64])->Result<Sample,String>{
+        let mut shift=[0.0;3];let mut tilt=[0.0;3];let mut pivot=None;
+        let mut primary=0.0;let mut minor=0.0;
+        let mut form=[0.0;3];let mut form_du=[0.0;3];let mut form_dv=[0.0;3];
+        let su=p.patch.u[1]-p.patch.u[0];let sv=p.patch.v[1]-p.patch.v[0];
+        let u=(uv[0]-p.patch.u[0])/su;let v=(uv[1]-p.patch.v[0])/sv;
         for (b,i) in self.s.bindings.iter().zip(&self.binding_indices){
             if b.face!=p.key{continue}
-            match &b.effect{Effect::Translation{mm_per_unit:v}=>{q.point_mm=add(q.point_mm,v.map(|v|v*x[*i]));}}
+            let a=x[*i];
+            match &b.effect{
+                Effect::Translation{mm_per_unit:v}=>shift=add(shift,v.map(|v|v*a)),
+                Effect::PrimaryRadius{mm_per_unit:v}=>primary+=v*a,
+                Effect::TorusMinorRadius{mm_per_unit:v}=>minor+=v*a,
+                Effect::FeatureTilt{pivot_mm,rotation_rad_per_unit:v}=>{
+                    pivot=Some(*pivot_mm);tilt=add(tilt,v.map(|v|v*a));
+                }
+                Effect::UvForm{direction_world:d,coefficients_mm_per_unit:c}=>{
+                    let f=(c[0]+c[1]*u+c[2]*v+c[3]*u*u+c[4]*u*v+c[5]*v*v)*a;
+                    let fu=(c[1]+2.0*c[3]*u+c[4]*v)*a/su;
+                    let fv=(c[2]+c[4]*u+2.0*c[5]*v)*a/sv;
+                    form=add(form,d.map(|x|x*f));form_du=add(form_du,d.map(|x|x*fu));form_dv=add(form_dv,d.map(|x|x*fv));
+                }
+            }
         }
-        if !q.point_mm.iter().chain(q.normal.iter()).copied().all(finite){return Err("feature perturbation overflow".into())}
-        Ok(q)
+        // All effects are combined at one native UV point in deterministic
+        // order: analytic size, directional form field, feature tilt, offset.
+        let resized=if primary!=0.0||minor!=0.0{Some(p.resized(primary,minor).map_err(|e|format!("nonphysical size variation: {e:?}"))?)}else{None};
+        let active=resized.as_ref().unwrap_or(p);
+        let mut sample=if resized.is_some(){active.sample(uv[0],uv[1]).map_err(|e|format!("invalid resized surface: {e:?}"))?}else{q};
+        if form!=[0.0;3]||form_du!=[0.0;3]||form_dv!=[0.0;3]{
+            let d=active.differential(uv[0],uv[1]).map_err(|e|format!("invalid form differential: {e:?}"))?;
+            let unit=|x:V|->Result<V,String>{let l=norm(x);if !l.is_finite()||l<1e-14{return Err("singular feature differential".into())}Ok(x.map(|v|v/l))};
+            let base=unit(crate::mobility::cross(unit(d.du_mm)?,unit(d.dv_mm)?))?;
+            let raw=unit(crate::mobility::cross(unit(add(d.du_mm,form_du))?,unit(add(d.dv_mm,form_dv))?))?;
+            let sign=if dot(base,d.sample.normal)>=0.0{1.0}else{-1.0};
+            let normal=raw.map(|x|x*sign);
+            if dot(normal,d.sample.normal)<=0.0{return Err("local form field reverses or folds the nominal normal".into())}
+            sample=Sample{point_mm:add(d.sample.point_mm,form),normal};
+        }
+        if let Some(pivot_mm)=pivot{
+            let feature=pose::Pose{pivot_mm,translation_mm:[0.0;3],rotation_vector_rad:tilt};
+            pose::validate(&feature)?;
+            sample.point_mm=pose::transform(sample.point_mm,&feature);
+            sample.normal=pose::rotate(sample.normal,tilt);
+        }
+        sample.point_mm=add(sample.point_mm,shift);
+        if !sample.point_mm.iter().chain(sample.normal.iter()).copied().all(finite)||
+            (norm(sample.normal)-1.0).abs()>1e-8{return Err("feature perturbation overflow or invalid normal".into())}
+        Ok(sample)
     }
     fn measurement_values(&self,r:&solver::Report,x:&[f64],baseline:Option<&[f64]>)->Result<Vec<Value>,String>{
         let poses:BTreeMap<_,_>=r.parts.iter().map(|p|(p.occurrence_key.as_str(),&p.pose)).collect();
@@ -144,24 +222,36 @@ impl<'a> Model<'a>{
     }
     fn solve(&self,id:String,x:Vec<f64>,warm:Option<&[f64]>,baseline:Option<&[f64]>)->Result<CaseReport,String>{
         let vary=|p:&WorldPatch,uv:[f64;2],q:Sample|self.vary(p,uv,q,&x);
-        let mut r=solver::evaluate_variant(self.exchange,&self.s.assembly,&vary,warm)?;
-        let retry=warm.is_some()&&!r.locally_satisfied;
-        if retry{r=solver::evaluate_variant(self.exchange,&self.s.assembly,&vary,None)?}
-        let measurements=if r.locally_satisfied{Some(self.measurement_values(&r,&x,baseline)?)}else{None};
-        let status=if measurements.is_some(){"local_solution_observed"}else{"unresolved_local_search_not_infeasible"};
-        Ok(CaseReport{id,values:x,warm_started:warm.is_some(),cold_retried:retry,solution:r,measurements,status})
+        let mut solved=solver::evaluate_variant(self.exchange,&self.s.assembly,&vary,warm);
+        let retry=warm.is_some()&&solved.as_ref().map_or(true,|r|!r.locally_satisfied);
+        if retry{solved=solver::evaluate_variant(self.exchange,&self.s.assembly,&vary,None)}
+        let r=match solved{
+            Ok(r)=>r,
+            Err(e) if id!="nominal"=>return Ok(CaseReport{id,values:x,warm_started:warm.is_some(),cold_retried:retry,
+                solution:None,measurements:None,status:"case_evaluation_error_not_infeasible",diagnostic:Some(e)}),
+            Err(e)=>return Err(e),
+        };
+        let (measurements,diagnostic)=if r.locally_satisfied{
+            match self.measurement_values(&r,&x,baseline){
+                Ok(v)=>(Some(v),None),
+                Err(e) if id!="nominal"=>(None,Some(e)),
+                Err(e)=>return Err(e),
+            }
+        }else{(None,None)};
+        let status=if measurements.is_some(){"local_solution_observed"}else if diagnostic.is_some(){"measurement_error_not_infeasible"}else{"unresolved_local_search_not_infeasible"};
+        Ok(CaseReport{id,values:x,warm_started:warm.is_some(),cold_retried:retry,solution:Some(r),measurements,status,diagnostic})
     }
 }
 pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let model=Model::new(exchange,s)?;
     let nominal=model.solve("nominal".into(),vec![0.0;s.variables.len()],None,None)?;
     let baseline=nominal.measurements.as_ref().map(|m|m.iter().map(|v|v.value_mm).collect::<Vec<_>>());
-    let mut seed=nominal.solution.locally_satisfied.then(||nominal.solution.solver.parameters.clone());
+    let mut seed=nominal.solution.as_ref().filter(|r|r.locally_satisfied).map(|r|r.solver.parameters.clone());
     let mut reports=Vec::new();
     for c in &s.cases{
         let warm=if s.continuation{seed.as_deref()}else{None};
         let r=model.solve(c.id.clone(),c.values.clone(),warm,baseline.as_deref())?;
-        if r.solution.locally_satisfied{seed=Some(r.solution.solver.parameters.clone())}
+        if let Some(sol)=r.solution.as_ref().filter(|r|r.locally_satisfied){seed=Some(sol.solver.parameters.clone())}
         reports.push(r);
     }
     let mut summaries=Vec::new();

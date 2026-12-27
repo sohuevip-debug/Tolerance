@@ -88,6 +88,10 @@ impl Nurbs{
         })
     }
     pub(crate) fn sample(&self,u:f64,v:f64)->Result<(V,V),GeometryError>{
+        let (point,du,dv)=self.differential(u,v)?;
+        Ok((point,unit(cross(unit(du)?,unit(dv)?))?))
+    }
+    pub(crate) fn differential(&self,u:f64,v:f64)->Result<(V,V,V),GeometryError>{
         let (a,da)=basis(&self.knots[0],self.degree[0],self.poles.len(),u);
         let (b,db)=basis(&self.knots[1],self.degree[1],self.poles[0].len(),v);
         let max_w=self.weights.iter().flatten().copied().fold(0.0_f64,f64::max);
@@ -105,7 +109,6 @@ impl Nurbs{
         let dv=std::array::from_fn(|j|(h[2][j]-p[j]*w[2])/w[0]);
         let point=std::array::from_fn(|j|p[j]+origin[j]);
         if !valid_point(point)||!valid_point(du)||!valid_point(dv){return Err(invalid())}
-        let n=unit(cross(unit(du)?,unit(dv)?))?;
-        Ok((point,n))
+        Ok((point,du,dv))
     }
 }

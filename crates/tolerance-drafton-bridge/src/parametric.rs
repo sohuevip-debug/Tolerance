@@ -38,6 +38,8 @@ pub struct WorldPatch {
 }
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Sample { pub point_mm: [f64;3], pub normal: [f64;3] }
+#[derive(Clone,Copy,Debug)]
+pub struct Differential { pub sample:Sample,pub du_mm:[f64;3],pub dv_mm:[f64;3] }
 /// Uniform bounds on |dP/dparameter| in mm and |dN/dparameter|.
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds { pub point: [f64;2], pub normal: [f64;2] }
@@ -127,6 +129,51 @@ impl WorldPatch {
         let normal=unit(direction(&self.transform,n))?;
         if !valid_point(point_mm) {return Err(GeometryError::InvalidGeometry)}
         Ok(Sample{point_mm,normal})
+    }
+    /// Exact analytic/rational first parameter derivatives in world mm. The
+    /// normal retains native material-side orientation under reflection.
+    pub fn differential(&self,u:f64,v:f64)->Result<Differential,GeometryError>{
+        let sample=self.sample(u,v)?;
+        let (du,dv)=match &self.patch.surface{
+            Surface::Nurbs{data}=>{let (_,du,dv)=data.differential(u,v)?;(du,dv)},
+            Surface::Cone{axis,x,radius,semi_angle,..}=>{
+                let (x,y,z)=frame(*axis,*x)?;
+                let radial=add(mul(x,u.cos()),mul(y,u.sin()));
+                let tangent=add(mul(x,-u.sin()),mul(y,u.cos()));
+                (mul(tangent,radius+v*semi_angle.tan()),add(mul(radial,semi_angle.tan()),z))
+            }
+            Surface::Sphere{axis,x,radius,..}=>{
+                let (x,y,z)=frame(*axis,*x)?;
+                let radial=add(mul(x,u.cos()),mul(y,u.sin()));
+                let tangent=add(mul(x,-u.sin()),mul(y,u.cos()));
+                (mul(tangent,radius*v.cos()),mul(add(mul(radial,-v.sin()),mul(z,v.cos())),*radius))
+            }
+            Surface::Torus{axis,x,major,minor,..}=>{
+                let (x,y,z)=frame(*axis,*x)?;
+                let radial=add(mul(x,u.cos()),mul(y,u.sin()));
+                let tangent=add(mul(x,-u.sin()),mul(y,u.cos()));
+                (mul(tangent,major+minor*v.cos()),mul(add(mul(radial,-v.sin()),mul(z,v.cos())),*minor))
+            }
+        };
+        let du_mm=mul(direction(&self.transform,du),self.scale);let dv_mm=mul(direction(&self.transform,dv),self.scale);
+        if !valid_point(du_mm)||!valid_point(dv_mm){return Err(GeometryError::InvalidGeometry)}
+        unit(cross(unit(du_mm)?,unit(dv_mm)?))?;
+        Ok(Differential{sample,du_mm,dv_mm})
+    }
+    /// Parametric size variation only, retaining the reviewed UV chart and
+    /// occurrence transform; does not regenerate or heal adjacent B-Rep faces.
+    pub fn resized(&self,primary_mm:f64,minor_mm:f64)->Result<Self,GeometryError>{
+        let mut p=self.clone();
+        if !primary_mm.is_finite()||!minor_mm.is_finite(){return Err(GeometryError::InvalidGeometry)}
+        if primary_mm==0.0&&minor_mm==0.0{return Ok(p)}
+        let a=primary_mm/self.scale;let b=minor_mm/self.scale;
+        match &mut p.patch.surface{
+            Surface::Cone{radius,..}|Surface::Sphere{radius,..} if minor_mm==0.0=>*radius+=a,
+            Surface::Torus{major,minor,..}=>{*major+=a;*minor+=b;},
+            _=>return Err(GeometryError::InvalidGeometry),
+        }
+        p.patch.validate()?;
+        Ok(p)
     }
     pub fn bounds(&self)->Bounds{
         let b=self.patch.local_bounds();
