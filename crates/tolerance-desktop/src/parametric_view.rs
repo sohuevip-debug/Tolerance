@@ -104,6 +104,48 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                 });
             }
         }
+        Job::ParametricGdtProcessPlan=>{
+            ui.heading(format!("Observation plan · {}",text(&item["id"])));
+            ui.small("Generated offsets only; no manufactured geometry or observed pass result. Acquire external locator and zone observations before evaluation.");
+            ui.label(format!("In domain {} · outside domain / unknown {} · recurring cost {}",text(&item["in_domain_records"]),text(&item["unrepresented_records"]),text(&item["recurring_cost_per_started_unit"])));
+            ui.label(format!("Variables: {}",text(&report["variable_order"])));
+            ui.collapsing("Selected catalog levels",|ui|{for c in item["choices"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · {} · scale {} · cost {}",text(&c["variable_id"]),text(&c["level"]["id"]),text(&c["level"]["offset_scale"]),text(&c["level"]["cost_per_unit"])));
+            }});
+            for c in item["records"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("{} · {}",text(&c["case_id"]),text(&c["status"])),|ui|{
+                    ui.label(format!("Source record {} · base offsets {}",text(&c["source_record_index"]),text(&c["base_offsets"])));
+                    ui.label(format!("Required signed offsets: {}",text(&c["scaled_offsets"])));
+                    if let Some(o)=report["observation_requests"].as_array().and_then(|a|a.iter().find(|o|o["case_id"]==c["case_id"])){
+                        ui.label(format!("Required locator datum IDs: {}",text(&o["required_locator_datum_ids"])));
+                        ui.label(format!("Required zone check IDs: {}",text(&o["required_check_ids"])));
+                    }else{ui.label(format!("Outside variables: {}",text(&c["outside_variable_ids"])));}
+                });
+            }
+        }
+        Job::ParametricGdtProcessOptions=>{
+            ui.heading(format!("Process option · {}",text(&item["id"])));
+            ui.label(format!("Preferred qualified option: {} · baseline: {}",text(&report["preferred_route_id"]),text(&report["baseline_route_id"])));
+            ui.label(format!("Pareto options: {}",text(&report["pareto_route_ids"])));
+            ui.small("Fixed specifications and explicit route-specific record sets. No yield or causal improvement claim; engineering confirmation required.");
+            ui.label(format!("Pass bounds {} · unknown fraction {} · meets finite policy {}",text(&item["pass_fraction_bounds"]),text(&item["unknown_fraction"]),text(&item["meets_finite_policy"])));
+            let c=&item["count"];
+            ui.label(format!("Pass {} · observed fail {} · unknown {} · numerical estimate {}",text(&c["pass"]),text(&c["observed_failure"]),text(&c["unknown"]),text(&c["numerical_estimate"])));
+            ui.label(format!("Unrepresented records {} / {}",text(&item["unrepresented_records"]),text(&item["records"])));
+            ui.label(format!("Started-unit cost {} {} · accepted-record cost bounds {} – {}",text(&item["total_cost_per_started_unit"]),text(&report["cost_unit"]),text(&item["cost_per_accepted_record_lower"]),text(&item["cost_per_accepted_record_upper"])));
+            for t in item["targets"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("{} · {} · {}",text(&t["kind"]),text(&t["id"]),text(&t["pass_fraction_bounds"])),|ui|{
+                    ui.label(format!("Required lower bound: {}",text(&t["required_pass_fraction"])));
+                    ui.label(format!("Counts: {}",text(&t["count"])));
+                    ui.horizontal_wrapped(|ui|{for f in t["faces"].as_array().into_iter().flatten(){
+                        if let Some(k)=key(f){if ui.button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}}
+                    }});
+                });
+            }
+            ui.collapsing("Route case classifications",|ui|{for c in item["cases"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · {} · offsets {}",text(&c["case_id"]),text(&c["classification"]),text(&c["variable_values"])));
+            }});
+        }
         Job::ParametricGdtSpecOptions=>{
             ui.heading("GD&T specification comparison");
             ui.label(format!("Lowest weighted change among qualified options: {}",text(&report["lowest_change_qualified_id"])));

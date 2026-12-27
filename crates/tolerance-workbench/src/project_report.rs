@@ -62,6 +62,20 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
             let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["datum_system_id"]),first(t,&["observed_pass"]),first(t,&["observed_failure_or_estimate"]),first(t,&["unknown"]));
         }
         out.push_str("\nIndependent shared planar pattern poses, not a simultaneous fixture certification. Numerical floating failure estimates are not counted as confirmed failures in the conservative pass bounds.\n");
+    }else if r.job==Job::ParametricGdtProcessPlan{
+        metrics(out,v,&["planner","requires_external_observations","requires_engineering_confirmation"]);
+        out.push_str("\n| Planned option | In-domain records | Outside domain | Recurring cost per started unit |\n|---|---|---|---|\n");
+        for t in v["candidates"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["id"]),first(t,&["in_domain_records"]),first(t,&["unrepresented_records"]),first(t,&["recurring_cost_per_started_unit"]));
+        }
+        out.push_str("\nAcquisition plan only. Case offsets require external geometry observations; review fields intentionally blank.\n");
+    }else if r.job==Job::ParametricGdtProcessOptions{
+        metrics(out,v,&["baseline_route_id","preferred_route_id","nominal_dimensional_within_limits","cost_unit","requires_engineering_confirmation"]);
+        out.push_str("\n| Route | Finite pass bounds | Unknown fraction | Records | Cost per started unit | Meets policy |\n|---|---|---|---|---|---|\n");
+        for t in v["routes"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["pass_fraction_bounds"]),first(t,&["unknown_fraction"]),first(t,&["records"]),first(t,&["total_cost_per_started_unit"]),first(t,&["meets_finite_policy"]));
+        }
+        out.push_str("\nRoute-specific explicit records, not factory yield or causal improvement. Unrepresented records and numerical estimates remain uncertain.\n");
     }else if r.job==Job::ParametricGdtSpecOptions{
         metrics(out,v,&["lowest_change_qualified_id","requires_engineering_confirmation"]);
         out.push_str("\n| Option | Finite pass bounds | Unknown fraction | Weighted change | Policy |\n|---|---|---|---|---|\n");

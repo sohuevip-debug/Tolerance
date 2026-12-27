@@ -735,3 +735,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Process-level GD&T observation acquisition plan (development only)
 - `--parametric-gdt-process-plan request.json`: reuse existing catalog validation, joint process record generator and signed offset scaling for explicit selected configurations; retain source record indices and outside-domain unknowns; produce exact case vectors, locator/zone acquisition requirements and blank-reviewer evaluation template. No automatic geometry/size observation, allocation claim, nonlinear solve, approval or compile/tests.
+
+### GD&T process route workbench (development only)
+- Two jobs (62 total), catalog selection and observation planning display, stamped export of blank evaluation request and acquisition manifest, route Pareto/cost and count-bound evidence, per-target native nominal face selection, engineering summary. Exports are not engineering authorization or observation data. No compile/tests.

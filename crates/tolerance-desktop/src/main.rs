@@ -503,6 +503,21 @@ impl Workbench{
                 if ui.button("Export target").clicked(){match save_json("target.json",target){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
             }
         });
+        if r.job==Job::ParametricGdtProcessPlan{
+            ui.horizontal_wrapped(|ui|{
+                for (label,field,name) in [
+                    ("Export blank evaluation request","evaluation_template","gdt-process-evaluation.json"),
+                    ("Export observation acquisition manifest","observation_requests","gdt-observation-acquisition.json")
+                ]{
+                    if ui.button(label).clicked(){
+                        match self.project.report_current().and_then(|ok|if ok{save_json(name,&content[field])}else{Err("report inputs changed; rerun planning".into())}){
+                            Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                        }
+                    }
+                }
+            });
+            ui.small("Manifest is an acquisition checklist, not directly an observation input. Fill case-specific locator/zone observations and reviewer/comparability fields in the evaluation request.");
+        }
         if matches!(r.job,Job::ParametricReview|Job::ParametricScenarioEdit){
             let model=if r.job==Job::ParametricReview{&content["propagation_scenario"]}else{&content["scenario"]};
             if model.is_object(){
