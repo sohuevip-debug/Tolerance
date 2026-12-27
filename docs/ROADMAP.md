@@ -726,3 +726,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Same-case pattern and specification option workbench (development only)
 - Two jobs (60 total) with stamped source files including native cylinder-trim input for pattern cases, nominal face selection, shared shift and bounded rotation evidence, fixed/lower tier limits, per-case unknowns, and counterfactual limits/paired policy outcomes in the desktop and engineering report. No geometry writeback or compile/tests.
+
+### Pattern evidence qualification boundary (development only)
+- Separate observed fixed/size failure from numerical floating-failure estimate, preserve the combined legacy tally and report conservative finite-case pass fraction bounds treating estimates as uncertain. Display distinctions in desktop and engineering summary; no directed-rounding proof or compile/tests.

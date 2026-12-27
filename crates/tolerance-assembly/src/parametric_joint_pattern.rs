@@ -30,13 +30,15 @@ pub struct CasePattern{
 pub struct PatternReport{
     pub id:String,pub datum_system_id:String,pub source:String,pub faces:Vec<FaceKey>,
     pub cases:Vec<CasePattern>,pub observed_pass:usize,pub observed_failure_or_estimate:usize,pub unknown:usize,
+    pub observed_fixed_or_size_failure:usize,pub floating_failure_estimate_only:usize,pub finite_pass_fraction_bounds:[f64;2],
 }
 #[derive(Debug,Serialize)]
-pub struct CaseSummary{pub case_id:String,pub dimensional_zone_result:&'static str,pub pattern_result:&'static str,pub combined_result:&'static str}
+pub struct CaseSummary{pub case_id:String,pub dimensional_zone_result:&'static str,pub pattern_result:&'static str,pub combined_result:&'static str,pub qualification_status:&'static str}
 #[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub basis:&'static str,pub analysis:joint::Report,pub groups:Vec<PatternReport>,pub cases:Vec<CaseSummary>,
     pub combined_pass:usize,pub combined_fail_or_estimate:usize,pub combined_unknown:usize,
+    pub combined_observed_failure:usize,pub combined_floating_estimate_only:usize,pub finite_pass_fraction_bounds:[f64;2],
 }
 fn bounded(v:f64)->bool{v.is_finite()&&(0.0..=1e9).contains(&v)}
 fn rotation(r:&pattern::RotationPolicy)->pattern::RotationPolicy{
@@ -93,7 +95,7 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
     let mut groups=Vec::new();
     for g in &r.patterns{
         let d=systems[g.datum_system_id.as_str()];
-        let mut cases=Vec::new();let (mut pass,mut fail,mut unknown)=(0,0,0);
+        let mut cases=Vec::new();let (mut pass,mut fail,mut unknown,mut fixed_fail,mut estimate_only)=(0,0,0,0,0);
         for c in &analysis.cases{
             let frame=c.frames.iter().find(|f|f.datum_system_id==g.datum_system_id).ok_or("missing pattern datum trace")?;
             let obs=a.observations.iter().find(|o|o.case_id==c.case_id);
@@ -126,23 +128,36 @@ pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)
             }else{None};
             let status=match result.as_ref().and_then(|v|v["overall_status"].as_str()){
                 Some("pass_reviewed_sample_model")=>{pass+=1;"observed_pattern_pass"},
-                Some("fail_or_numerical_fail_estimate")=>{fail+=1;"observed_pattern_failure_or_estimate"},
+                Some("fail_or_numerical_fail_estimate")=>{
+                    fail+=1;
+                    let q=result.as_ref().ok_or("missing pattern evaluation")?;
+                    if q["all_observed_sizes_within_limits"].as_bool()==Some(false)||q["fixed_status"].as_str()==Some("fail"){
+                        fixed_fail+=1;"observed_fixed_or_size_failure"
+                    }else{estimate_only+=1;"floating_failure_estimate_only"}
+                },
                 _=>{unknown+=1;"pattern_unknown"},
             };
             cases.push(CasePattern{case_id:c.case_id.clone(),status,missing_check_ids:missing,observations_source:source,evaluation:result});
         }
         groups.push(PatternReport{id:g.id.clone(),datum_system_id:g.datum_system_id.clone(),source:g.source.clone(),
-            faces:g.members.iter().map(|m|checks[m.check_id.as_str()].feature.clone()).collect(),cases,observed_pass:pass,observed_failure_or_estimate:fail,unknown});
+            faces:g.members.iter().map(|m|checks[m.check_id.as_str()].feature.clone()).collect(),finite_pass_fraction_bounds:[pass as f64/cases.len() as f64,(pass+unknown+estimate_only) as f64/cases.len() as f64],
+            cases,observed_pass:pass,observed_failure_or_estimate:fail,unknown,observed_fixed_or_size_failure:fixed_fail,floating_failure_estimate_only:estimate_only});
     }
-    let mut cases=Vec::new();let (mut combined_pass,mut combined_fail_or_estimate,mut combined_unknown)=(0,0,0);
+    let mut cases=Vec::new();let (mut combined_pass,mut combined_fail_or_estimate,mut combined_unknown,mut combined_observed_failure,mut combined_floating_estimate_only)=(0,0,0,0,0);
     for (i,c) in analysis.cases.iter().enumerate(){
-        let p=if groups.iter().any(|g|g.cases[i].status=="observed_pattern_failure_or_estimate"){"observed_pattern_failure_or_estimate"}
+        let p=if groups.iter().any(|g|matches!(g.cases[i].status,"observed_fixed_or_size_failure"|"floating_failure_estimate_only")){"observed_pattern_failure_or_estimate"}
             else if groups.iter().all(|g|g.cases[i].status=="observed_pattern_pass"){"observed_pattern_pass"}else{"pattern_unknown"};
         let status=if c.joint_classification=="observed_joint_failure"||p=="observed_pattern_failure_or_estimate"{combined_fail_or_estimate+=1;"observed_failure_or_estimate"}
             else if c.joint_classification=="observed_joint_pass"&&p=="observed_pattern_pass"{combined_pass+=1;"observed_pass"}
             else{combined_unknown+=1;"unknown"};
-        cases.push(CaseSummary{case_id:c.case_id.clone(),dimensional_zone_result:c.joint_classification,pattern_result:p,combined_result:status});
+        let qualification_status=if c.joint_classification=="observed_joint_failure"||groups.iter().any(|g|g.cases[i].status=="observed_fixed_or_size_failure"){
+            combined_observed_failure+=1;"observed_failure"
+        }else if groups.iter().any(|g|g.cases[i].status=="floating_failure_estimate_only"){
+            combined_floating_estimate_only+=1;"floating_failure_estimate_only"
+        }else if status=="observed_pass"{"observed_pass"}else{"unknown"};
+        cases.push(CaseSummary{case_id:c.case_id.clone(),dimensional_zone_result:c.joint_classification,pattern_result:p,combined_result:status,qualification_status});
     }
     Ok(Report{document_key:analysis.document_key.clone(),basis:"One existing case-linked solve; reuse identical observed axis endpoints and material sizes, transfer to the located datum and evaluate the existing bounded common planar pattern solver. Groups have independent lower-zone poses, not one simultaneous physical fixture. Numerical failure estimates are retained as such; finite sampled cases are not yield, full composite GD&T or compliance certificates.",
-        analysis,groups,cases,combined_pass,combined_fail_or_estimate,combined_unknown})
+        finite_pass_fraction_bounds:[combined_pass as f64/cases.len() as f64,(cases.len()-combined_observed_failure) as f64/cases.len() as f64],
+        analysis,groups,cases,combined_pass,combined_fail_or_estimate,combined_unknown,combined_observed_failure,combined_floating_estimate_only})
 }

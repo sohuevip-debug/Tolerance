@@ -56,12 +56,12 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         metrics(out,v,&["workflow_id","status","engineering_release_authorized","cad_or_pmi_modified"]);
         metrics(out,&v["review"],&["reviewer","model_id","candidate_search_incomplete","unselected_ranked_pairs"]);
     }else if r.job==Job::ParametricJointPattern{
-        metrics(out,v,&["combined_pass","combined_fail_or_estimate","combined_unknown"]);
+        metrics(out,v,&["combined_pass","combined_fail_or_estimate","combined_unknown","combined_observed_failure","combined_floating_estimate_only","finite_pass_fraction_bounds"]);
         out.push_str("\n| Pattern | Datum | Pass | Failure or estimate | Unknown |\n|---|---|---|---|---|\n");
         for t in v["groups"].as_array().into_iter().flatten(){
             let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["datum_system_id"]),first(t,&["observed_pass"]),first(t,&["observed_failure_or_estimate"]),first(t,&["unknown"]));
         }
-        out.push_str("\nIndependent shared planar pattern poses, not a simultaneous fixture certification.\n");
+        out.push_str("\nIndependent shared planar pattern poses, not a simultaneous fixture certification. Numerical floating failure estimates are not counted as confirmed failures in the conservative pass bounds.\n");
     }else if r.job==Job::ParametricGdtSpecOptions{
         metrics(out,v,&["lowest_change_qualified_id","requires_engineering_confirmation"]);
         out.push_str("\n| Option | Finite pass bounds | Unknown fraction | Weighted change | Policy |\n|---|---|---|---|---|\n");

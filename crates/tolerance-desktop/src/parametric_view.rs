@@ -81,7 +81,9 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.heading(format!("Same-case pattern {}",text(&item["id"])));
             ui.label(format!("Combined pass {} · failure or estimate {} · unknown {}",text(&report["combined_pass"]),text(&report["combined_fail_or_estimate"]),text(&report["combined_unknown"])));
             ui.label(format!("Datum {} · pattern pass {} · failure or estimate {} · unknown {}",text(&item["datum_system_id"]),text(&item["observed_pass"]),text(&item["observed_failure_or_estimate"]),text(&item["unknown"])));
-            ui.small("One common planar pose per pattern; different patterns do not prove simultaneous fixture feasibility.");
+            ui.label(format!("Combined observed failures {} · floating estimates only {} · finite pass bounds {}",text(&report["combined_observed_failure"]),text(&report["combined_floating_estimate_only"]),text(&report["finite_pass_fraction_bounds"])));
+            ui.label(format!("Group observed fixed/size failures {} · numerical estimates only {} · finite pass bounds {}",text(&item["observed_fixed_or_size_failure"]),text(&item["floating_failure_estimate_only"]),text(&item["finite_pass_fraction_bounds"])));
+            ui.small("One common planar pose per pattern; different patterns do not prove simultaneous fixture feasibility. Floating failure estimates count as uncertain in conservative pass bounds.");
             ui.horizontal_wrapped(|ui|{for f in item["faces"].as_array().into_iter().flatten(){
                 if let Some(k)=key(f){if ui.button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}}
             }});
