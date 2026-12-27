@@ -21,7 +21,7 @@ pub struct ReviewedTarget{
     pub variable_ids:Vec<String>,
 }
 #[derive(Clone,Debug,Serialize,PartialEq,Eq,PartialOrd,Ord)]
-struct Identity{a:FaceKey,b:FaceKey,axis_bits:[u64;3]}
+pub struct Identity{pub a:FaceKey,pub b:FaceKey,pub axis_bits:[u64;3]}
 #[derive(Debug,Serialize)]
 struct Variable{
     id:String,identity:Identity,direction:[f64;3],lower_mm:f64,upper_mm:f64,
@@ -39,7 +39,7 @@ fn interval(n:f64,limits:[f64;2],coeff:&[f64],variables:&[Variable])->Result<(f6
     if !lo.is_finite()||!hi.is_finite()||lo>hi{return Err("shared interval arithmetic overflow".into())}
     Ok((lo,hi,lo>=limits[0]&&hi<=limits[1]))
 }
-fn canonical(a:&FaceKey,b:&FaceKey,dir:[f64;3])->Result<(Identity,[f64;3],f64),String>{
+pub fn canonical(a:&FaceKey,b:&FaceKey,dir:[f64;3])->Result<(Identity,[f64;3],f64),String>{
     let n=norm(dir);
     if !n.is_finite()||n<1e-14||a==b{return Err("invalid physical variable direction".into())}
     let mut d=dir.map(|x|x/n);let mut sign=1.;

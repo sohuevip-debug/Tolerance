@@ -722,3 +722,5 @@ pub mod guided;
 pub mod candidate_review;
 
 pub mod casebook;
+
+pub mod shared_review;
