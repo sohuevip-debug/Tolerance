@@ -156,9 +156,21 @@ pub struct Completed{pub job:Job,pub request_path:std::path::PathBuf,pub directo
 pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,String>{
     let (draft,external)=read(path)?;
     let request=compile(project,&draft)?;
+    let source_report=current(project,draft.stage.source())?;
+    let source_input=source_report.inputs.get(3).ok_or("missing source request")?;
+    if source_input.bytes>MAX_JSON{return Err("source request exceeds handoff archive budget".into())}
     let directory=parent.join(format!("gdt-handoff-{}",super::nonce()));
     std::fs::create_dir(&directory).map_err(|e|format!("create handoff archive: {e}"))?;
     let request_path=directory.join("request.json");
+    let source_report_path=directory.join("source-report.json");
+    let source_request_path=directory.join("source-request.json");
+    super::write_json(&source_report_path,source_report)?;
+    std::fs::copy(&source_input.path,&source_request_path).map_err(|e|format!("archive source request: {e}"))?;
+    let source_copy=stamp(&source_request_path)?;
+    let source_report_copy=stamp(&source_report_path)?;
+    if source_copy.sha256!=source_input.sha256||source_copy.bytes!=source_input.bytes||stamp(&source_input.path)?!=*source_input{
+        return Err("source request changed while archiving".into())
+    }
     super::write_json(&directory.join("reviewed-handoff.json"),&draft)?;
     super::write_json(&request_path,&request)?;
     let request_stamp=stamp(&request_path)?;
@@ -174,11 +186,12 @@ pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,Str
     }
     let audit=json!({"schema_version":1,"stage":draft.stage,"source":draft.source,
         "external_handoff_input":external,"archived_handoff":archive_stamp,
+        "archived_source_report":source_report_copy,"archived_source_request":source_copy,
         "request":request_stamp,"output_report_sha256":report_hash(&report)?,
         "decision_status":"calculation_only_not_engineering_release"});
     super::write_json(&directory.join("report.json"),&report)?;
     super::write_json(&directory.join("provenance.json"),&audit)?;
-    if !next.report_is_current(&report)?{return Err("calculation inputs changed before attachment".into())}
+    if !next.report_is_current(&report)?||stamp(&source_report_path)?!=source_report_copy||stamp(&source_request_path)?!=source_copy{return Err("calculation inputs changed before attachment".into())}
     Ok(Completed{job,request_path,directory,report})
 }
 /// Export acquisition instructions, not fabricated observations. The receiving
@@ -214,4 +227,62 @@ pub fn acquisition_packet(project:&Project)->Result<Value,String>{
         "variable_order":order,"variable_definitions":variables,"observation_length_unit":"mm","routes":packets,
         "scope":"acquisition_instructions_only_no_measurements_or_predictions",
         "return_contract":"Complete the source-locked intake handoff editable.batches using exact route and case IDs, signed variable vectors and external evidence."}))
+}
+
+fn archived_stamp(directory:&Path,manifest:&Value,key:&str,name:&str)->Result<Stamp,String>{
+    let expected:Stamp=parse(manifest.get(key).ok_or_else(||format!("missing {key}"))?)?;
+    let actual=stamp(&directory.join(name))?;
+    // Allow relocation of the evidence folder, but never mismatched content.
+    if actual.sha256!=expected.sha256||actual.bytes!=expected.bytes{return Err(format!("{name} digest mismatch"))}
+    Ok(actual)
+}
+/// Verify content identity of archived evidence; not a signature, third-party
+/// attestation, or approval. A standalone expert request is not a handoff.
+pub fn archive_evidence(report:&Report)->Value{
+    let outcome=(||->Result<Option<Value>,String>{
+        let Some(input)=report.inputs.get(3)else{return Ok(None)};
+        if input.path.file_name().and_then(|x|x.to_str())!=Some("request.json"){return Ok(None)}
+        let Some(directory)=input.path.parent()else{return Ok(None)};
+        let manifest_path=directory.join("provenance.json");
+        if !manifest_path.is_file(){return Ok(None)}
+        let manifest:Value=read_json(&manifest_path,MAX_JSON)?;
+        if manifest["schema_version"].as_u64()!=Some(1)||manifest["output_report_sha256"].as_str()!=Some(report_hash(report)?.as_str()){
+            return Err("archive manifest does not identify this report".into())
+        }
+        let stage:Stage=parse(&manifest["stage"])?;
+        if stage.destination()!=report.job{return Err("archive destination mismatch".into())}
+        let request=archived_stamp(directory,&manifest,"request","request.json")?;
+        if request.sha256!=input.sha256||request.bytes!=input.bytes{return Err("archive request does not match calculation input".into())}
+        let handoff=archived_stamp(directory,&manifest,"archived_handoff","reviewed-handoff.json")?;
+        let draft:Handoff=read_json(&handoff.path,MAX_JSON)?;
+        let saved_source:Evidence=parse(&manifest["source"])?;
+        if draft.schema_version!=1||draft.stage!=stage||draft.source!=saved_source||saved_source.document_key!=report.document_key{
+            return Err("archived handoff source identity mismatch".into())
+        }
+        let stored:Report=read_json(&directory.join("report.json"),MAX_JSON)?;
+        if report_hash(&stored)?!=report_hash(report)?{return Err("archived calculation report mismatch".into())}
+        // Older archives retain the source digest but not the full source
+        // snapshots. Distinguish that explicitly in exported evidence.
+        let complete=manifest.get("archived_source_report").is_some()&&manifest.get("archived_source_request").is_some();
+        if complete{
+            let source_file=archived_stamp(directory,&manifest,"archived_source_report","source-report.json")?;
+            let source_request=archived_stamp(directory,&manifest,"archived_source_request","source-request.json")?;
+            let source:Report=read_json(&source_file.path,MAX_JSON)?;
+            let origin=source.inputs.get(3).ok_or("archived source report lacks request")?;
+            if source.job!=stage.source()||report_hash(&source)?!=saved_source.report_sha256||
+                source.document_key!=saved_source.document_key||source.inputs!=saved_source.inputs||source.executable!=saved_source.executable||
+                origin.sha256!=source_request.sha256||origin.bytes!=source_request.bytes{
+                return Err("archived original source calculation or request mismatch".into())
+            }
+            if stamp(&source_file.path)?!=source_file||stamp(&source_request.path)?!=source_request{return Err("source snapshot changed while reading".into())}
+        }
+        if stamp(&request.path)?!=request||stamp(&handoff.path)?!=handoff{return Err("archive inputs changed while reading".into())}
+        Ok(Some(json!({"job":report.job,"stage":stage,"directory":directory,
+            "status":if complete{"source_and_result_content_matched"}else{"result_matched_source_digest_only"},
+            "source":saved_source,"output_report_sha256":report_hash(report)?,"engineering_approval":false})))
+    })();
+    match outcome{
+        Ok(Some(v))=>v,Ok(None)=>json!({"job":report.job,"status":"no_handoff_archive"}),
+        Err(e)=>json!({"job":report.job,"status":"handoff_archive_unverified","diagnostic":e}),
+    }
 }

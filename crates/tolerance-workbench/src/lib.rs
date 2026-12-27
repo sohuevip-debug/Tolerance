@@ -696,6 +696,8 @@ pub fn engineering_bundle(project:&Project)->Result<Value,String>{
     let historical:Vec<_>=project.report_history.iter().filter(|r|project.report_is_current(r).unwrap_or(false)).collect();
     let historical_sha256=historical.iter().map(|r|report_hash(r)).collect::<Result<Vec<_>,_>>()?;
     let stale_history_count=project.report_history.len()-historical.len();
+    let gdt_handoff_archives:Vec<_>=current_analysis.into_iter().chain(historical.iter().copied())
+        .filter(|r|gdt_handoff::Stage::ALL.iter().any(|s|s.destination()==r.job)).map(gdt_handoff::archive_evidence).collect();
     let native_current=project.native_check_current().unwrap_or(false);
     let native=if native_current{project.native_check.as_ref()}else{None};
     if current_analysis.is_none()&&native.is_none()&&historical.is_empty(){return Err("no current analysis or native check to report".into())}
@@ -707,7 +709,7 @@ pub fn engineering_bundle(project:&Project)->Result<Value,String>{
     };
     Ok(serde_json::json!({"schema_version":1,"title":project.title,"document_key":project.document_key,"geometry_inputs":project.geometry_stamps,
         "analysis":current_analysis,"analysis_sha256":current_analysis.map(report_hash).transpose()?,"historical_analyses":historical,
-        "historical_analysis_sha256":historical_sha256,"history_stale_omitted_count":stale_history_count,"native_check":native,
+        "historical_analysis_sha256":historical_sha256,"gdt_handoff_archives":gdt_handoff_archives,"history_stale_omitted_count":stale_history_count,"native_check":native,
         "native_check_stale_omitted":project.native_check.is_some()&&!native_current,
         "analysis_stale_omitted":project.report.is_some()&&current_analysis.is_none(),"status":status,
         "limitations":"Separate analysis and native evidence. Native result is solid-common volume for eligible nominal solids under selected rigid pose; does not apply local manufacturing offsets, detect contact or certify all production outcomes. No automatic engineering approval."}))
