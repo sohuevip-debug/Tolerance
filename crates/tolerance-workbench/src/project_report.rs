@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingHighdimensional|Job::FloatingObservedCover|Job::FloatingDatumDiagnostics){
-        let q=if r.job==Job::FloatingJointAllocationRebuild{if v["reanalysis"].is_null(){&v["original_review"]["analysis"]["case_qualification"]}else{&v["reanalysis"]["case_qualification"]}}else if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview|Job::FloatingObservedCover){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingHighdimensional|Job::FloatingObservedCover|Job::FloatingObservedRouteOptions|Job::FloatingDatumDiagnostics){
+        let q=if r.job==Job::FloatingObservedRouteOptions{&v["assessment"]["analysis"]["case_qualification"]}else if r.job==Job::FloatingJointAllocationRebuild{if v["reanalysis"].is_null(){&v["original_review"]["analysis"]["case_qualification"]}else{&v["reanalysis"]["case_qualification"]}}else if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview|Job::FloatingObservedCover){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -203,6 +203,13 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 }
             }
             out.push_str("\nSupplied weighted finite record bounds only, not population yield or actual physical qualification. Full record evidence remains in the raw report.\n");
+        }else if r.job==Job::FloatingObservedRouteOptions{
+            metrics(out,v,&["baseline_route_id","cost_unit","comparable_cost_scope","lot_size","minimum_model_witness_fraction","maximum_unknown_fraction","maximum_started_unit_cost","pareto_route_ids","noneligible_route_ids"]);
+            out.push_str("\n| Route | Source kind | Started-unit cost | Finite model existence | Unknown fraction | Eligible | Dominated by |\n|---|---|---|---|---|---|---|\n");
+            for t in v["routes"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} |",first(t,&["route_id"]),first(t,&["source_kind"]),first(t,&["started_unit_cost"]),first(t,&["finite_existence_bounds"]),first(t,&["unknown_fraction"]),first(t,&["pareto_eligible"]),first(t,&["dominated_by_route_ids"]));
+            }
+            out.push_str("\nModeled finite-record tradeoffs, not manufacturing yield or physical quality cost. No automatic route recommendation.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);

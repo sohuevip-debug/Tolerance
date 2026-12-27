@@ -846,3 +846,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Weighted observed-route cost tradeoffs (development only)
 - `--floating-observed-route-options trim.json cylinders.json request.json`: rerun external joint-record cover assessment, one documented external cost row per route, comparable cost scope, lot size and explicit witness/unknown/cost gates. Mixed measured/simulated routes require independent comparability evidence. Pareto compares started-unit cost, lower numerical finite-record existence fraction and unknown fraction only among eligible routes; modeled ratio bounds use existing cost module and unavailable zero denominator. No physical pass cost, inference, population yield or selection approval. No tests.
+
+### Observed-route tradeoff workbench (development only)
+- Add 80th job and prepare incomplete cost comparison from stamped current observed cover assessment. All cost amounts, thresholds, evidence and acknowledgement unset; no fabricated defaults. Display eligible Pareto, route cost, finite numerical fraction and unknown gates with engineering summary and nominal target links. No tests or automatic route selection.

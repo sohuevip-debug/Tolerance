@@ -49,7 +49,7 @@ fn case(ui:&mut egui::Ui,t:&Value){
 }
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut highlight=false;
-    let q=if job==Job::FloatingJointAllocationRebuild{
+    let q=if job==Job::FloatingObservedRouteOptions{&report["assessment"]["analysis"]["case_qualification"]}else if job==Job::FloatingJointAllocationRebuild{
         if report["reanalysis"].is_null(){&report["original_review"]["analysis"]["case_qualification"]}else{&report["reanalysis"]["case_qualification"]}
     }else if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview|Job::FloatingObservedCover){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
@@ -310,6 +310,14 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             }
         });
         ui.small("Supplied finite joint records only. No imputation, physical manufactured pass rate or population-yield estimate.");
+    }else if job==Job::FloatingObservedRouteOptions{
+        ui.heading("External joint-record route tradeoffs");
+        ui.label(format!("Baseline {} · eligible Pareto routes {} · noneligible {}",text(&report["baseline_route_id"]),text(&report["pareto_route_ids"]),text(&report["noneligible_route_ids"])));
+        ui.label(format!("Cost unit {} · scope {} · lot {}",text(&report["cost_unit"]),text(&report["comparable_cost_scope"]),text(&report["lot_size"])));
+        ui.label(format!("Route {} · {} · weighted model existence {} · unknown {}",text(&item["route_id"]),text(&item["source_kind"]),text(&item["finite_existence_bounds"]),text(&item["unknown_fraction"])));
+        ui.label(format!("Started-unit cost {} · modeled cost per witnessed unit {} – {} · dominated by {}",text(&item["started_unit_cost"]),text(&item["modeled_cost_per_witnessed_unit_lower"]),text(&item["modeled_cost_per_witnessed_unit_upper"]),text(&item["dominated_by_route_ids"])));
+        ui.label(format!("Witness floor {} · unknown ceiling {} · cost ceiling {} · evidence {}",text(&item["meets_witness_floor"]),text(&item["meets_unknown_ceiling"]),text(&item["meets_cost_ceiling"]),text(&item["cost_evidence"])));
+        ui.small("Finite externally supplied numerical records only. Modeled ratios are not costs per physically conforming unit; eligible Pareto options are not an automatic route choice.");
     }else if job==Job::FloatingDatumDiagnostics{
         let d=&report["datum_diagnostics"];
         ui.heading(format!("Counterfactual datum stage · {} / {}",text(&item["frame_id"]),text(&item["priority"])));
