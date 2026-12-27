@@ -716,3 +716,5 @@ pub mod project_report;
 pub mod catalog;
 
 pub mod guided;
+
+pub mod candidate_review;

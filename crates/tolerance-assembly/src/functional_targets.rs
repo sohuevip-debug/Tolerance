@@ -32,7 +32,7 @@ pub(crate) fn discover_ranked(scene:&ValidatedScene,planes:&TrimInput,ranked:&se
     // Existing trim/identity validation; never use unsupported mesh faces.
     let contacts=contact::discover(scene,planes,ContactPolicy::default())?;
     if contacts.truncated{return Err("incomplete planar contact graph".into())}
-    let ranked=semantic::rank(semantic::features(scene,planes,cylinders,model.reference_length_mm)?,model)?;
+    if ranked.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
     let faces:BTreeMap<&FaceKey,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     let mut patches:Vec<_>=planes.planar_patches.iter().filter(|x|x.exact_single_convex_loop).collect();
     patches.sort_by(|a,b|a.face.cmp(&b.face));
