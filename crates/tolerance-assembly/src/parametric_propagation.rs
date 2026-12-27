@@ -51,6 +51,11 @@ pub struct Scenario{
 #[derive(Clone,Debug,Serialize)]
 pub struct Value{pub id:String,pub value_mm:f64,pub deviation_from_baseline_mm:Option<f64>,pub within_limits:bool}
 #[derive(Debug,Serialize)]
+pub struct MeasurementGeometry{
+    pub id:String,pub a:Witness,pub b:Witness,pub limits_mm:[f64;2],
+    pub geometry:crate::parametric_measurement::Geometry,
+}
+#[derive(Debug,Serialize)]
 pub struct CaseReport{
     pub id:String,pub values:Vec<f64>,pub warm_started:bool,pub cold_retried:bool,
     pub solution:Option<solver::Report>,pub measurements:Option<Vec<Value>>,pub status:&'static str,pub diagnostic:Option<String>,
@@ -198,18 +203,26 @@ impl<'a> Model<'a>{
             (norm(sample.normal)-1.0).abs()>1e-8{return Err("feature perturbation overflow or invalid normal".into())}
         Ok(sample)
     }
-    pub(crate) fn measurement_values(&self,r:&solver::Report,x:&[f64],baseline:Option<&[f64]>)->Result<Vec<Value>,String>{
+    pub(crate) fn measurement_geometry(&self,r:&solver::Report,x:&[f64])->Result<Vec<MeasurementGeometry>,String>{
         let poses:BTreeMap<_,_>=r.parts.iter().map(|p|(p.occurrence_key.as_str(),&p.pose)).collect();
         let mut out=Vec::new();
-        for (i,m) in self.s.measurements.iter().enumerate(){
+        for m in &self.s.measurements{
             let (pa,a)=parametric_constraints::sample(&self.patches,&m.a)?;
             let (pb,b)=parametric_constraints::sample(&self.patches,&m.b)?;
             let a=self.vary(pa,m.a.uv,a,x)?;let b=self.vary(pb,m.b.uv,b,x)?;
             let ta=*poses.get(m.a.face.occurrence_key.as_str()).ok_or("missing measurement pose A")?;
             let tb=*poses.get(m.b.face.occurrence_key.as_str()).ok_or("missing measurement pose B")?;
-            let value=crate::parametric_measurement::evaluate(&m.kind,a,b,ta,tb)?.value_mm;
-            out.push(Value{id:m.id.clone(),value_mm:value,deviation_from_baseline_mm:baseline.map(|v|value-v[i]),
-                within_limits:value>=m.limits_mm[0]&&value<=m.limits_mm[1]});
+            let geometry=crate::parametric_measurement::evaluate(&m.kind,a,b,ta,tb)?;
+            out.push(MeasurementGeometry{id:m.id.clone(),a:m.a.clone(),b:m.b.clone(),limits_mm:m.limits_mm,geometry});
+        }
+        Ok(out)
+    }
+    pub(crate) fn measurement_values(&self,r:&solver::Report,x:&[f64],baseline:Option<&[f64]>)->Result<Vec<Value>,String>{
+        let mut out=Vec::new();
+        for (i,m) in self.measurement_geometry(r,x)?.into_iter().enumerate(){
+            let value=m.geometry.value_mm;
+            let deviation_from_baseline_mm=if let Some(b)=baseline{Some(value-*b.get(i).ok_or("missing baseline measurement")?)}else{None};
+            out.push(Value{id:m.id,value_mm:value,deviation_from_baseline_mm,within_limits:value>=m.limits_mm[0]&&value<=m.limits_mm[1]});
         }
         Ok(out)
     }

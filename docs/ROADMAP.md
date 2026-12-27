@@ -696,3 +696,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Explicit staged no-PMI analysis workflow (development only)
 - `--parametric-workflow request.json model.json` regenerates draft and validates reviewed native correspondence roles, adds independently reviewed exact functional targets to the explicit manufacturing model, optionally emits the existing structural chain graph, then dispatches exactly one of prepare-only, nominal, explicit case or joint-process quality. No missing specification inferred; preserve original geometry and reviewer evidence, no automatic manufacturing release. No compile/tests.
+
+### Explicit controlling-case replay and manufactured witness geometry (development only)
+- `--parametric-replay request.json` re-solves explicit signed offsets using existing propagation and measurement geometry, optional expected target values, reproduction diagnostics, witness identity, nominal and perturbed poses. No manufactured-solid reconstruction, global collision proof or compile/tests.
