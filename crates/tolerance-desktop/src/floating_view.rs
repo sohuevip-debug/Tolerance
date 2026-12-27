@@ -183,7 +183,7 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
     if let Some(slabs)=e["slab_zones"].as_array().filter(|v|!v.is_empty()){
         ui.separator();ui.heading("Planar orientation / form zones");
         ui.small("Floating zone width over all finite convex trim vertices; fixed-normal form is not minimum-zone flatness.");
-        for (i,o) in slabs.iter().enumerate(){
+        for (i,o) in slabs.iter().take(content["planar_slabs"].as_array().map_or(0,Vec::len)).enumerate(){
             let q=&content["planar_slabs"][i];let trace=&content["slab_traces"][i];
             ui.group(|ui|{
                 ui.strong(format!("{} · {}",q["id"].as_str().unwrap_or("Planar slab"),q["zone"]["kind"].as_str().unwrap_or("unknown")));
@@ -208,6 +208,32 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
                     }
                     if !o["strongest_witness"].is_null(){ui.small("Joint normalized vector and all vertex pair coefficients are included in the JSON report.");}
                 });
+            });
+        }
+    }
+    if let Some(fields)=content["cylindrical_field_traces"].as_array().filter(|v|!v.is_empty()){
+        ui.separator();ui.heading("Cylindrical radial / derived-axis form fields");
+        ui.small("Fixed nominal-axis zones of explicitly reviewed continuous interpolated fields, not minimum-zone or measured surface certification.");
+        for t in fields{
+            ui.group(|ui|{
+                ui.strong(t["id"].as_str().unwrap_or("Cylindrical field"));
+                ui.label(format!("Nominal radius {} mm · angular nodes {} · native axial fractions {}",t["nominal_radius_mm"],t["angle_count"],t["axial_fractions"]));
+                let mut show_check=|label:&str,o:&Value,width_key:&str,limit_key:&str|{
+                    ui.horizontal_wrapped(|ui|{
+                        ui.label(format!("{label}: {} / {} mm",interval(&o[width_key]),o[limit_key]));
+                        if o["witnessed_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Witness exceeds limit");}
+                        else if o["outer_bounds_within_limit"].as_bool()==Some(true){ui.colored_label(Color32::GREEN,"Conditional inclusion");}
+                        else{ui.colored_label(Color32::YELLOW,"Unresolved");}
+                    });
+                };
+                if let Some(rings)=t["roundness_slab_indices"].as_array(){for (i,r) in rings.iter().enumerate(){
+                    if let Some(j)=r.as_u64(){show_check(&format!("Roundness at station {i}"),&e["slab_zones"][j as usize],"outer_width_mm","width_limit_mm");}
+                }}
+                if let Some(j)=t["cylindricity_slab_index"].as_u64(){show_check("Cylindricity",&e["slab_zones"][j as usize],"outer_width_mm","width_limit_mm");}
+                if let Some(segments)=t["straightness_axis_indices"].as_array(){for (i,r) in segments.iter().enumerate(){
+                    if let Some(j)=r.as_u64(){show_check(&format!("Derived-axis straightness segment {i}"),&e["axis_zones"][j as usize],"outer_diameter_mm","diameter_limit_mm");}
+                }}
+                if let Ok(key)=serde_json::from_value::<FaceKey>(t["face"].clone()){if ui.small_button("Select cylindrical face").clicked(){*selected=Some(key);navigate=true;}}
             });
         }
     }

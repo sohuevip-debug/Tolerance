@@ -344,6 +344,17 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["cylindrical_field_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft cylindrical form fields",|ui|{
+                    ui.small("Proposed angular/axial grid only. Supply reviewed node offsets, shared effects, limits and interpolation evidence.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit {}",candidate["id"].as_str().unwrap_or("cylinder field"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["cylindrical_fields"]=serde_json::json!([candidate]);
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-cylinder-field-draft.json".into();
+                        }
+                    }
+                });
+            }
             if let Some(candidates)=content["multi_pin_candidates"].as_array().filter(|v|!v.is_empty()){
                 ui.collapsing("Draft multi-pin functional gauges",|ui|{
                     ui.small("One common radial gauge pose. Review all member diameters and bounds; no physical insertion claim.");

@@ -157,7 +157,7 @@ pub struct MultiPinTrace{
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,
     pub body_bounds:Vec<BodyBounds>,pub bands:Vec<Band>,pub variables:Vec<Variable>,
-    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,#[serde(default)]pub datum_frames:Vec<DatumFramePolicy>,#[serde(default)]pub multi_pin_gauges:Vec<MultiPinGauge>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub axis_positions:Vec<AxisPosition>,#[serde(default)]pub planar_slabs:Vec<PlanarSlab>,#[serde(default)]pub composite_patterns:Vec<CompositePattern>,#[serde(default)]pub datum_frames:Vec<DatumFramePolicy>,#[serde(default)]pub multi_pin_gauges:Vec<MultiPinGauge>,#[serde(default)]pub cylindrical_fields:Vec<crate::cylinder_field::Field>,pub max_linear_rotation_rad:f64,pub policy:be::Policy,
 }
 #[derive(Debug,Serialize)]
 pub struct Report<'a>{
@@ -172,12 +172,13 @@ pub struct Report<'a>{
     pub composite_patterns:&'a [CompositePattern],pub pattern_traces:Vec<PatternTrace>,
     pub datum_frames:&'a [DatumFramePolicy],pub datum_frame_traces:Vec<DatumFrameTrace>,
     pub multi_pin_gauges:&'a [MultiPinGauge],pub multi_pin_traces:Vec<MultiPinTrace>,
+    pub cylindrical_fields:&'a [crate::cylinder_field::Field],pub cylindrical_field_traces:Vec<crate::cylinder_field::Trace>,
     pub envelope:be::Report,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
 fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<=1e12)}
 fn evidence(s:&str)->bool{!s.trim().is_empty()}
-fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:usize,sign:f64,used:&mut BTreeSet<usize>)->Result<(),String>{
+pub(crate) fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:usize,sign:f64,used:&mut BTreeSet<usize>)->Result<(),String>{
     let mut seen=BTreeSet::new();
     for c in couplings{
         let i=*vars.get(c.variable_id.as_str()).ok_or("unknown shared error variable")?;
@@ -186,7 +187,7 @@ fn apply(couplings:&[Coupling],row:&mut [f64],vars:&BTreeMap<&str,usize>,offset:
     }Ok(())
 }
 pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario)->Result<Report<'a>,String>{
-    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty()&&s.datum_frames.is_empty())||s.datum_frames.len()>4||s.multi_pin_gauges.len()>4||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
+    if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty()&&s.datum_frames.is_empty()&&s.cylindrical_fields.is_empty())||s.datum_frames.len()>4||s.multi_pin_gauges.len()>4||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
         return Err("missing reviewed bounded linear assembly model".into())
     }
@@ -516,7 +517,6 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
             geometry_error_sum_mm:err,nominal_required_width_mm:nominal_width});
         slabs.push(be::SlabZone{differences,width_limit_mm:q.width_limit_mm});
     }
-    if used.len()!=vars.len(){return Err("unused explicit error variable".into())}
     let mut groups=Vec::new();let mut pattern_traces=Vec::new();let mut used_axis=BTreeSet::new();
     if !s.composite_patterns.is_empty(){
         let (validated,_)=crate::fit::validated_bands(scene,cylinders)?;
@@ -625,6 +625,9 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
                 group_index,common_basis_world:[u,v],rotation_axis_world:axis,gauge_column_indices:columns,gauge_coefficients_mm_per_unit:traces});
         }
     }
+    let mut field_ids:BTreeSet<String>=ids.iter().map(|x|x.to_string()).collect();
+    let cylindrical_field_traces=crate::cylinder_field::append(scene,cylinders,&s.cylindrical_fields,&domain,&vars,d,&mut field_ids,&mut used,&mut slabs,&mut zones)?;
+    if used.len()!=vars.len(){return Err("unused explicit error variable".into())}
     let datum_offset=zones.len();let required:Vec<_>=(datum_offset..datum_offset+datum_zones.len()).collect();zones.extend(datum_zones);
     for t in &mut datum_frame_traces{for index in t.stage_boundary_indices.iter_mut().flatten(){*index+=datum_offset;}}
     let envelope=be::evaluate_with_boundaries(&domain,&rows,&probes,&zones,&slabs,&groups,&required,s.policy)?;
@@ -633,7 +636,7 @@ pub fn evaluate<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderT
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,multi_pin_gauges:&s.multi_pin_gauges,multi_pin_traces,envelope,
+        measurement_coefficients:probes.iter().map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,multi_pin_gauges:&s.multi_pin_gauges,multi_pin_traces,cylindrical_fields:&s.cylindrical_fields,cylindrical_field_traces,envelope,
         status:"reviewed_bounded_first_order_floating_assembly",
-        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a physical composite plate gauge. Multi-pin groups check one shared ideal transverse pin pose only; drawing-size acceptance, insertion path and full plate/body obstruction are separate. Ordered datum stages are simultaneous ideal locator bands and radial containment constraints; reported rank is potential, not locked DOF or standards-priority seating. LMB is an inverse ideal containment model, not a physical LMB gauge. No probability, full-solid interference, elasticity or automatic engineering approval."})
+        limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a physical composite plate gauge. Multi-pin groups check one shared ideal transverse pin pose only; drawing-size acceptance, insertion path and full plate/body obstruction are separate. Ordered datum stages are simultaneous ideal locator bands and radial containment constraints; reported rank is potential, not locked DOF or standards-priority seating. LMB is an inverse ideal containment model, not a physical LMB gauge. Cylindrical form fields require explicit periodic bilinear radial interpolation and separate derived-axis offsets; fixed nominal-axis form envelopes are not minimum-zone inspection. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }

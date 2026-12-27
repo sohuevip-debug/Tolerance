@@ -34,6 +34,13 @@ fn projection(row:&[f64],bounds:&[Interval],offset:f64)->Interval{
     let mut v=Interval(offset,offset);
     for (&c,&b) in row.iter().zip(bounds){if c!=0.{v=add(v,scale(b,c));}}v
 }
+/// Outward enclosure of an affine quantity on an explicit finite box.
+pub fn affine_interval(q:&Affine,b:&[Interval])->Result<Interval,String>{
+    if q.coefficients.len()!=b.len()||!q.nominal.is_finite()||q.coefficients.iter().any(|x|!x.is_finite())||b.iter().any(|x|!x.valid()){
+        return Err("invalid affine interval input".into())
+    }
+    let v=projection(&q.coefficients,b,q.nominal);if !v.valid(){return Err("affine interval overflow".into())}Ok(v)
+}
 #[derive(Clone,Debug)]
 pub struct Constraint{pub coefficients:Vec<f64>,pub allowed:Interval}
 #[derive(Clone,Debug)]

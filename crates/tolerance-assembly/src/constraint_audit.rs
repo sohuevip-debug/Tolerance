@@ -174,8 +174,21 @@ pub fn evaluate(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimI
             "multi_pin_gauges":[{"id":id,"source":"","confirmed":false,"axis_position_ids":ids,"pivot_world_mm":[null,null,null],
                 "shared_translation_uv_mm":[[null,null],[null,null]],"shared_rotation_rad":[null,null]}]}));
     }
-    let floating_template=json!({"mobility":s,"reviewer":"","source":"","confirmed_linear_model":false,"body_bounds":body_bounds,"bands":bands,"variables":[],"measurements":[],"axis_positions":[],"planar_slabs":[],"composite_patterns":[],"datum_frames":[],"multi_pin_gauges":[],"max_linear_rotation_rad":null,"policy":{"max_nodes":512,"max_depth":24,"contraction_passes":2,"relative_box_width":0.01}});
-    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"axis_position_candidates":axis_candidates,"axis_material_candidates":axis_material_candidates,"axis_gauge_candidates":axis_gauge_candidates,"planar_slab_candidates":planar_candidates,"composite_pattern_candidates":composite_candidates,"multi_pin_candidates":multi_pin_candidates,"independent_rows":independent,
+    let mut cylinder_field_candidates=Vec::new();let mut seen_fields=std::collections::BTreeSet::new();
+    for m in &s.mates{
+        if m.kind!=mobility::MateKind::IdealCylindrical{continue}
+        for face in [&m.a,&m.b]{
+            if !seen_fields.insert(face)||!cylinders.cylinders.iter().any(|c|&c.face==face&&c.exact_full_band){continue}
+            let angles:Vec<_>=(0..8).map(|i|std::f64::consts::TAU*(i as f64)/8.).collect();
+            let sections:Vec<_>=[0.,1.].into_iter().map(|fraction|json!({"fraction":fraction,
+                "radial_offsets":vec![json!({"nominal_mm":null,"effects_mm_per_unit":[]});8],"centerline_uv_mm":null})).collect();
+            cylinder_field_candidates.push(json!({"id":format!("cylinder-field-{}",cylinder_field_candidates.len()),"face":face,
+                "source":"","confirmed":false,"confirmed_periodic_piecewise_bilinear_field":false,"angles_rad":angles,"sections":sections,
+                "roundness_limit_mm":null,"cylindricity_limit_mm":null,"straightness_diameter_limit_mm":null,"confirmed_derived_axis_field":false}));
+        }
+    }
+    let floating_template=json!({"mobility":s,"reviewer":"","source":"","confirmed_linear_model":false,"body_bounds":body_bounds,"bands":bands,"variables":[],"measurements":[],"axis_positions":[],"planar_slabs":[],"composite_patterns":[],"datum_frames":[],"multi_pin_gauges":[],"cylindrical_fields":[],"max_linear_rotation_rad":null,"policy":{"max_nodes":512,"max_depth":24,"contraction_passes":2,"relative_box_width":0.01}});
+    Ok(json!({"document_key":scene.document_key,"constraints":system,"floating_envelope_template":floating_template,"axis_position_candidates":axis_candidates,"axis_material_candidates":axis_material_candidates,"axis_gauge_candidates":axis_gauge_candidates,"planar_slab_candidates":planar_candidates,"composite_pattern_candidates":composite_candidates,"multi_pin_candidates":multi_pin_candidates,"cylindrical_field_candidates":cylinder_field_candidates,"independent_rows":independent,
         "mates":mates,"closure_equations":closures,"free_motion_modes":motion,
         "status":"confirmed_ideal_mate_linear_constraint_audit",
         "limitations":"Sequential rank contributions depend on mate order. Redundancy alone does not prove conflict. Closure equations constrain normalized RHS; modes are arbitrary basis vectors, not displacement or clearance predictions."}))
