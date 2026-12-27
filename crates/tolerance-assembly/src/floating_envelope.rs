@@ -175,7 +175,7 @@ pub struct Report<'a>{
     pub cylindrical_fields:&'a [crate::cylinder_field::Field],pub cylindrical_field_traces:Vec<crate::cylinder_field::Trace>,
     pub profile_fields:&'a [crate::profile_field::Profile],pub profile_field_traces:Vec<crate::profile_field::Trace>,
     pub envelope:be::Report,#[serde(skip_serializing_if="Option::is_none")]pub case_qualification:Option<crate::floating_case_qualification::Report>,
-    #[serde(skip_serializing_if="Option::is_none")]pub datum_diagnostics:Option<crate::floating_datum_diagnostics::Report>,#[serde(skip_serializing_if="Option::is_none")]pub target_conflicts:Option<crate::floating_target_conflicts::Report>,#[serde(skip_serializing_if="Option::is_none")]pub manufacturing_projection:Option<crate::floating_manufacturing_projection::Report>,#[serde(skip_serializing_if="Option::is_none")]pub joint_projection:Option<crate::floating_joint_projection::Report>,#[serde(skip_serializing_if="Option::is_none")]pub joint_allocation:Option<crate::floating_joint_allocation::Report>,#[serde(skip_serializing_if="Option::is_none")]pub adaptive_projection:Option<crate::floating_adaptive_projection::Report>,#[serde(skip_serializing_if="Option::is_none")]pub box_expansion:Option<crate::floating_box_expansion::Report>,pub status:&'static str,pub limitations:&'static str,
+    #[serde(skip_serializing_if="Option::is_none")]pub datum_diagnostics:Option<crate::floating_datum_diagnostics::Report>,#[serde(skip_serializing_if="Option::is_none")]pub target_conflicts:Option<crate::floating_target_conflicts::Report>,#[serde(skip_serializing_if="Option::is_none")]pub manufacturing_projection:Option<crate::floating_manufacturing_projection::Report>,#[serde(skip_serializing_if="Option::is_none")]pub joint_projection:Option<crate::floating_joint_projection::Report>,#[serde(skip_serializing_if="Option::is_none")]pub joint_allocation:Option<crate::floating_joint_allocation::Report>,#[serde(skip_serializing_if="Option::is_none")]pub adaptive_projection:Option<crate::floating_adaptive_projection::Report>,#[serde(skip_serializing_if="Option::is_none")]pub box_expansion:Option<crate::floating_box_expansion::Report>,#[serde(skip_serializing_if="Option::is_none")]pub highdimensional:Option<crate::floating_highdimensional::Report>,pub status:&'static str,pub limitations:&'static str,
 }
 fn interval(v:be::Interval)->bool{v.0.is_finite()&&v.1.is_finite()&&v.0<=v.1&&v.0.abs().max(v.1.abs())<=1e12}
 fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<=1e12)}
@@ -195,27 +195,30 @@ pub fn evaluate_with_cases<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders
     evaluate_with_diagnostics(scene,planes,cylinders,s,qualification,None)
 }
 pub fn evaluate_with_diagnostics<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:Option<&crate::floating_case_qualification::CaseSet>,diagnostic:Option<&crate::floating_datum_diagnostics::Diagnostic>)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,qualification,diagnostic,None,None,None,None,None,None)
+    evaluate_internal(scene,planes,cylinders,s,qualification,diagnostic,None,None,None,None,None,None,None)
 }
 pub fn evaluate_with_target_conflicts<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,diagnostic:&crate::floating_target_conflicts::Diagnostic)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,Some(diagnostic),None,None,None,None,None)
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,Some(diagnostic),None,None,None,None,None,None)
 }
 pub fn evaluate_with_manufacturing_projection<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,policy:&crate::floating_manufacturing_projection::Policy)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,Some(policy),None,None,None,None)
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,Some(policy),None,None,None,None,None)
 }
 pub fn evaluate_with_joint_projection<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,policy:&crate::floating_joint_projection::Policy)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,Some(policy),None,None,None)
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,Some(policy),None,None,None,None)
 }
 pub fn evaluate_with_joint_allocation<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,policy:&crate::floating_joint_allocation::Policy)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,Some(policy),None,None)
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,Some(policy),None,None,None)
 }
 pub fn evaluate_with_adaptive_projection<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,policy:&crate::floating_adaptive_projection::Policy)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,None,Some(policy),None)
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,None,Some(policy),None,None)
 }
 pub fn evaluate_with_box_expansion<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,policy:&crate::floating_box_expansion::Policy)->Result<Report<'a>,String>{
-    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,None,None,Some(policy))
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,None,None,Some(policy),None)
 }
-fn evaluate_internal<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:Option<&crate::floating_case_qualification::CaseSet>,diagnostic:Option<&crate::floating_datum_diagnostics::Diagnostic>,target_diagnostic:Option<&crate::floating_target_conflicts::Diagnostic>,projection:Option<&crate::floating_manufacturing_projection::Policy>,joint_projection_policy:Option<&crate::floating_joint_projection::Policy>,joint_allocation_policy:Option<&crate::floating_joint_allocation::Policy>,adaptive_policy:Option<&crate::floating_adaptive_projection::Policy>,expansion_policy:Option<&crate::floating_box_expansion::Policy>)->Result<Report<'a>,String>{
+pub fn evaluate_with_highdimensional<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:&crate::floating_case_qualification::CaseSet,policy:&crate::floating_highdimensional::Policy)->Result<Report<'a>,String>{
+    evaluate_internal(scene,planes,cylinders,s,Some(qualification),None,None,None,None,None,None,None,Some(policy))
+}
+fn evaluate_internal<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,s:&'a Scenario,qualification:Option<&crate::floating_case_qualification::CaseSet>,diagnostic:Option<&crate::floating_datum_diagnostics::Diagnostic>,target_diagnostic:Option<&crate::floating_target_conflicts::Diagnostic>,projection:Option<&crate::floating_manufacturing_projection::Policy>,joint_projection_policy:Option<&crate::floating_joint_projection::Policy>,joint_allocation_policy:Option<&crate::floating_joint_allocation::Policy>,adaptive_policy:Option<&crate::floating_adaptive_projection::Policy>,expansion_policy:Option<&crate::floating_box_expansion::Policy>,highdimensional_policy:Option<&crate::floating_highdimensional::Policy>)->Result<Report<'a>,String>{
     if diagnostic.is_some()&&qualification.is_none(){return Err("datum diagnostics require fixed-case qualification".into())}
     if !s.confirmed_linear_model||!evidence(&s.reviewer)||!evidence(&s.source)||(s.measurements.is_empty()&&s.axis_positions.is_empty()&&s.planar_slabs.is_empty()&&s.datum_frames.is_empty()&&s.cylindrical_fields.is_empty()&&s.profile_fields.is_empty())||s.datum_frames.len()>4||s.multi_pin_gauges.len()>4||s.planar_slabs.len()>16||s.composite_patterns.len()>4||s.axis_positions.len()>16||s.measurements.len()+4*s.axis_positions.len()>64||
         s.variables.len()>128||!s.max_linear_rotation_rad.is_finite()||s.max_linear_rotation_rad<=0.||s.max_linear_rotation_rad>0.1{
@@ -700,6 +703,11 @@ fn evaluate_internal<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&Cyli
         (None,_,_)=>None,
         _=>return Err("missing reviewed baseline for box expansion".into()),
     };
+    let highdimensional=match (highdimensional_policy,qualification,case_qualification.as_ref()){
+        (Some(r),Some(q),Some(base))=>Some(crate::floating_highdimensional::screen(&context,q,base,r)?),
+        (None,_,_)=>None,
+        _=>return Err("missing reviewed baseline for high-dimensional screen".into()),
+    };
     let envelope=be::evaluate_with_boundaries(&domain,&rows,&probes,&zones,&slabs,&groups,&required,s.policy)?;
     crate::profile_field::finish(&mut profile_field_traces,&envelope)?;
     Ok(Report{document_key:scene.document_key.clone(),reviewer:&s.reviewer,source:&s.source,constraints:system,
@@ -707,7 +715,7 @@ fn evaluate_internal<'a>(scene:&ValidatedScene,planes:&TrimInput,cylinders:&Cyli
         variable_units:s.variables.iter().map(|v|v.unit.as_str()).collect(),variable_sources:s.variables.iter().map(|v|v.source.as_str()).collect(),
         normalized_domain:domain,constraint_coefficients:rows.iter().map(|r|r.coefficients.clone()).collect(),
         normalized_band_intervals:rows.iter().map(|r|r.allowed).collect(),measurements:&s.measurements,
-        measurement_coefficients:probes.iter().take(s.measurements.len()).map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,multi_pin_gauges:&s.multi_pin_gauges,multi_pin_traces,cylindrical_fields:&s.cylindrical_fields,cylindrical_field_traces,profile_fields:&s.profile_fields,profile_field_traces,envelope,case_qualification,datum_diagnostics,target_conflicts,manufacturing_projection,joint_projection,joint_allocation,adaptive_projection,box_expansion,
+        measurement_coefficients:probes.iter().take(s.measurements.len()).map(|q|q.coefficients.clone()).collect(),axis_positions:&s.axis_positions,axis_traces,planar_slabs:&s.planar_slabs,slab_traces,composite_patterns:&s.composite_patterns,pattern_traces,datum_frames:&s.datum_frames,datum_frame_traces,multi_pin_gauges:&s.multi_pin_gauges,multi_pin_traces,cylindrical_fields:&s.cylindrical_fields,cylindrical_field_traces,profile_fields:&s.profile_fields,profile_field_traces,envelope,case_qualification,datum_diagnostics,target_conflicts,manufacturing_projection,joint_projection,joint_allocation,adaptive_projection,box_expansion,highdimensional,
         status:"reviewed_bounded_first_order_floating_assembly",
         limitations:"Bands describe linear incremental mate residuals around the exported nominal geometry, not exact nonlinear unilateral contact or clearance. Bounds enclose the assembled numerical linear model only. Midpoint witnesses are not finite contact poses. Axis diameter is the centered linear radial zone along the finite analytic segment, not full measured GD&T or datum mobility. Optional material allowance uses a reviewed affine size model and B-Rep material side; out-of-size features never receive a joint pass. Direct station effects assume affine interpolation along the segment. Slab width is a floating fixed-direction zone across all convex trim vertices; explicit form effects assume a reviewed piecewise-affine height field. Fixed-normal form is not minimum-zone flatness. Geometry error is reported, not incorporated into the bounds. Composite patterns evaluate existence of one common adjustable planar zone pose with all upper/lower axes; a joint witness is not universal per-manufacturing-state adjustable feasibility or full composite GD&T. Optional MMC gauge estimates transverse radial containment of ideal constant-diameter cylinders over the modeled finite segment; not tilted-section geometry, axial insertion, whole-solid obstruction, actual gauge manufacturing or a physical composite plate gauge. Multi-pin groups check one shared ideal transverse pin pose only; drawing-size acceptance, insertion path and full plate/body obstruction are separate. Ordered datum stages are simultaneous ideal locator bands and radial containment constraints; reported rank is potential, not locked DOF or standards-priority seating. LMB is an inverse ideal containment model, not a physical LMB gauge. Cylindrical form fields require explicit periodic bilinear radial interpolation and separate derived-axis offsets; fixed nominal-axis form envelopes are not minimum-zone inspection. Profile fields model corresponding signed normal displacement of nominal analytic support, with reviewed interpolation and cylindrical angular remainder, not closest-surface or arbitrary NURBS profile certification. No probability, full-solid interference, elasticity or automatic engineering approval."})
 }

@@ -99,7 +99,7 @@ pub(crate) fn evaluate_ranges(c:&Context<'_>,r:&CaseSet,variable:usize,ranges:&[
 }
 /// Internal joint manufacturing boxes; all unspecified columns stay fixed.
 pub(crate) fn evaluate_boxes(c:&Context<'_>,r:&CaseSet,variables:&[usize],boxes:&[Vec<be::Interval>])->Result<Report,String>{
-    if !(1..=4).contains(&variables.len())||variables.iter().copied().collect::<BTreeSet<_>>().len()!=variables.len()||
+    if !(1..=16).contains(&variables.len())||variables.iter().copied().collect::<BTreeSet<_>>().len()!=variables.len()||
         boxes.len()!=r.cases.len()||variables.iter().any(|&i|i>=c.scenario.variables.len()){
         return Err("invalid internal manufacturing box columns".into())
     }
