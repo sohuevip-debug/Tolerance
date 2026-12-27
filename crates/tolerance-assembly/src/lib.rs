@@ -351,3 +351,5 @@ pub mod floating_case_coalitions;
 pub mod floating_target_conflicts;
 
 pub mod floating_manufacturing_projection;
+
+pub mod floating_joint_projection;

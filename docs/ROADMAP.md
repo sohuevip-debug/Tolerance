@@ -798,3 +798,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Reviewed interval-option screening (development only)
 - Conditional projection accepts up to eight explicit candidate manufacturing intervals with distinct IDs and evidence within the original domain. Solve candidates independently alongside the 24 partition bins using the same compiled model and shared bounded search budget (32 total). Report existential witnesses, proven exclusions, unresolved results and intersections with known-empty bins. Detect inconsistent overlapping witness/exclusion evidence. No inferred interval, cost, process capability, all-values guarantee or approval. No tests.
+
+### Joint manufacturing-domain projection (development only)
+- `--floating-joint-projection trim.json cylinders.json request.json`: 2–4 distinct reviewed axes, explicit full-domain partition edges, at most 24 Cartesian closed cells. Existing shared model runs with only selected manufacturing columns variable, other anchor values fixed. Report joint witness vectors, proven-empty cells and remaining necessary outer cells, with contradiction checks at overlapping boundaries. No independently recombined marginal values, physical seating, probability or tests.
