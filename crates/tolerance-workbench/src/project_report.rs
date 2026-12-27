@@ -61,6 +61,12 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["finite_existence_bounds"]),first(t,&["unknown_fraction"]),first(t,&["total_cost_per_started_unit"]),first(t,&["meets_finite_policy"]));
             }
         }
+        if !q["influence"].is_null(){
+            out.push_str("\n| Reviewed target | Kind | Compiled influence factors |\n|---|---|---|\n");
+            for t in q["selected_targets"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} |",first(t,&["id"]),first(t,&["kind"]),first(t,&["influence_factor_indices"]));
+            }
+        }
         let g=&q["influence"];
         if !g.is_null(){
             out.push_str("\nStructural coefficient support only; not actual sensitivity.\n");

@@ -780,3 +780,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Structural and coupled challenge workbench (development only)
 - Add 68th job, expose compiled factor index, variable links and structural candidate pairs, reviewed four-state challenge offsets, status/contrast and underlying case witnesses. Engineering summary preserves index mapping and challenge state distinctions. Existing revision-pinned nominal face highlighting remains unchanged. No tests or physical pose preview.
+
+### Target-to-influence provenance (development only)
+- Preserve per-target compiled acceptance before deduplication; map actual probe, planar/slab and expanded pattern/gauge member zone indices to structural factors. Label original dimensions, profile nodes, cylindrical field slabs and datum stage rows where source trace identity is available. Fixed variables remain visible but are excluded from pair suggestions; display reviewed domain and target factor mapping. No synthesized steps, no target approval, no tests.

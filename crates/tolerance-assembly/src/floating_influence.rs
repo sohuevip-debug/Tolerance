@@ -17,7 +17,7 @@ pub struct DirectLink{
 }
 #[derive(Debug,Serialize)]
 pub struct Variable{
-    pub variable_id:String,pub unit:String,pub direct_links:Vec<DirectLink>,
+    pub variable_id:String,pub unit:String,pub lower:f64,pub upper:f64,pub fixed_in_reviewed_domain:bool,pub direct_links:Vec<DirectLink>,
     pub direct_selected_factors:Vec<usize>,pub potential_indirect_selected_factors:Vec<usize>,
     pub reachable_adjustable_columns:Vec<usize>,
 }
@@ -41,7 +41,8 @@ pub(crate) fn build(c:&Context<'_>,a:&be::Acceptance)->Report{
     for (i,row) in c.rows.iter().enumerate(){
         let (id,unit)=if let Some(desc)=c.system.rows.get(i){
             (desc.id.clone(),if desc.rhs_unit=="mm"{"normalized_translation".into()}else{desc.rhs_unit.to_owned()})
-        }else{(format!("datum_locator/{i}"),"mm".into())};
+        }else{(c.frames.iter().find_map(|f|f.stage_row_indices.iter().enumerate().find(|(_,rows)|rows.contains(&i))
+                .map(|(stage,_)|format!("datum/{}/stage_index/{stage}/row/{i}",f.id))).unwrap_or_else(||format!("datum_locator/{i}")),"mm".into())};
         add(&mut inputs,"assembly_row",i,id,unit,false,true,vec![&row.coefficients]);
     }
     let mut axes:BTreeSet<usize>=a.axes.iter().chain(&a.gauges).copied().collect();
@@ -49,15 +50,18 @@ pub(crate) fn build(c:&Context<'_>,a:&be::Acceptance)->Report{
     let all_axes:BTreeSet<_>=axes.iter().chain(c.required).copied().collect();
     for i in all_axes{
         let q=&c.zones[i];let selected=axes.contains(&i);let required=c.required.contains(&i);
+        let label=s.axis_positions.get(i).map(|a|format!("axis/{}/compiled/{i}",a.id)).or_else(||
+            c.frames.iter().find_map(|f|f.stage_boundary_indices.iter().position(|x|*x==Some(i)).map(|stage|format!("datum/{}/stage_index/{stage}/zone/{i}",f.id))))
+            .unwrap_or_else(||format!("zone/{i}"));
         // One norm/size acceptance factor may couple several affine rows.
-        add(&mut inputs,"axis_radial",i,format!("zone/{i}/radial"),"mm".into(),selected,required,
+        add(&mut inputs,"axis_radial",i,format!("{label}/radial"),"mm".into(),selected,required,
             q.stations.iter().flatten().map(|x|x.coefficients.as_slice()).collect());
         if let Some(m)=&q.material{
-            add(&mut inputs,"axis_size",i,format!("zone/{i}/size"),"mm".into(),selected,required,vec![&m.size.coefficients]);
+            add(&mut inputs,"axis_size",i,format!("{label}/size"),"mm".into(),selected,required,vec![&m.size.coefficients]);
         }
     }
-    for &i in &a.probes{add(&mut inputs,"probe",i,format!("probe/{i}"),"mm".into(),true,false,vec![&c.probes[i].coefficients]);}
-    for &i in &a.slabs{add(&mut inputs,"slab",i,format!("slab/{i}"),"mm".into(),true,false,c.slabs[i].differences.iter().map(|x|x.coefficients.as_slice()).collect());}
+    for &i in &a.probes{add(&mut inputs,"probe",i,s.measurements.get(i).map(|m|format!("dimension/{}/probe/{i}",m.id)).or_else(||c.profile_fields.iter().find(|f|f.probe_indices.contains(&i)).map(|f|format!("profile/{}/probe/{i}",f.id))).unwrap_or_else(||format!("probe/{i}")),"mm".into(),true,false,vec![&c.probes[i].coefficients]);}
+    for &i in &a.slabs{add(&mut inputs,"slab",i,s.planar_slabs.get(i).map(|m|format!("planar/{}/slab/{i}",m.id)).or_else(||c.cylinder_fields.iter().find(|f|f.roundness_slab_indices.contains(&i)||f.cylindricity_slab_index==Some(i)).map(|f|format!("cylindrical/{}/slab/{i}",f.id))).unwrap_or_else(||format!("slab/{i}")),"mm".into(),true,false,c.slabs[i].differences.iter().map(|x|x.coefficients.as_slice()).collect());}
     // Union adjustable columns within each factor, not via a manufacturing
     // variable (manufacturing values are fixed when qualifying a case).
     // Join radial and size factors of one zone because bonus/gauge acceptance
@@ -102,12 +106,13 @@ pub(crate) fn build(c:&Context<'_>,a:&be::Acceptance)->Report{
              (matches!(x.f.kind,"axis_size"|"axis_radial")&&direct.iter().any(|&j|inputs[j].f.index==x.f.index&&matches!(inputs[j].f.kind,"axis_size"|"axis_radial")))))
             .map(|(i,_)|i).collect();
         let reachable=(0..n).filter(|&i|adjustable(i)&&components.contains(&root(&parent,i))).collect();
-        variables.push(Variable{variable_id:v.id.clone(),unit:v.unit.clone(),direct_links:links,direct_selected_factors:direct,
+        variables.push(Variable{variable_id:v.id.clone(),unit:v.unit.clone(),lower:v.lower,upper:v.upper,fixed_in_reviewed_domain:v.lower==v.upper,direct_links:links,direct_selected_factors:direct,
             potential_indirect_selected_factors:indirect,reachable_adjustable_columns:reachable});
     }
     let supports:Vec<BTreeSet<usize>>=variables.iter().map(|v|v.direct_selected_factors.iter().chain(&v.potential_indirect_selected_factors).copied().collect()).collect();
     let mut candidates=Vec::new();
     for i in 0..variables.len(){for j in i+1..variables.len(){
+        if variables[i].fixed_in_reviewed_domain||variables[j].fixed_in_reviewed_domain{continue}
         let shared=supports[i].intersection(&supports[j]).count();
         if shared==0{continue}
         let direct=variables[i].direct_selected_factors.iter().filter(|k|variables[j].direct_selected_factors.binary_search(k).is_ok()).count();
@@ -116,4 +121,17 @@ pub(crate) fn build(c:&Context<'_>,a:&be::Acceptance)->Report{
     candidates.sort_by(|a,b|b.shared_direct_selected_count.cmp(&a.shared_direct_selected_count).then(b.shared_possible_selected_count.cmp(&a.shared_possible_selected_count)).then(a.variable_ids.cmp(&b.variable_ids)));
     let total=candidates.len();candidates.truncate(64);
     Report{basis:"Structural nonzero coefficient support in compiled first-order model. Factor indices refer to this report; original probe/zone/slab indices match acceptance and trace inventory. Ranges summarize signed nonzero affine coefficients in the factor unit per variable unit, not combined effects. Adjustable support is conservative factor connectivity, not causal influence, rank, magnitude or proof of interaction. Pair screening suggests review only; no automatic step, distribution or approval.",factors:inputs.into_iter().map(|x|x.f).collect(),variables,pair_candidates:candidates,total_pair_candidates:total}
+}
+
+/** Map a reviewed target's compiled acceptance scope to structural factors.
+ * Group indices expand to their actual shared-pose member zones. */
+pub(crate) fn selected_factor_indices(c:&Context<'_>,a:&be::Acceptance,r:&Report)->Vec<usize>{
+    let mut axes:BTreeSet<usize>=a.axes.iter().chain(&a.gauges).copied().collect();
+    for &i in &a.groups{axes.extend(c.groups[i].axis_indices.iter().copied());}
+    r.factors.iter().enumerate().filter(|(_,f)|match f.kind{
+        "probe"=>a.probes.contains(&f.index),
+        "slab"=>a.slabs.contains(&f.index),
+        "axis_radial"|"axis_size"=>axes.contains(&f.index),
+        _=>false,
+    }).map(|(i,_)|i).collect()
 }

@@ -25,7 +25,7 @@ pub struct CaseSet{
 #[serde(deny_unknown_fields)]
 pub struct Request{pub scenario:floating::Scenario,pub qualification:CaseSet}
 #[derive(Debug,Serialize)]
-pub struct SelectedTarget{pub kind:TargetKind,pub id:String,pub evidence:String,pub faces:Vec<FaceKey>}
+pub struct SelectedTarget{pub kind:TargetKind,pub id:String,pub evidence:String,pub faces:Vec<FaceKey>,pub acceptance:be::Acceptance,pub influence_factor_indices:Vec<usize>}
 #[derive(Debug,Serialize)]
 pub struct Search{
     pub visited_nodes:usize,pub retained_boxes:usize,pub discarded_infeasible_boxes:usize,pub boundary_excluded_boxes:usize,
@@ -97,6 +97,7 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
     let mut profile_bounds=Vec::new();let mut sufficient_probes=c.probes.to_vec();let mut sufficient_empty=false;let mut profile_contracted=false;
     for t in &r.targets{
         if t.id.trim().is_empty()||t.evidence.trim().is_empty()||!seen.insert((t.kind,t.id.as_str())){return Err("duplicate or undocumented fixed-case target".into())}
+        let prior=[a.probes.len(),a.axes.len(),a.slabs.len(),a.groups.len(),a.gauges.len()];
         let faces=match t.kind{
             TargetKind::Dimension=>{
                 let i=s.measurements.iter().position(|v|v.id==t.id).ok_or("unknown dimension target")?;
@@ -143,7 +144,9 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
                 vec![f.face.clone()]
             }
         };
-        selected.push(SelectedTarget{kind:t.kind,id:t.id.clone(),evidence:t.evidence.clone(),faces});
+        let scope=be::Acceptance{probes:a.probes[prior[0]..].to_vec(),axes:a.axes[prior[1]..].to_vec(),slabs:a.slabs[prior[2]..].to_vec(),
+            groups:a.groups[prior[3]..].to_vec(),gauges:a.gauges[prior[4]..].to_vec()};
+        selected.push(SelectedTarget{kind:t.kind,id:t.id.clone(),evidence:t.evidence.clone(),faces,acceptance:scope,influence_factor_indices:Vec::new()});
     }
     unique(&mut a.probes);unique(&mut a.axes);unique(&mut a.slabs);unique(&mut a.groups);unique(&mut a.gauges);
     let pairs=c.slabs.iter().map(|q|q.differences.len()).sum::<usize>();
@@ -191,6 +194,9 @@ pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{
     }
     let n=cases.len() as f64;
     let influence=crate::floating_influence::build(c,&a);
+    for t in &mut selected{
+        t.influence_factor_indices=crate::floating_influence::selected_factor_indices(c,&t.acceptance,&influence);
+    }
     Ok(Report{reviewer:r.reviewer.clone(),source:r.source.clone(),basis:"Existence of a common configuration for explicitly selected constraints and fixed manufacturing offsets in the reviewed numerical first-order model. Adjustable body, datum, pattern and gauge columns remain shared within each case. A witness is not a physical seated pose; no universal quantifier over unlisted manufacturing states. ProfileNodes selects sampled nodes only. ProfileField requires confirmed interpolation; inward-contracted node limits give sufficient modeled whole-field feasibility, and original node limits give necessary infeasibility evidence. A gap between these searches is unknown. Nominal geometry error is reported separately, not certified or absorbed into the model. Outside-domain and unresolved cases widen finite existence bounds; no probability or standard compliance.",
         reference_origin_mm:c.system.reference_origin_mm,reference_length_mm:c.system.reference_length_mm,variable_order:ids,selected_targets:selected,acceptance:a,profile_bounds,influence,cases,
         witnessed,infeasible_in_model:infeasible,unresolved,outside_domain:outside,finite_existence_bounds:[witnessed as f64/n,(witnessed+unresolved+outside) as f64/n]})

@@ -47,6 +47,7 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
     ui.collapsing("Selected target scope",|ui|{
         for t in q["selected_targets"].as_array().into_iter().flatten(){
             ui.label(format!("{} · {} · evidence: {}",text(&t["kind"]),text(&t["id"]),text(&t["evidence"])));
+            if !t["influence_factor_indices"].is_null(){ui.label(format!("Compiled influence factors {}",text(&t["influence_factor_indices"]))); }
             ui.horizontal_wrapped(|ui|{
                 for f in t["faces"].as_array().into_iter().flatten(){
                     if let Ok(k)=serde_json::from_value::<FaceKey>(f.clone()){
@@ -68,6 +69,7 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.label(format!("Shared-support pair candidates: {} (up to 64 shown)",text(&g["total_pair_candidates"])));
             for v in g["variables"].as_array().into_iter().flatten(){
                 ui.collapsing(format!("{} ({})",text(&v["variable_id"]),text(&v["unit"])),|ui|{
+                    ui.label(format!("Reviewed domain {} to {} {} · fixed {}",text(&v["lower"]),text(&v["upper"]),text(&v["unit"]),text(&v["fixed_in_reviewed_domain"])));
                     ui.label(format!("Direct selected {} · potential indirect {} · adjustable columns {}",text(&v["direct_selected_factors"]),text(&v["potential_indirect_selected_factors"]),text(&v["reachable_adjustable_columns"])));
                     for l in v["direct_links"].as_array().into_iter().flatten(){
                         if let Some(f)=l["factor_index"].as_u64().and_then(|i|g["factors"].as_array().and_then(|a|a.get(i as usize))){
