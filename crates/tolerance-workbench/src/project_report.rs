@@ -47,7 +47,22 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if r.job==Job::ParametricReviewPacket{
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions){
+        let q=if r.job==Job::FloatingCaseProcessOptions{&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+        metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
+        out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
+        for t in q["cases"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["id"]),first(t,&["status"]),first(&t["selected_search"],&["visited_nodes"]),first(&t["base_search"],&["status"]));
+        }
+        if r.job==Job::FloatingCaseProcessOptions{
+            metrics(out,v,&["baseline_route_id","preferred_route_id","cost_unit","requires_engineering_confirmation"]);
+            out.push_str("\n| Route | Numerical existence bounds | Unknown fraction | Cost per started unit | Meets policy |\n|---|---|---|---|---|\n");
+            for t in v["routes"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["finite_existence_bounds"]),first(t,&["unknown_fraction"]),first(t,&["total_cost_per_started_unit"]),first(t,&["meets_finite_policy"]));
+            }
+        }
+        out.push_str("\nNumerical first-order witnesses only; no physical seated pose, yield or whole-profile certification.\n");
+    }else if r.job==Job::ParametricReviewPacket{
         metrics(out,v,&["model_id","training_data_id","total_ranked_rows","omitted_review_rows","excluded_not_functional"]);
     }else if r.job==Job::ParametricReviewRound{
         metrics(out,v,&["model_id","training_data_id","reviewed_confirmations","reviewed_corrections","reviewed_abstention_resolutions","deferred"]);

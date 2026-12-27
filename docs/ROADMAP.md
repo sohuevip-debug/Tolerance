@@ -753,3 +753,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Floating fixed-state route comparison (development only)
 - `--floating-case-process-options trim.json cylinders.json request.json`: reuse route partition/cost rules and one compiled conditional floating case analysis; compare explicit disjoint case sets by numerical common-configuration existence bounds, uncertainty and externally supplied cost. Distinguish modeled cost per witnessed record from physical accepted-unit cost; report Pareto options and reviewed finite-policy candidate only. No fabrication yield, route causality or compile/tests.
+
+### Conditional floating workbench (development only)
+- Add two jobs (65 total), selected scope and native nominal face highlights, per-case search/pruning and base diagnosis, decoded first-order body/datum/common-pattern motion vectors, route cost and existence-bound report. Never feed the numerical linear witness to rigid pose preview or native interference. No compile/tests.
