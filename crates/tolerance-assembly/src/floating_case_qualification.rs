@@ -9,10 +9,10 @@ use crate::{floating_envelope as floating,cylinder_field,profile_field,mobility}
 #[derive(Clone,Copy,Debug,Deserialize,Serialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
 pub enum TargetKind{Dimension,AxisZone,AxisGauge,PlanarSlab,CompositePattern,MultiPinGauge,CylindricalField,ProfileNodes,ProfileField}
-#[derive(Debug,Deserialize,Serialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target{pub kind:TargetKind,pub id:String,pub evidence:String}
-#[derive(Debug,Deserialize,Serialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case{pub id:String,pub values:Vec<f64>}
 #[derive(Debug,Deserialize)]

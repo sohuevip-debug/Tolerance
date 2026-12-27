@@ -759,3 +759,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Conservative modeled whole-profile acceptance (development only)
 - Add explicit ProfileField selection and opt-in interpolation evidence. Contract signed profile node limits inward by the existing outward interpolation remainder; reuse common-vector interval search. If no sufficient witness, search original necessary node limits: only complete exclusion there proves model infeasibility. Empty contracted interval or node-only witness remains unknown. Preserve raw nominal geometry error separately, not a physical whole-surface certificate or arbitrary NURBS implementation. No compile/tests.
+
+### Fixed-state adjustable challenge sensitivity (development only)
+- `--floating-case-sensitivity trim.json cylinders.json request.json`: generate bounded explicit one-variable positive/negative challenge cases from one in-domain anchor; preserve variable unit, signed actual offset and evidence. Reuse common floating qualification (including selected profile field), compare witnessed/proven-infeasible/unknown transitions and existence-change bounds without treating nonunique adjustable poses as derivatives. No clipping, global sensitivity, probability or compile/tests.
