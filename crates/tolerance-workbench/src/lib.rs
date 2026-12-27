@@ -724,3 +724,5 @@ pub mod candidate_review;
 pub mod casebook;
 
 pub mod shared_review;
+
+pub mod joint_review;
