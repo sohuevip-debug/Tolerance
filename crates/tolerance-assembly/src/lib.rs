@@ -361,3 +361,5 @@ pub mod floating_joint_allocation_review;
 pub mod floating_adaptive_projection;
 
 pub mod floating_box_expansion;
+
+pub mod floating_joint_allocation_rebuild;
