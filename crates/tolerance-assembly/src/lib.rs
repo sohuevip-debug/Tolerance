@@ -323,3 +323,5 @@ pub mod datum_frame_transfer;
 pub mod parametric_joint_gdt;
 
 pub mod parametric_joint_gdt_policy;
+
+pub mod parametric_joint_pattern;

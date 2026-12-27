@@ -717,3 +717,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Datum evidence and local deformation boundary (development only)
 - Reject rigid occurrence datum mode if any of the defining faces has a local manufacturing binding. Require explicit observed locators or explicitly fixed nominal reference instead. Validate 3-2-1 policy bounds even when observations are unavailable; preserve datum mode, definition evidence and locator observation source in the report/workbench. No compile/tests.
+
+### Same-case composite pattern handoff (development only)
+- `--parametric-joint-pattern cylinders.json request.json`: bind reviewed existing axis-position checks to common lower-zone groups; reuse identical case offsets, datum frame, axis segments and material size evidence. Require aligned internal exact finite cylinder bands, one bounded common planar pose within each group, preserve numerical fail estimates and unknown cases. Independent group poses are not a physical simultaneous fixture. Reuse existing pattern solver; no compile/tests.
