@@ -1,7 +1,7 @@
 //! Review handoff for the existing ideal-mate mixed axial/radial solver.
 //! No mobility, geometry or manufacturing solver is implemented here.
 use crate::{Job,Project,Report,Stamp,casebook,read_json,stamp,report_hash,write_json,MAX_JSON};
-use serde::Serialize;
+use serde::{Serialize,Deserialize};
 use serde_json::{json,Value};
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},fs};
 use tolerance_assembly::{approval::Approval,proposal::Target,mobility::MobilityScenario,radial_draft};
@@ -189,4 +189,76 @@ pub fn attach_joint(project:&Project,d:&JointDraft,confirmed:bool,dir:&Path)->Re
     })();
     if result.is_err(){for name in ["joint-scenario.json","joint-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
     result
+}
+
+/// External complete joint records. The caller must state units, variable
+/// order, provenance and whether the records are measured or simulated.
+#[derive(Clone,Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservationPacket{
+    pub document_key:String,pub variable_ids:Vec<String>,pub variable_units:Vec<String>,
+    pub source_kind:String,pub source:String,pub records:Vec<Vec<f64>>,
+}
+#[derive(Clone,Debug)]
+pub struct ProcessDraft{
+    pub report:Snapshot,pub external:Stamp,pub source_kind:String,pub source:String,
+    pub variable_ids:Vec<String>,pub variable_units:Vec<String>,pub record_count:usize,
+    pub scenario:Value,
+}
+/// No training, distribution fitting, independent sampling or DFM estimates.
+/// Only externally supplied complete records are translated into the existing
+/// mixed::Process::Empirical schema, retaining the original stamped request.
+pub fn process_draft(project:&Project,packet_path:&Path)->Result<ProcessDraft,String>{
+    let r=latest(project,Job::JointFit)?;
+    let input=r.inputs.get(3).ok_or("missing reviewed joint request")?;
+    let mut scenario:Value=read_json(&input.path,MAX_JSON)?;
+    let reviewed:tolerance_assembly::joint_fit::Scenario=serde_json::from_value(scenario.clone()).map_err(|e|e.to_string())?;
+    if stamp(&input.path)?!=*input{return Err("joint request changed".into())}
+    let variable_ids=reviewed.inputs.iter().map(|x|x.variable.id.clone()).collect::<Vec<_>>();
+    let variable_units=reviewed.inputs.iter().map(|x|x.variable.unit.clone()).collect::<Vec<_>>();
+    if r.payload["projected_sdt"]["variable_ids"]!=json!(variable_ids)||r.payload["projected_sdt"]["variable_units"]!=json!(variable_units){
+        return Err("joint solver variable order differs from source request".into())
+    }
+    let external=stamp(packet_path)?;let packet:ObservationPacket=read_json(&external.path,MAX_JSON)?;
+    let n=variable_ids.len();let constraints=r.payload["constraints"].as_array().ok_or("missing joint constraints")?.len();
+    if packet.document_key!=r.document_key||packet.variable_ids!=variable_ids||packet.variable_units!=variable_units||
+        !matches!(packet.source_kind.as_str(),"measured"|"external_simulation")||packet.source.trim().is_empty()||
+        n==0||packet.records.is_empty()||packet.records.len()>100_000||
+        packet.records.len().saturating_mul(n).saturating_mul(n.max(constraints))>100_000_000||
+        packet.records.iter().any(|x|x.len()!=n||x.iter().any(|v|!v.is_finite())){
+        return Err("joint observation packet revision, order, units, source, complete-record or work-budget mismatch".into())
+    }
+    if stamp(&external.path)?!=external||!project.report_is_current(r)?{return Err("joint process source changed".into())}
+    let record_count=packet.records.len();
+    scenario["process"]=json!({"kind":"empirical","source":format!("{}: {}",packet.source_kind,packet.source),"samples":packet.records});
+    Ok(ProcessDraft{report:snapshot(r)?,external,source_kind:packet.source_kind,source:packet.source,
+        variable_ids,variable_units,record_count,scenario})
+}
+pub fn attach_process(project:&Project,d:&ProcessDraft,confirmed:bool,dir:&Path)->Result<Attachment,String>{
+    if !confirmed{return Err("explicit confirmation of external joint record scope required".into())}
+    let current=process_draft(project,&d.external.path)?;
+    if current.report!=d.report||current.external!=d.external||current.scenario!=d.scenario{return Err("process source changed; recreate intake".into())}
+    fs::create_dir(dir).map_err(|e|e.to_string())?;
+    let result=(||{
+        let root=fs::canonicalize(dir).map_err(|e|e.to_string())?;let path=root.join("joint-observed-scenario.json");
+        write_json(&path,&current.scenario)?;let scenario=stamp(&path)?;
+        write_json(&root.join("joint-observation-source.json"),&json!({"status":"external_joint_records_not_calculated",
+            "source_report":current.report,"external_observations":current.external,"source_kind":current.source_kind,
+            "source":current.source,"variable_ids":current.variable_ids,"variable_units":current.variable_units,
+            "record_count":current.record_count,"scenario":scenario}))?;
+        if stamp(&d.external.path)?!=d.external||snapshot(latest(project,Job::JointFit)?)?!=d.report||stamp(&path)?!=scenario{
+            return Err("joint observation source changed during export".into())
+        }
+        Ok(Attachment{paths:vec![path],directory:root})
+    })();
+    if result.is_err(){for name in ["joint-observed-scenario.json","joint-observation-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
+    result
+}
+/// Generate a blank external intake contract; never populate invented observations.
+pub fn observation_template(project:&Project)->Result<Value,String>{
+    let r=latest(project,Job::JointFit)?;
+    let ids=r.payload["projected_sdt"]["variable_ids"].as_array().ok_or("missing variable order")?;
+    let units=r.payload["projected_sdt"]["variable_units"].as_array().ok_or("missing variable units")?;
+    if ids.is_empty()||ids.len()!=units.len(){return Err("invalid variable order".into())}
+    Ok(json!({"document_key":r.document_key,"variable_ids":ids,"variable_units":units,"source_kind":"","source":"","records":[]}))
 }
