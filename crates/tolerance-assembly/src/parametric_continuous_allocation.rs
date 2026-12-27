@@ -28,6 +28,7 @@ pub struct Request{
 #[derive(Debug,Serialize)]
 pub struct Iteration{
     pub round:usize,pub step_fraction:f64,pub incumbent_before:usize,pub incumbent_after:usize,
+    pub coordinate_new_evaluations:usize,pub knot_new_evaluations:usize,pub paired_new_evaluations:usize,
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
@@ -35,7 +36,7 @@ pub struct Report{
     pub nominal:CaseReport,pub nominal_within_all_limits:bool,
     pub evaluations:Vec<discrete::Alternative>,pub iterations:Vec<Iteration>,
     pub baseline_index:usize,pub final_incumbent_index:usize,pub recommended_index:Option<usize>,
-    pub cost_change_from_baseline:Option<f64>,pub termination:&'static str,
+    pub cost_change_from_baseline:Option<f64>,pub pareto_indices:Vec<usize>,pub termination:&'static str,
 }
 fn fraction(x:f64)->bool{x.is_finite()&&(0.0..=1.0).contains(&x)}
 fn choice(c:&Curve,v:&tolerance_core::sdt::Variable,x:f64)->Result<discrete::Choice,String>{
@@ -139,28 +140,76 @@ pub fn optimize(exchange:&Exchange,r:&Request)->Result<Report,String>{
         if search.evaluations.len()>=p.max_combinations{termination="evaluation_budget";break}
         if step<r.minimum_step_fraction{termination="step_below_minimum";break}
         let before=incumbent;let center=search.scales(before);let mut best=before;let mut exhausted=false;
-        'poll:for i in 0..n{
+        let mut coordinate_new=0;let mut knot_new=0;let mut paired_new=0;
+        // Rotate variable order so the same prefix does not always receive
+        // the remaining unique-evaluation budget.
+        'poll:for k in 0..n{
+            let i=(k+round)%n;
             let [lo,hi]=bounds[i];if hi==lo{continue}
             for direction in [-1.0,1.0]{
                 let mut x=center.clone();x[i]=(x[i]+direction*step*(hi-lo)).clamp(lo,hi);
                 if x[i]==center[i]{continue}
+                let count=search.evaluations.len();
                 match search.probe(&x)?{
-                    Some(j)=>{if search.better(j,best){best=j}}
+                    Some(j)=>{if search.better(j,best){best=j};coordinate_new+=search.evaluations.len()-count;}
                     None=>{exhausted=true;break 'poll}
                 }
             }
         }
+        // The cost function changes slope at reviewed knots. If the regular
+        // poll stalls, try adjacent knots, not extrapolated costs.
+        if !exhausted&&best==before{
+            'knots:for k in 0..n{
+                let i=(k+round)%n;let knots=&r.curves[i].knots;
+                let left=knots.iter().rev().find(|q|q.offset_scale<center[i]);
+                let right=knots.iter().find(|q|q.offset_scale>center[i]);
+                for q in [left,right].into_iter().flatten(){
+                    let mut x=center.clone();x[i]=q.offset_scale;
+                    let count=search.evaluations.len();
+                    match search.probe(&x)?{
+                        Some(j)=>{if search.better(j,best){best=j};knot_new+=search.evaluations.len()-count;}
+                        None=>{exhausted=true;break 'knots}
+                    }
+                }
+            }
+        }
+        // At a coordinate-wise stall, allow paired scale changes. A shared
+        // functional dimension can make two changes useful together even
+        // when neither improves the sample policy on its own.
+        if !exhausted&&best==before&&n>1{
+            let stride=1+round%(n-1);
+            let mut pairs=std::collections::BTreeSet::new();
+            'pairs:for k in 0..n{
+                let i=(k+round)%n;let j=(i+stride)%n;
+                if !pairs.insert((i.min(j),i.max(j))){continue}
+                let [li,hi]=bounds[i];let [lj,hj]=bounds[j];
+                if li==hi||lj==hj{continue}
+                for (di,dj) in [(-1.0,1.0),(1.0,-1.0),(-1.0,-1.0),(1.0,1.0)]{
+                    let mut x=center.clone();
+                    x[i]=(x[i]+di*step*(hi-li)).clamp(li,hi);
+                    x[j]=(x[j]+dj*step*(hj-lj)).clamp(lj,hj);
+                    if x[i]==center[i]||x[j]==center[j]{continue}
+                    let count=search.evaluations.len();
+                    match search.probe(&x)?{
+                        Some(q)=>{if search.better(q,best){best=q};paired_new+=search.evaluations.len()-count;}
+                        None=>{exhausted=true;break 'pairs}
+                    }
+                }
+            }
+        }
         incumbent=best;
-        iterations.push(Iteration{round,step_fraction:step,incumbent_before:before,incumbent_after:incumbent});
+        iterations.push(Iteration{round,step_fraction:step,incumbent_before:before,incumbent_after:incumbent,
+            coordinate_new_evaluations:coordinate_new,knot_new_evaluations:knot_new,paired_new_evaluations:paired_new});
         if exhausted||search.evaluations.len()>=p.max_combinations{termination="evaluation_budget";break}
         if before==incumbent{step*=0.5}
     }
     let evaluations=search.evaluations;
     let recommended=evaluations.iter().filter(|a|a.meets_sample_policy)
         .min_by(|a,b|order(a,b,p).then(a.index.cmp(&b.index))).map(|a|a.index);
+    let pareto_indices=evaluations.iter().filter(|a|!evaluations.iter().any(|b|discrete::dominates(b,a))).map(|a|a.index).collect();
     let delta=recommended.map(|i|evaluations[i].total_cost_per_unit-evaluations[baseline].total_cost_per_unit);
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local derivative-free coordinate polling over reviewed continuous positive process-offset scales, piecewise-linear supplied cost curves, common joint records and fixed reviewed manufacturing domain. Unknown outcomes are not passes; no exhaustive or global optimum, no certified capability or production yield.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local derivative-free rotating coordinate, adjacent cost-knot and paired-scale polling over reviewed continuous positive process-offset scales, piecewise-linear supplied cost curves, common joint records and fixed reviewed manufacturing domain. Unknown outcomes are not passes; no exhaustive or global optimum, no certified capability or production yield.",
         cost_unit:p.cost_unit.clone(),process:meta,nominal,nominal_within_all_limits:nominal_ok,evaluations,iterations,
         baseline_index:baseline,final_incumbent_index:incumbent,recommended_index:recommended,
-        cost_change_from_baseline:delta,termination})
+        cost_change_from_baseline:delta,pareto_indices,termination})
 }
