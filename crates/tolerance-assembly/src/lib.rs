@@ -339,3 +339,5 @@ pub mod floating_case_qualification;
 pub mod floating_case_process_options;
 
 pub mod floating_case_sensitivity;
+
+pub mod floating_datum_diagnostics;

@@ -65,6 +65,7 @@ pub struct Report{
     pub cases:Vec<CaseResult>,pub witnessed:usize,pub infeasible_in_model:usize,pub unresolved:usize,pub outside_domain:usize,
     pub finite_existence_bounds:[f64;2],
 }
+#[derive(Clone,Copy)]
 pub(crate) struct Context<'a>{
     pub scenario:&'a floating::Scenario,pub system:&'a mobility::ConstraintSystem,
     pub domain:&'a [be::Interval],pub rows:&'a [be::Constraint],pub probes:&'a [be::Probe],pub zones:&'a [be::AxisZone],

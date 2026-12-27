@@ -762,3 +762,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Fixed-state adjustable challenge sensitivity (development only)
 - `--floating-case-sensitivity trim.json cylinders.json request.json`: generate bounded explicit one-variable positive/negative challenge cases from one in-domain anchor; preserve variable unit, signed actual offset and evidence. Reuse common floating qualification (including selected profile field), compare witnessed/proven-infeasible/unknown transitions and existence-change bounds without treating nonunique adjustable poses as derivatives. No clipping, global sensitivity, probability or compile/tests.
+
+### Explicit datum stage constraint conflict diagnosis (development only)
+- `--floating-datum-diagnostics trim.json cylinders.json request.json`: re-use the compiled floating model and fixed-case acceptance, counterfactually omit only the selected stage locator rows / required ideal boundary. Preserve all other bands, target scope, fixed vectors and column bounds. Compare to original case, report potential-rank evidence and recovered numerical witness or contradictory monotonicity requiring review. Never change original model, assume ordered seating or approve a physical datum release. No compile/tests.
