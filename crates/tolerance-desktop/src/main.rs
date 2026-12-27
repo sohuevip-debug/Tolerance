@@ -29,7 +29,7 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),JointPolicy(shared_review::PolicyDraft),JointPolicyAttachment(joint_review::Attachment),JointProcess(joint_review::ProcessDraft),GdtHandoff(wb::gdt_handoff::Completed),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),JointPolicy(shared_review::PolicyDraft),JointPolicyAttachment(joint_review::Attachment),JointProcess(joint_review::ProcessDraft),GdtHandoff(wb::gdt_handoff::Completed),GdtMatrix(wb::gdt_matrix::Review),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
@@ -37,13 +37,13 @@ struct Workbench{
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
-    report_section:usize,network_state:network::State,
+    report_section:usize,network_state:network::State,gdt_matrix:Option<wb::gdt_matrix::Review>,matrix_frontier_only:bool,
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
     job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,case_summary:None,show_case_summary:false,shared_selected:BTreeSet::new(),shared_draft:None,shared_reviewer:String::new(),shared_source:String::new(),shared_confirmed:false,shared_policy:None,policy_confirmed:false,joint_selected:BTreeSet::new(),joint_rotation:String::new(),spatial_draft:None,spatial_confirmed:false,joint_draft:None,joint_confirmed:false,policy_route:Job::OptimizeShared,joint_process:None,process_confirmed:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
-    report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
+    report_section:0,network_state:network::State::default(),gdt_matrix:None,matrix_frontier_only:false,show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
 fn field(ui:&mut egui::Ui,label:&str,path:&mut PathBuf,json:bool)->bool{
     ui.label(label);
@@ -76,7 +76,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
 }
 impl Workbench{
     fn clear_geometry(&mut self){self.joint_selected.clear();self.shared_selected.clear();self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.casebook.active=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
-    fn invalidate_report(&mut self){self.joint_process=None;self.process_confirmed=false;self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;self.shared_policy=None;self.policy_confirmed=false;self.shared_draft=None;self.shared_confirmed=false;self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn invalidate_report(&mut self){self.gdt_matrix=None;self.joint_process=None;self.process_confirmed=false;self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;self.shared_policy=None;self.policy_confirmed=false;self.shared_draft=None;self.shared_confirmed=false;self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
@@ -93,7 +93,7 @@ impl Workbench{
         thread::spawn(move||{let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_|Err("background operation panicked".into()));let _=tx.send(result);ctx.request_repaint();});
         self.worker=Some(rx);self.status="Working in background…".into();
     }
-    fn load(&mut self,ctx:&egui::Context){
+    fn load(&mut self,ctx:&egui::Context){self.gdt_matrix=None;
         self.joint_process=None;self.process_confirmed=false;
         self.joint_selected.clear();self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;
         self.shared_policy=None;self.policy_confirmed=false;
@@ -180,6 +180,10 @@ impl Workbench{
                 self.case_summary=Some(v);self.show_case_summary=true;self.show_report=true;self.show_native=false;self.page=Page::Report;
                 self.status="Reviewed case summary refreshed; counts are independent, not joint yield.".into();
             }
+            Ok(Finished::GdtMatrix(v))=>{
+                self.status=format!("Matrix archive content matched: {}. Review only.",v.path.display());
+                self.gdt_matrix=Some(v);self.matrix_frontier_only=false;self.page=Page::Report;self.show_report=true;self.show_native=false;self.show_case_summary=false;
+            }
             Ok(Finished::GdtHandoff(c))=>{
                 self.project.casebook.active=None;
                 self.project.jobs.insert(c.job,vec![c.request_path]);
@@ -220,7 +224,7 @@ impl Workbench{
         self.status=notice.unwrap_or_else(||format!("Opened reviewed target {}",c.label));
         if let Some(r)=report{self.project.record_report(r);self.finish_report();}
     }
-    fn finish_report(&mut self){
+    fn finish_report(&mut self){self.gdt_matrix=None;
         self.joint_process=None;self.process_confirmed=false;
         self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;
         self.shared_policy=None;self.policy_confirmed=false;
@@ -393,6 +397,69 @@ impl Workbench{
     fn prepare_joint_policy(&mut self,ui:&mut egui::Ui){
         let p=self.project.clone();let ctx=ui.ctx().clone();self.shared_policy=None;self.policy_confirmed=false;
         self.start(&ctx,move||joint_review::prepare_policy(&p).map(Finished::JointPolicy));
+    }
+    fn gdt_matrix_controls(&mut self,ui:&mut egui::Ui){
+        use wb::gdt_matrix as matrix;
+        let available=matrix::available(&self.project);
+        let mut export=false;let mut run=false;let mut open=false;
+        ui.collapsing("Specification and route comparison",|ui|{
+            ui.small("Individual zones only. Compare the same route observations under reviewed base-zone limits. Original costs and records remain fixed.");
+            if available{
+                if ui.button("Export matrix candidate selection").clicked(){export=true;}
+                if ui.button("Calculate reviewed candidate matrix").clicked(){run=true;}
+                ui.small("Select 1–8 evaluated candidates in the exported JSON. The original specification is included automatically.");
+            }
+            if ui.button("Open archived matrix").clicked(){open=true;}
+        });
+        if export{
+            if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("gdt-matrix-selection.json").save_file(){
+                let p=self.project.clone();let ctx=ui.ctx().clone();
+                self.start(&ctx,move||{wb::write_json(&path,&matrix::selection(&p)?)?;Ok(Finished::CaseExport(path))});
+            }
+        }else if run{
+            if let Some(path)=pick_json(){
+                if let Some(parent)=rfd::FileDialog::new().set_title("Select matrix archive parent directory").pick_folder(){
+                    let p=self.project.clone();let ctx=ui.ctx().clone();self.gdt_matrix=None;
+                    self.start(&ctx,move||{let output=matrix::calculate(&p,&path,&parent)?;matrix::review(&p,&output).map(Finished::GdtMatrix)});
+                }
+            }
+        }else if open{
+            if let Some(path)=pick_json(){let p=self.project.clone();let ctx=ui.ctx().clone();self.gdt_matrix=None;
+                self.start(&ctx,move||matrix::review(&p,&path).map(Finished::GdtMatrix));}
+        }
+    }
+    fn gdt_matrix_view(&mut self,ui:&mut egui::Ui){
+        let Some(v)=&self.gdt_matrix else{return};
+        let mut close=false;
+        ui.horizontal(|ui|{ui.heading("Specification × route evidence");if ui.small_button("Close").clicked(){close=true;}});
+        ui.small(format!("Archived revision: {}",v.document_key));
+        if !v.archive_matches_active_geometry{ui.colored_label(Color32::YELLOW,"Archive geometry does not match the active loaded model. Historical review only.");}
+        ui.small("Content checks matched when opened; not a signature or engineering approval. Pooled specification screening is separate from route eligibility.");
+        ui.checkbox(&mut self.matrix_frontier_only,"Show eligible Pareto frontier only");
+        let unit=v.summary["cost_unit"].as_str().unwrap_or("");
+        let metric=|x:&Value|x.as_f64().map(|n|format!("{n:.5}")).unwrap_or_else(||"—".into());
+        if let Some(rows)=v.summary["rows"].as_array(){
+            ui.label(format!("{} specification/route combinations",rows.len()));
+            egui::ScrollArea::horizontal().show(ui,|ui|{
+                egui::Grid::new("gdt_matrix_grid").striped(true).show(ui,|ui|{
+                    for title in ["Specification","Route","Pass lower / upper","Unresolved","Objective","Spec change","Status"]{ui.strong(title);}ui.end_row();
+                    for r in rows{
+                        let frontier=r["nondominated_among_eligible"].as_bool()==Some(true);
+                        if self.matrix_frontier_only&&!frontier{continue}
+                        ui.label(r["specification_id"].as_str().unwrap_or(""));ui.label(r["route_id"].as_str().unwrap_or(""));
+                        ui.label(format!("{} / {}",metric(&r["pass_fraction_bounds"][0]),metric(&r["pass_fraction_bounds"][1])));
+                        ui.label(metric(&r["unknown_fraction"]));ui.label(format!("{} {}",metric(&r["objective_value"]),unit));
+                        ui.label(metric(&r["weighted_absolute_change"]));
+                        if frontier{ui.colored_label(Color32::GREEN,"Eligible frontier");}
+                        else if r["eligible_for_frontier"].as_bool()==Some(true){ui.label("Eligible");}
+                        else{ui.colored_label(Color32::YELLOW,"Not eligible");}ui.end_row();
+                    }
+                });
+            });
+        }
+        ui.small("Finite recorded cases only. Specification preference weights are not monetary costs. No production yield or approval.");
+        if close{self.gdt_matrix=None;}
+        ui.separator();
     }
     fn gdt_handoff_controls(&mut self,ui:&mut egui::Ui){
         use wb::gdt_handoff::{self,Stage};
@@ -887,7 +954,7 @@ impl Workbench{
                 if self.project.report.as_ref().is_some_and(|r|matches!(r.job,Job::AutoModel|Job::DraftAxial|Job::DraftRadial))&&ui.button("Review candidate targets").clicked(){self.page=Page::Target;self.show_report=false;self.show_native=false;}
                 if self.report_current&&self.project.report.as_ref().is_some_and(|r|r.job==Job::Shared)&&ui.button("Prepare shared allocation policy").clicked(){self.prepare_shared_policy(ui);}
                 if self.report_current&&self.project.report.as_ref().is_some_and(|r|r.job==Job::JointFit)&&ui.button("Prepare joint allocation policy").clicked(){self.prepare_joint_policy(ui);}
-                self.joint_process_controls(ui);self.gdt_handoff_controls(ui);
+                self.joint_process_controls(ui);self.gdt_handoff_controls(ui);self.gdt_matrix_controls(ui);
                 self.case_controls(ui);
                 if !self.project.casebook.cases.is_empty()&&ui.button("Independent target summary").clicked(){self.refresh_case_summary(ui);}
                 self.route_evidence(ui);
@@ -934,6 +1001,7 @@ impl Workbench{
         if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
     }
     fn report_ui(&mut self,ui:&mut egui::Ui){
+        self.gdt_matrix_view(ui);
         if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
         if ui.button("Export multi-stage engineering summary").clicked(){
             if let Some(path)=rfd::FileDialog::new().add_filter("Markdown",&["md"]).set_file_name("engineering-summary.md").save_file(){

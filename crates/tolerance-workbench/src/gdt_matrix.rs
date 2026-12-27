@@ -200,3 +200,84 @@ pub fn calculate(project:&Project,selection_path:&Path,parent:&Path)->Result<Pat
         "basis":"Fixed supplied observed records and original route costs; only individual base-zone limits change. Frontier minimizes original route objective and weighted absolute specification change, maximizes conservative joint/target finite pass bounds and minimizes unresolved fraction. Only within-bound route-qualified rows participate; pooled specification status is separately reported, not a route threshold. Paired outcomes are within same route only. Specification change cost is a preference weight, not a monetary cost; no manufacturing improvement, causal effect, population yield or engineering release."}))?;
     Ok(out)
 }
+
+#[derive(Debug)]
+pub struct Review{pub path:PathBuf,pub document_key:String,pub archive_matches_active_geometry:bool,pub summary:Value}
+fn verified_file(dir:&Path,name:&str,expected:&Value)->Result<Stamp,String>{
+    let saved:Stamp=serde_json::from_value(expected.clone()).map_err(|e|e.to_string())?;
+    let actual=stamp(&dir.join(name))?;
+    if actual.sha256!=saved.sha256||actual.bytes!=saved.bytes{return Err(format!("matrix archive digest mismatch: {name}"))}
+    Ok(actual)
+}
+fn stable_read<T:serde::de::DeserializeOwned>(file:&Stamp)->Result<T,String>{
+    let v=read_json(&file.path,MAX_JSON)?;
+    if stamp(&file.path)?!=*file{return Err("matrix archive changed while reading".into())}
+    Ok(v)
+}
+fn read_source(dir:&Path,label:&str,manifest:&Value,job:Job)->Result<(Report,Value),String>{
+    let rp=verified_file(dir,&format!("{label}-report.json"),&manifest["archived_report"])?;
+    let rq=verified_file(dir,&format!("{label}-request.json"),&manifest["archived_request"])?;
+    let report:Report=stable_read(&rp)?;let request:Value=stable_read(&rq)?;
+    let original:Stamp=serde_json::from_value(manifest["original_request"].clone()).map_err(|e|e.to_string())?;
+    if report.job!=job||manifest["report_sha256"].as_str()!=Some(report_hash(&report)?.as_str())||
+        report.inputs.get(3)!=Some(&original)||rq.sha256!=original.sha256||rq.bytes!=original.bytes{
+        return Err("archived matrix source report/request identity mismatch".into())
+    }
+    Ok((report,request))
+}
+/// Offline archive review: rebuild the decision rows from stored CLI results
+/// and check content hashes. No numerical solving, no signatures, no approval.
+pub fn review(project:&Project,path:&Path)->Result<Review,String>{
+    let file=stamp(path)?;let summary:Value=stable_read(&file)?;
+    if summary["schema_version"].as_u64()!=Some(1)||summary["engineering_approval"].as_bool()!=Some(false){
+        return Err("unsupported or invalid matrix archive".into())
+    }
+    let dir=file.path.parent().ok_or("missing matrix archive parent")?;
+    let (route,route_request)=read_source(dir,"baseline-route",&summary["route_source"],Job::ParametricGdtProcessOptions)?;
+    let (spec,spec_request)=read_source(dir,"specification",&summary["specification_source"],Job::ParametricGdtSpecOptions)?;
+    let typed:routes::Request=serde_json::from_value(route_request.clone()).map_err(|e|e.to_string())?;
+    if !matches!(typed.analysis,routes::Analysis::Individual{..})||route_request["analysis"]["request"]!=spec_request["analysis"]||
+        route.document_key!=spec.document_key||route.executable!=spec.executable||route.inputs.get(..3)!=spec.inputs.get(..3)||
+        summary["document_key"].as_str()!=Some(route.document_key.as_str()){
+        return Err("matrix archive source models do not match".into())
+    }
+    let definitions:specs::Request=serde_json::from_value(spec_request.clone()).map_err(|e|e.to_string())?;
+    let sources=Sources{route:&route,spec:&spec,route_request,spec_request,definitions};
+    let selected:Selection=read_json(&dir.join("selection.json"),MAX_JSON)?;
+    if selected.schema_version!=1||selected.document_key!=route.document_key||selected.route_report_sha256!=report_hash(&route)?||
+        selected.specification_report_sha256!=report_hash(&spec)?||!(1..=MAX_CANDIDATES).contains(&selected.candidate_ids.len())||
+        selected.candidate_ids.iter().collect::<BTreeSet<_>>().len()!=selected.candidate_ids.len(){
+        return Err("invalid archived matrix selection".into())
+    }
+    let options:SpecReport=serde_json::from_value(spec.payload.clone()).map_err(|e|e.to_string())?;
+    let baseline:RouteReport=serde_json::from_value(route.payload.clone()).map_err(|e|e.to_string())?;
+    let evidence=summary["candidate_evidence"].as_array().ok_or("missing candidate evidence")?;
+    if evidence.len()!=selected.candidate_ids.len(){return Err("matrix candidate archive inventory mismatch".into())}
+    let mut result=rows(&baseline,&baseline,&options.baseline)?;
+    for (i,(e,id)) in evidence.iter().zip(&selected.candidate_ids).enumerate(){
+        if e["specification_id"].as_str()!=Some(id.as_str()){return Err("matrix candidate archive order mismatch".into())}
+        let rq=verified_file(dir,&format!("candidate-{i:02}-request.json"),&e["request"])?;
+        let rp=verified_file(dir,&format!("candidate-{i:02}-report.json"),&e["report"])?;
+        let request:Value=stable_read(&rq)?;let report:Report=stable_read(&rp)?;
+        let old:Stamp=serde_json::from_value(e["request"].clone()).map_err(|e|e.to_string())?;
+        if request!=candidate_request(&sources,id)?||report.job!=Job::ParametricGdtProcessOptions||
+            report.document_key!=route.document_key||report.inputs.get(..3)!=route.inputs.get(..3)||report.executable!=route.executable||
+            report.inputs.get(3)!=Some(&old)||e["report_sha256"].as_str()!=Some(report_hash(&report)?.as_str()){
+            return Err("matrix candidate archive does not match fixed model and original calculation".into())
+        }
+        let q=options.options.iter().find(|q|&q.id==id).ok_or("archived specification candidate missing")?;
+        let v:RouteReport=serde_json::from_value(report.payload).map_err(|e|e.to_string())?;
+        result.extend(rows(&baseline,&v,q)?);
+    }
+    let frontier:Vec<_>=result.iter().map(|r|r.eligible_for_frontier&&!result.iter().any(|other|other.eligible_for_frontier&&dominates(other,r))).collect();
+    for (r,on) in result.iter_mut().zip(frontier){r.nondominated_among_eligible=on;}
+    if summary["rows"]!=serde_json::to_value(result).map_err(|e|e.to_string())?||
+        summary["cost_unit"].as_str()!=Some(baseline.cost_unit.as_str())||summary["lot_size"].as_u64()!=Some(baseline.lot_size as u64)||
+        summary["objective"]!=baseline.objective||summary["baseline_route_id"].as_str()!=Some(baseline.baseline_route_id.as_str())||
+        stamp(path)?!=file{
+        return Err("matrix summary does not agree with archived calculation evidence".into())
+    }
+    let archive_matches_active_geometry=project.document_key.as_ref()==Some(&route.document_key)&&route.inputs.get(..3)==Some(project.geometry_stamps.as_slice())&&
+        project.geometry.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>().is_ok_and(|v|v==project.geometry_stamps);
+    Ok(Review{path:file.path,document_key:route.document_key,archive_matches_active_geometry,summary})
+}
