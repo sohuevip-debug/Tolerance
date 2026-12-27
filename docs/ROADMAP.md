@@ -681,3 +681,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Deterministic nonlinear observed-extreme search (development only)
 - `--parametric-extremes request.json` explores reviewed signed variable boxes using nominal, opposite corners, axis endpoints, deterministic low-discrepancy interior seeds and bounded rotating target-coordinate polls. Reuse exact existing finite contact/measurement solve; deduplicate samples and retain controlling cases, observed violations and unknown classifications. Observed extrema are not certified worst-case bounds, physical infeasibility or production yield. No compile/tests.
+
+### Multi-policy allocation trade-offs (development only)
+- `--parametric-tradeoffs request.json` evaluates one existing finite-catalog or continuous allocation run, then generates multidimensional non-dominated cost/joint pass/individual target pass/unknown frontier and explicit engineering epsilon-constraint selections. Report cheapest and highest conservative pass candidates, baseline and closest nonqualifying diagnostics. Continuous frontier covers only evaluated points under the original search policy; no invented costs, process data, or approved tolerance. No compile/tests.

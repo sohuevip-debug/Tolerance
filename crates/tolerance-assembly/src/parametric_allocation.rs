@@ -65,7 +65,7 @@ pub struct Report{
     pub pareto_indices:Vec<usize>,pub status:&'static str,
 }
 fn fraction(v:f64)->bool{v.is_finite()&&(0.0..=1.0).contains(&v)}
-fn dominates(a:&Alternative,b:&Alternative)->bool{
+pub(crate) fn dominates(a:&Alternative,b:&Alternative)->bool{
     let no_worse=a.total_cost_per_unit<=b.total_cost_per_unit&&a.joint_pass>=b.joint_pass&&
         a.unknown_fraction<=b.unknown_fraction&&a.targets.iter().zip(&b.targets).all(|(x,y)|x.resolved_pass>=y.resolved_pass);
     let strict=a.total_cost_per_unit<b.total_cost_per_unit||a.joint_pass>b.joint_pass||
