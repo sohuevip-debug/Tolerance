@@ -37,13 +37,13 @@ struct Workbench{
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
-    report_section:usize,network_state:network::State,gdt_matrix:Option<wb::gdt_matrix::Review>,matrix_frontier_only:bool,
+    report_section:usize,network_state:network::State,gdt_matrix:Option<wb::gdt_matrix::Review>,matrix_frontier_only:bool,matrix_row:usize,
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
     job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,case_summary:None,show_case_summary:false,shared_selected:BTreeSet::new(),shared_draft:None,shared_reviewer:String::new(),shared_source:String::new(),shared_confirmed:false,shared_policy:None,policy_confirmed:false,joint_selected:BTreeSet::new(),joint_rotation:String::new(),spatial_draft:None,spatial_confirmed:false,joint_draft:None,joint_confirmed:false,policy_route:Job::OptimizeShared,joint_process:None,process_confirmed:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
-    report_section:0,network_state:network::State::default(),gdt_matrix:None,matrix_frontier_only:false,show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
+    report_section:0,network_state:network::State::default(),gdt_matrix:None,matrix_frontier_only:false,matrix_row:0,show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
 fn field(ui:&mut egui::Ui,label:&str,path:&mut PathBuf,json:bool)->bool{
     ui.label(label);
@@ -182,7 +182,7 @@ impl Workbench{
             }
             Ok(Finished::GdtMatrix(v))=>{
                 self.status=format!("Matrix archive content matched: {}. Review only.",v.path.display());
-                self.gdt_matrix=Some(v);self.matrix_frontier_only=false;self.page=Page::Report;self.show_report=true;self.show_native=false;self.show_case_summary=false;
+                self.gdt_matrix=Some(v);self.matrix_frontier_only=false;self.matrix_row=0;self.page=Page::Report;self.show_report=true;self.show_native=false;self.show_case_summary=false;
             }
             Ok(Finished::GdtHandoff(c))=>{
                 self.project.casebook.active=None;
@@ -430,7 +430,7 @@ impl Workbench{
     }
     fn gdt_matrix_view(&mut self,ui:&mut egui::Ui){
         let Some(v)=&self.gdt_matrix else{return};
-        let mut close=false;
+        let mut close=false;let mut selected_face=None;
         ui.horizontal(|ui|{ui.heading("Specification × route evidence");if ui.small_button("Close").clicked(){close=true;}});
         ui.small(format!("Archived revision: {}",v.document_key));
         if !v.archive_matches_active_geometry{ui.colored_label(Color32::YELLOW,"Archive geometry does not match the active loaded model. Historical review only.");}
@@ -443,10 +443,11 @@ impl Workbench{
             egui::ScrollArea::horizontal().show(ui,|ui|{
                 egui::Grid::new("gdt_matrix_grid").striped(true).show(ui,|ui|{
                     for title in ["Specification","Route","Pass lower / upper","Unresolved","Objective","Spec change","Status"]{ui.strong(title);}ui.end_row();
-                    for r in rows{
+                    for (i,r) in rows.iter().enumerate(){
                         let frontier=r["nondominated_among_eligible"].as_bool()==Some(true);
                         if self.matrix_frontier_only&&!frontier{continue}
-                        ui.label(r["specification_id"].as_str().unwrap_or(""));ui.label(r["route_id"].as_str().unwrap_or(""));
+                        if ui.selectable_label(self.matrix_row==i,r["specification_id"].as_str().unwrap_or("")).clicked(){self.matrix_row=i;}
+                        ui.label(r["route_id"].as_str().unwrap_or(""));
                         ui.label(format!("{} / {}",metric(&r["pass_fraction_bounds"][0]),metric(&r["pass_fraction_bounds"][1])));
                         ui.label(metric(&r["unknown_fraction"]));ui.label(format!("{} {}",metric(&r["objective_value"]),unit));
                         ui.label(metric(&r["weighted_absolute_change"]));
@@ -457,7 +458,33 @@ impl Workbench{
                 });
             });
         }
+        if let Some(detail)=v.diagnostics.get(self.matrix_row){
+            ui.separator();
+            ui.strong(format!("{} / {}",detail["specification_id"].as_str().unwrap_or(""),detail["route_id"].as_str().unwrap_or("")));
+            if detail["nominal_dimensional_failure"].as_bool()==Some(true){ui.colored_label(Color32::YELLOW,"Nominal dimensional limits not met");}
+            if detail["objective_unavailable"].as_bool()==Some(true){ui.colored_label(Color32::YELLOW,"Conservative cost objective unavailable");}
+            if detail["within_reviewed_specification_bounds"].as_bool()==Some(false){ui.colored_label(Color32::YELLOW,"Outside reviewed specification bounds");}
+            ui.label(format!("Joint lower-bound shortfall: {} · unresolved fraction excess: {}",metric(&detail["joint_lower_bound_shortfall"]),metric(&detail["unknown_fraction_excess"])));
+            ui.small(format!("Pooled specification policy: {}",detail["pooled_specification_policy_status"].as_str().unwrap_or("")));
+            if let Some(targets)=detail["targets"].as_array(){
+                for t in targets{
+                    let short=t["lower_bound_shortfall"].as_f64();
+                    ui.collapsing(format!("{} · {} · lower {}",t["kind"].as_str().unwrap_or(""),t["id"].as_str().unwrap_or(""),metric(&t["pass_fraction_bounds"][0])),|ui|{
+                        ui.label(format!("Required lower: {} · shortfall: {}",metric(&t["required_pass_fraction"]),metric(&t["lower_bound_shortfall"])));
+                        if short.is_some_and(|x|x>0.0){ui.colored_label(Color32::YELLOW,"Target finite policy not met");}
+                        let mut faces=Vec::new();let mut budget=256;face_keys(&t["faces"],&mut faces,&mut budget);
+                        if v.archive_matches_active_geometry{
+                            for f in faces{
+                                let exists=self.geometry.as_ref().is_some_and(|g|g.scene.faces.iter().any(|p|p.key==f)||g.parametric_patches.iter().any(|p|p.key==f));
+                                if ui.add_enabled(exists,egui::Button::new(format!("Locate {} #{}",f.occurrence_key,f.topology_id))).clicked(){selected_face=Some(f);}
+                            }
+                        }
+                    });
+                }
+            }
+        }
         ui.small("Finite recorded cases only. Specification preference weights are not monetary costs. No production yield or approval.");
+        if let Some(f)=selected_face{self.selected=Some(f);self.show_report=false;self.show_native=false;self.show_pose=false;}
         if close{self.gdt_matrix=None;}
         ui.separator();
     }

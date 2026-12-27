@@ -40,3 +40,7 @@ weights are preference weights rather than monetary costs. These are finite
 observed records, not production yield, causal process improvements, released
 PMI or approved process plans. Evidence content checks are not cryptographic
 signatures or independent attestations.
+
+## Review diagnostics
+
+Select a matrix row to inspect the joint lower-bound shortfall, unresolved-fraction excess, nominal dimensional failures, unavailable objectives, reviewed specification bounds and each target's individual shortfall. The view reconstructs these diagnostics from the archived route policy and case results. Where the active Drafton geometry stamps and document revision match, the original target FaceKeys can be selected in the existing 3D viewer. A historical archive never claims a mapping to a different active geometry. Diagnostics do not automatically widen a limit or change a process.

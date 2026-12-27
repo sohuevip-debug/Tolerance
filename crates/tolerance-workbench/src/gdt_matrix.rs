@@ -43,7 +43,8 @@ struct SpecSummary{id:String,weighted_absolute_change:f64,maximum_widening_mm:f6
 #[derive(Debug,Deserialize)]
 struct SpecReport{ baseline:SpecSummary,options:Vec<SpecSummary> }
 #[derive(Clone,Debug,Deserialize,Serialize)]
-struct Target{kind:routes::TargetKind,id:String,pass_fraction_bounds:[f64;2],required_pass_fraction:Option<f64>}
+struct Target{kind:routes::TargetKind,id:String,pass_fraction_bounds:[f64;2],required_pass_fraction:Option<f64>,
+    #[serde(skip_serializing)] faces:Vec<tolerance_drafton_bridge::exchange::FaceKey>}
 #[derive(Clone,Debug,Deserialize)]
 struct Case{case_id:String,classification:String}
 #[derive(Debug,Deserialize)]
@@ -53,7 +54,8 @@ struct Route{
     objective_value:Option<f64>,meets_finite_policy:bool,targets:Vec<Target>,
 }
 #[derive(Debug,Deserialize)]
-struct RouteReport{cost_unit:String,lot_size:usize,objective:Value,baseline_route_id:String,routes:Vec<Route>}
+struct RouteReport{cost_unit:String,lot_size:usize,objective:Value,baseline_route_id:String,routes:Vec<Route>,
+    nominal_dimensional_within_limits:bool,minimum_joint_pass_fraction:f64,maximum_unknown_fraction:f64}
 #[derive(Debug,Serialize)]
 struct Paired{recovered:usize,regressed:usize,unresolved:usize,unchanged:usize,unrepresented:usize}
 #[derive(Debug,Serialize)]
@@ -83,10 +85,11 @@ fn paired(b:&Route,v:&Route)->Result<Paired,String>{
     Ok(p)
 }
 fn targets_match(a:&[Target],b:&[Target])->bool{
-    a.len()==b.len()&&a.iter().zip(b).all(|(x,y)|x.kind==y.kind&&x.id==y.id&&x.required_pass_fraction==y.required_pass_fraction)
+    a.len()==b.len()&&a.iter().zip(b).all(|(x,y)|x.kind==y.kind&&x.id==y.id&&x.required_pass_fraction==y.required_pass_fraction&&x.faces==y.faces)
 }
 fn rows(b:&RouteReport,v:&RouteReport,s:&SpecSummary)->Result<Vec<Row>,String>{
-    if b.cost_unit!=v.cost_unit||b.lot_size!=v.lot_size||b.objective!=v.objective||b.baseline_route_id!=v.baseline_route_id||b.routes.len()!=v.routes.len(){
+    if b.cost_unit!=v.cost_unit||b.lot_size!=v.lot_size||b.objective!=v.objective||b.baseline_route_id!=v.baseline_route_id||b.routes.len()!=v.routes.len()||b.nominal_dimensional_within_limits!=v.nominal_dimensional_within_limits||
+        b.minimum_joint_pass_fraction!=v.minimum_joint_pass_fraction||b.maximum_unknown_fraction!=v.maximum_unknown_fraction{
         return Err("route cost objective or policy inventory changed".into())
     }
     let mut out=Vec::new();let mut seen=BTreeSet::new();
@@ -202,7 +205,7 @@ pub fn calculate(project:&Project,selection_path:&Path,parent:&Path)->Result<Pat
 }
 
 #[derive(Debug)]
-pub struct Review{pub path:PathBuf,pub document_key:String,pub archive_matches_active_geometry:bool,pub summary:Value}
+pub struct Review{pub path:PathBuf,pub document_key:String,pub archive_matches_active_geometry:bool,pub summary:Value,pub diagnostics:Vec<Value>}
 fn verified_file(dir:&Path,name:&str,expected:&Value)->Result<Stamp,String>{
     let saved:Stamp=serde_json::from_value(expected.clone()).map_err(|e|e.to_string())?;
     let actual=stamp(&dir.join(name))?;
@@ -271,6 +274,21 @@ pub fn review(project:&Project,path:&Path)->Result<Review,String>{
     }
     let frontier:Vec<_>=result.iter().map(|r|r.eligible_for_frontier&&!result.iter().any(|other|other.eligible_for_frontier&&dominates(other,r))).collect();
     for (r,on) in result.iter_mut().zip(frontier){r.nondominated_among_eligible=on;}
+    // Explain original policy constraints using the reconstructed result;
+    // this does not alter the stored frontier or invent a tolerance proposal.
+    let diagnostics=result.iter().map(|r|{
+        let targets:Vec<_>=r.targets.iter().map(|t|json!({"kind":t.kind,"id":t.id,
+            "pass_fraction_bounds":t.pass_fraction_bounds,"required_pass_fraction":t.required_pass_fraction,
+            "lower_bound_shortfall":t.required_pass_fraction.map(|p|(p-t.pass_fraction_bounds[0]).max(0.0)),"faces":t.faces})).collect();
+        json!({"specification_id":r.specification_id,"route_id":r.route_id,
+            "nominal_dimensional_failure":!baseline.nominal_dimensional_within_limits,
+            "required_joint_lower_bound":baseline.minimum_joint_pass_fraction,
+            "joint_lower_bound_shortfall":(baseline.minimum_joint_pass_fraction-r.pass_fraction_bounds[0]).max(0.0),
+            "allowed_unknown_fraction":baseline.maximum_unknown_fraction,
+            "unknown_fraction_excess":(r.unknown_fraction-baseline.maximum_unknown_fraction).max(0.0),
+            "objective_unavailable":r.objective_value.is_none(),"within_reviewed_specification_bounds":r.within_reviewed_specification_bounds,
+            "pooled_specification_policy_status":r.pooled_specification_policy_status,"targets":targets})
+    }).collect();
     if summary["rows"]!=serde_json::to_value(result).map_err(|e|e.to_string())?||
         summary["cost_unit"].as_str()!=Some(baseline.cost_unit.as_str())||summary["lot_size"].as_u64()!=Some(baseline.lot_size as u64)||
         summary["objective"]!=baseline.objective||summary["baseline_route_id"].as_str()!=Some(baseline.baseline_route_id.as_str())||
@@ -279,5 +297,5 @@ pub fn review(project:&Project,path:&Path)->Result<Review,String>{
     }
     let archive_matches_active_geometry=project.document_key.as_ref()==Some(&route.document_key)&&route.inputs.get(..3)==Some(project.geometry_stamps.as_slice())&&
         project.geometry.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>().is_ok_and(|v|v==project.geometry_stamps);
-    Ok(Review{path:file.path,document_key:route.document_key,archive_matches_active_geometry,summary})
+    Ok(Review{path:file.path,document_key:route.document_key,archive_matches_active_geometry,summary,diagnostics})
 }
