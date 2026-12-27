@@ -112,7 +112,14 @@ pub struct Ranking{
 pub fn rank(exchange:&Exchange,r:&Request,m:&Model)->Result<Ranking,String>{
     m.validate()?;
     if m.reference_length_mm!=r.reference_length_mm{return Err("semantic feature reference length differs from training model".into())}
-    let batch=features(exchange,r)?;let mut rows=Vec::new();
+    let batch=features(exchange,r)?;
+    rank_batch(batch,r,m)
+}
+/// Rank a freshly generated feature batch without repeating native search.
+pub(crate) fn rank_batch(batch:Batch,r:&Request,m:&Model)->Result<Ranking,String>{
+    m.validate()?;
+    if m.reference_length_mm!=r.reference_length_mm||batch.reference_length_mm!=r.reference_length_mm||batch.schema!=SCHEMA{return Err("semantic batch policy mismatch".into())}
+    let mut rows=Vec::new();
     for feature in batch.rows{
         let scores=m.scores(&m.standardized(&feature.values)?)?;
         let mut order=[0usize,1,2,3];order.sort_by(|a,b|scores[*b].total_cmp(&scores[*a]).then(a.cmp(b)));

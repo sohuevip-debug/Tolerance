@@ -21,7 +21,7 @@ impl FeaturePolicy{
             max_candidates_per_pair:c.max_candidates_per_pair,explicit_pair_scope:!c.pairs.is_empty()}
     }
 }
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decision{
     pub pair:Pair,pub a_occt_tshape_id:u64,pub b_occt_tshape_id:u64,
@@ -35,7 +35,7 @@ pub struct Decision{
     /// Required if the bounded geometry evidence is incomplete or unresolved.
     pub incomplete_geometry_review_evidence:Option<String>,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Feedback{
     pub document_key:String,pub family_id:String,pub family_assignment_evidence:String,
@@ -71,6 +71,14 @@ pub fn capture(exchange:&Exchange,request:&ai::Request,feedback:&Feedback)->Resu
         return Err("invalid semantic feedback provenance".into())
     }
     let batch=ai::features(exchange,request)?;
+    capture_batch(request,feedback,&batch)
+}
+/// Shared archive capture for a freshly generated batch, not user-supplied features.
+pub(crate) fn capture_batch(request:&ai::Request,feedback:&Feedback,batch:&ai::Batch)->Result<Archive,String>{
+    if feedback.document_key!=batch.document_key||batch.schema!=ai::SCHEMA||batch.reference_length_mm!=request.reference_length_mm||
+        !present(&feedback.family_id)||!present(&feedback.family_assignment_evidence)||!present(&feedback.reviewer)||!present(&feedback.source)||feedback.decisions.is_empty()||feedback.decisions.len()>4096{
+        return Err("invalid semantic feedback batch or provenance".into())
+    }
     let mut used=BTreeSet::new();let mut decisions=Vec::new();let mut labels=Vec::new();
     for d in &feedback.decisions{
         if !present(&d.engineering_evidence)||!used.insert(canonical(&d.pair)){return Err("duplicate or undocumented semantic decision".into())}

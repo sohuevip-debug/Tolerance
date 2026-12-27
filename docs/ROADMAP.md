@@ -690,3 +690,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Extreme, multi-policy trade-off and process uncertainty workbench (development only)
 - Three new workbench jobs (52 total), controlling manufacturing case export, native functional witness selection, non-dominated candidate and qualification tables, separate process-model pass-bound panels, and engineering summary sections. Current-report input digests remain required for exports. Distinguish observations, sampled candidate results and process scenarios from certified global tolerance bounds and real yield. No compile/tests.
+
+### No-PMI semantic human review rounds (development only)
+- Prepare review packet from existing draft ranking, prioritizing incomplete geometry, abstentions and low margins; emit blank evidence/role templates with current native snapshots. Capture reviewed feedback and compare with exact model revision from one regenerated feature batch; archive labels only from explicit engineer decisions. Selected confusion counts are not holdout accuracy/calibration; no automatic mate approval or training. No compile/tests.
