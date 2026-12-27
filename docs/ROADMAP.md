@@ -678,3 +678,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Local constraint, sensitivity and allocation review workbench (development only)
 - Three new jobs (49 total). Show contact row rank diagnostics and exact native face selection; per-target sensitivity candidates, reviewed bound face links and unknown status; explicit allocation review gates and current-report export of independent revised propagation scenario only if generated. Extend engineering summary with diagnostic/qualification limits. No compile/tests.
+
+### Deterministic nonlinear observed-extreme search (development only)
+- `--parametric-extremes request.json` explores reviewed signed variable boxes using nominal, opposite corners, axis endpoints, deterministic low-discrepancy interior seeds and bounded rotating target-coordinate polls. Reuse exact existing finite contact/measurement solve; deduplicate samples and retain controlling cases, observed violations and unknown classifications. Observed extrema are not certified worst-case bounds, physical infeasibility or production yield. No compile/tests.

@@ -1,0 +1,148 @@
+//! Bounded deterministic search of observed nonlinear assembly extremes.
+//! No global interval certificate: only resolved local measurements establish
+//! observed counterexamples. Unknown probes remain unknown.
+use serde::{Deserialize,Serialize};
+use std::collections::BTreeMap;
+use tolerance_drafton_bridge::exchange::{Exchange,FaceKey};
+use crate::{parametric_propagation::{Scenario,Model,Case,CaseReport,Value},parametric_pose};
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request{
+    pub model:Scenario,pub max_evaluations:usize,
+    pub interior_seed_count:usize,pub max_poll_rounds:usize,
+    pub initial_step_fraction:f64,pub minimum_step_fraction:f64,
+    pub nominal_warm_start:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct Probe{
+    pub id:String,pub values:Vec<f64>,pub measurements:Option<Vec<Value>>,
+    pub status:&'static str,pub diagnostic:Option<String>,pub cold_retried:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct Extremum{pub probe_id:String,pub value_mm:f64,pub variables:Vec<f64>}
+#[derive(Debug,Serialize)]
+pub struct Target{
+    pub measurement_id:String,pub a:FaceKey,pub b:FaceKey,pub limits_mm:[f64;2],
+    pub observed_min:Option<Extremum>,pub observed_max:Option<Extremum>,
+    pub observed_signed_margin_mm:Option<f64>,pub observed_violation_count:usize,
+    pub status:&'static str,
+}
+#[derive(Debug,Serialize)]
+pub struct Report{
+    pub document_key:String,pub basis:&'static str,pub variable_order:Vec<String>,
+    pub nominal:CaseReport,pub probes:Vec<Probe>,pub targets:Vec<Target>,
+    pub resolved_probes:usize,pub unknown_probes:usize,pub observed_joint_violations:usize,
+    pub termination:&'static str,pub poll_rounds:usize,pub controlling_cases:Vec<Case>,
+    pub global_bounds_certified:bool,
+}
+const PRIMES:[u32;48]=[2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223];
+fn radical(mut k:usize,p:u32)->f64{
+    let p=p as usize;let mut f=1.0;let mut x=0.0;
+    while k>0{f/=p as f64;x+=f*(k%p) as f64;k/=p;}x
+}
+struct Search<'a,'b>{
+    model:&'a Model<'b>,scenario:&'a Scenario,budget:usize,
+    warm:Option<&'a [f64]>,baseline:Option<&'a [f64]>,
+    seen:BTreeMap<Vec<u64>,usize>,probes:Vec<Probe>,
+}
+fn key(x:&[f64])->Vec<u64>{x.iter().map(|v|if *v==0.0{0}else{v.to_bits()}).collect()}
+impl Search<'_,'_>{
+    fn add(&mut self,x:Vec<f64>)->Result<Option<usize>,String>{
+        let k=key(&x);
+        if let Some(&i)=self.seen.get(&k){return Ok(Some(i))}
+        if self.probes.len()>=self.budget{return Ok(None)}
+        if x.len()!=self.scenario.variables.len()||x.iter().zip(&self.scenario.variables).any(|(x,v)|!x.is_finite()||*x<v.lower||*x>v.upper){
+            return Err("extreme search probe outside reviewed bounds".into())
+        }
+        let i=self.probes.len();let id=format!("extreme/{i}");
+        let q=self.model.solve(id.clone(),x,self.warm,self.baseline)?;
+        if let Some(v)=&q.measurements{
+            if v.len()!=self.scenario.measurements.len()||v.iter().zip(&self.scenario.measurements).any(|(v,m)|v.id!=m.id||!v.value_mm.is_finite()){
+                return Err("extreme search target identity mismatch".into())
+            }
+        }
+        self.probes.push(Probe{id,values:q.values,measurements:q.measurements,status:q.status,diagnostic:q.diagnostic,cold_retried:q.cold_retried});
+        self.seen.insert(k,i);Ok(Some(i))
+    }
+    fn best(&self,target:usize,maximize:bool)->Option<usize>{
+        let mut best:Option<(usize,f64)>=None;
+        for (i,p) in self.probes.iter().enumerate(){
+            let Some(v)=p.measurements.as_ref().and_then(|a|a.get(target))else{continue};
+            if best.is_none_or(|(_,x)|if maximize{v.value_mm>x}else{v.value_mm<x}){best=Some((i,v.value_mm))}
+        }
+        best.map(|(i,_)|i)
+    }
+}
+pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
+    let s=&r.model;let n=s.variables.len();let m=s.measurements.len();
+    if !(1..=48).contains(&n)||!(1..=32).contains(&m)||!s.cases.is_empty()||
+        !(1..=1024).contains(&r.max_evaluations)||r.interior_seed_count>256||r.max_poll_rounds>128||
+        !r.initial_step_fraction.is_finite()||!r.minimum_step_fraction.is_finite()||
+        r.minimum_step_fraction<=0.0||r.initial_step_fraction>1.0||r.initial_step_fraction<r.minimum_step_fraction{
+        return Err("invalid deterministic extreme-search policy; scenario cases must be empty".into())
+    }
+    parametric_pose::validate_scenario(exchange,&s.assembly)?;
+    let planned=1usize.saturating_add(r.max_evaluations.saturating_mul(if r.nominal_warm_start{2}else{1}));
+    let model=Model::new(exchange,s,planned)?;
+    let nominal=model.solve("nominal".into(),vec![0.0;n],None,None)?;
+    let baseline=nominal.measurements.as_ref().map(|v|v.iter().map(|v|v.value_mm).collect::<Vec<_>>());
+    let warm=if r.nominal_warm_start{nominal.solution.as_ref().filter(|p|p.locally_satisfied).map(|p|p.solver.parameters.as_slice())}else{None};
+    let mut search=Search{model:&model,scenario:s,budget:r.max_evaluations,warm,baseline:baseline.as_deref(),
+        seen:BTreeMap::new(),probes:Vec::new()};
+    // Count the cold nominal once; do not re-solve it as a new probe.
+    search.probes.push(Probe{id:"nominal".into(),values:vec![0.0;n],measurements:nominal.measurements.clone(),status:nominal.status,
+        diagnostic:nominal.diagnostic.clone(),cold_retried:nominal.cold_retried});
+    search.seen.insert(key(&vec![0.0;n]),0);
+    let mut termination="poll_round_limit";
+    // Explore both correlated corners and individual manufacturing axes.
+    let lo:Vec<_>=s.variables.iter().map(|v|v.lower).collect();
+    let hi:Vec<_>=s.variables.iter().map(|v|v.upper).collect();
+    for x in [lo,hi]{if search.add(x)?.is_none(){termination="evaluation_budget";break}}
+    'axis:for j in 0..n{for edge in [s.variables[j].lower,s.variables[j].upper]{
+        let mut x=vec![0.0;n];x[j]=edge;if search.add(x)?.is_none(){termination="evaluation_budget";break 'axis}
+    }}
+    for k in 1..=r.interior_seed_count{
+        let x=s.variables.iter().enumerate().map(|(j,v)|(v.lower+(v.upper-v.lower)*radical(k,PRIMES[j])).clamp(v.lower,v.upper)).collect();
+        if search.add(x)?.is_none(){termination="evaluation_budget";break}
+    }
+    // Fair rotating objective order and coordinate selection. Every resolved
+    // probe helps every target, not just the objective that generated it.
+    let mut step=r.initial_step_fraction;let mut rounds=0;
+    'round:for round in 0..r.max_poll_rounds{
+        if search.probes.len()>=r.max_evaluations{termination="evaluation_budget";break}
+        if step<r.minimum_step_fraction{termination="step_below_minimum";break}
+        let j=round%n;
+        let v=&s.variables[j];let width=v.upper-v.lower;
+        for offset in 0..(2*m){
+            let objective=(offset+round)%(2*m);let target=objective/2;let maximize=objective%2==1;
+            let Some(i)=search.best(target,maximize)else{continue};
+            let center=search.probes[i].values.clone();
+            for direction in [-1.0,1.0]{
+                let mut x=center.clone();x[j]=(x[j]+direction*step*width).clamp(v.lower,v.upper);
+                if search.add(x)?.is_none(){termination="evaluation_budget";break 'round}
+            }
+        }
+        rounds+=1;
+        if (round+1)%n==0{step*=0.5;}
+    }
+    if search.probes.len()>=r.max_evaluations{termination="evaluation_budget";}
+    let mut targets=Vec::new();let mut chosen=std::collections::BTreeSet::new();
+    for (j,t) in s.measurements.iter().enumerate(){
+        let a=search.best(j,false);let b=search.best(j,true);
+        for i in [a,b].into_iter().flatten(){if i!=0{chosen.insert(i);}}
+        let extremum=|i:usize|{let p=&search.probes[i];Extremum{probe_id:p.id.clone(),value_mm:p.measurements.as_ref().unwrap()[j].value_mm,variables:p.values.clone()}};
+        let min=a.map(extremum);let max=b.map(extremum);
+        let margin=min.as_ref().zip(max.as_ref()).map(|(a,b)|(a.value_mm-t.limits_mm[0]).min(t.limits_mm[1]-b.value_mm));
+        let violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|!v[j].within_limits)).count();
+        targets.push(Target{measurement_id:t.id.clone(),a:t.a.face.clone(),b:t.b.face.clone(),limits_mm:t.limits_mm,
+            observed_min:min,observed_max:max,observed_signed_margin_mm:margin,observed_violation_count:violations,
+            status:if violations>0{"observed_counterexample"}else if a.is_none(){"no_resolved_probe"}else{"no_violation_observed_not_certified"}});
+    }
+    let controlling_cases=chosen.into_iter().map(|i|Case{id:search.probes[i].id.clone(),values:search.probes[i].values.clone()}).collect();
+    let resolved=search.probes.iter().filter(|p|p.measurements.is_some()).count();
+    let violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|v.iter().any(|v|!v.within_limits))).count();
+    let probes=search.probes;let unknown=probes.len()-resolved;
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, low-discrepancy interior seeds and bounded rotating coordinate polls. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently.",
+        variable_order:s.variables.iter().map(|v|v.id.clone()).collect(),nominal,probes,targets,resolved_probes:resolved,
+        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false})
+}
