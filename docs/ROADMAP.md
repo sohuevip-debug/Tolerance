@@ -693,3 +693,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### No-PMI semantic human review rounds (development only)
 - Prepare review packet from existing draft ranking, prioritizing incomplete geometry, abstentions and low margins; emit blank evidence/role templates with current native snapshots. Capture reviewed feedback and compare with exact model revision from one regenerated feature batch; archive labels only from explicit engineer decisions. Selected confusion counts are not holdout accuracy/calibration; no automatic mate approval or training. No compile/tests.
+
+### Explicit staged no-PMI analysis workflow (development only)
+- `--parametric-workflow request.json model.json` regenerates draft and validates reviewed native correspondence roles, adds independently reviewed exact functional targets to the explicit manufacturing model, optionally emits the existing structural chain graph, then dispatches exactly one of prepare-only, nominal, explicit case or joint-process quality. No missing specification inferred; preserve original geometry and reviewer evidence, no automatic manufacturing release. No compile/tests.
