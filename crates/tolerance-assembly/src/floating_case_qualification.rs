@@ -52,8 +52,10 @@ pub struct ProfileBound{
     pub interpolation_remainder_mm:f64,pub geometry_error_mm:f64,
 }
 #[derive(Debug,Serialize)]
+pub struct ManufacturingSlice{pub variable_id:String,pub interval:be::Interval}
+#[derive(Debug,Serialize)]
 pub struct CaseResult{
-    pub id:String,pub values:Vec<f64>,pub outside_variable_ids:Vec<String>,pub status:&'static str,
+    pub id:String,pub values:Vec<f64>,#[serde(skip_serializing_if="Option::is_none")]pub manufacturing_slice:Option<ManufacturingSlice>,pub outside_variable_ids:Vec<String>,pub status:&'static str,
     pub selected_search:Option<Search>,pub necessary_profile_search:Option<Search>,pub selected_search_scope:&'static str,
     pub base_search:Option<Search>,pub witness:Option<Witness>,
 }
@@ -86,10 +88,19 @@ fn decode(c:&Context<'_>,x:&[f64])->Result<Witness,String>{
         composite_patterns:c.patterns.iter().map(|p|planar(&p.id,x,p.gauge_column_indices)).collect(),
         multi_pin_gauges:c.pins.iter().map(|p|planar(&p.id,x,p.gauge_column_indices)).collect()})
 }
-pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{evaluate_inner(c,r,false)}
+pub(crate) fn evaluate(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{evaluate_inner(c,r,false,None)}
 /// Empty target scope is allowed only for internal counterfactual diagnosis.
-pub(crate) fn evaluate_subset(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{evaluate_inner(c,r,true)}
-fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool)->Result<Report,String>{
+pub(crate) fn evaluate_subset(c:&Context<'_>,r:&CaseSet)->Result<Report,String>{evaluate_inner(c,r,true,None)}
+/// Internal interval projection: exactly one manufacturing column is free
+/// within each explicitly supplied range; all other offsets stay fixed.
+pub(crate) fn evaluate_ranges(c:&Context<'_>,r:&CaseSet,variable:usize,ranges:&[be::Interval])->Result<Report,String>{
+    let v=c.scenario.variables.get(variable).ok_or("unknown manufacturing slice variable")?;
+    if ranges.len()!=r.cases.len()||ranges.iter().any(|x|!x.0.is_finite()||!x.1.is_finite()||x.0>x.1||x.0<v.lower||x.1>v.upper){
+        return Err("invalid internal manufacturing interval slices".into())
+    }
+    evaluate_inner(c,r,false,Some((variable,ranges)))
+}
+fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool,ranges:Option<(usize,&[be::Interval])>)->Result<Report,String>{
     let s=c.scenario;let d=c.system.free_occurrences.len()*6;
     let ids:Vec<_>=s.variables.iter().map(|v|v.id.clone()).collect();
     if r.reviewer.trim().is_empty()||r.source.trim().is_empty()||ids.is_empty()||ids!=r.variable_order||
@@ -167,13 +178,15 @@ fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool)->Result<Report,Str
         }
     }
     let mut cases=Vec::new();let(mut witnessed,mut infeasible,mut unresolved,mut outside)=(0,0,0,0);
-    for k in &r.cases{
+    for (case_index,k) in r.cases.iter().enumerate(){
+        let manufacturing_slice=ranges.map(|(i,rs)|ManufacturingSlice{variable_id:ids[i].clone(),interval:rs[case_index]});
         let outside_ids:Vec<_>=k.values.iter().zip(&s.variables).filter(|(x,v)|**x<v.lower||**x>v.upper).map(|(_,v)|v.id.clone()).collect();
         if !outside_ids.is_empty(){
-            outside+=1;cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),outside_variable_ids:outside_ids,status:"outside_reviewed_model_domain",selected_search:None,necessary_profile_search:None,selected_search_scope:"not_evaluated",base_search:None,witness:None});continue
+            outside+=1;cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),manufacturing_slice,outside_variable_ids:outside_ids,status:"outside_reviewed_model_domain",selected_search:None,necessary_profile_search:None,selected_search_scope:"not_evaluated",base_search:None,witness:None});continue
         }
         let mut domain=c.domain.to_vec();
         for (i,&x) in k.values.iter().enumerate(){domain[d+i]=be::Interval(x,x)}
+        if let Some((i,rs))=ranges{domain[d+i]=rs[case_index];}
         // The contracted field is sufficient, original node limits are
         // necessary. Only elimination under the necessary limits can prove
         // no whole-field configuration. Never decode a node-only witness as
@@ -192,7 +205,7 @@ fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool)->Result<Report,Str
             Some(Search::from(be::evaluate_with_boundaries(&domain,c.rows,c.probes,c.zones,c.slabs,c.groups,c.required,r.policy)?))
         }else{None};
         let scope=if sufficient_empty{"sufficient_profile_interval_empty"}else if profile_contracted{"sufficient_contracted_profile_limits"}else{"selected_exact_model_limits"};
-        cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),outside_variable_ids:Vec::new(),status,selected_search:result.map(Search::from),
+        cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),manufacturing_slice,outside_variable_ids:Vec::new(),status,selected_search:result.map(Search::from),
             necessary_profile_search:necessary.map(Search::from),selected_search_scope:scope,base_search,witness});
     }
     let n=cases.len() as f64;
