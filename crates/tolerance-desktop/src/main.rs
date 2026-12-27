@@ -10,6 +10,7 @@ mod constraint_view;
 mod pattern_view;
 mod quality_view;
 mod optimization_view;
+mod allocation_view;
 mod shared_view;
 mod joint_view;
 mod native_view;
@@ -616,15 +617,21 @@ impl Workbench{
         let stages:Vec<_>=gdt_handoff::available(&self.project).collect();
         if stages.is_empty(){return}
         let mut export:Option<Stage>=None;let mut acquire=false;let mut calculate=false;
-        ui.collapsing("Observed GD&T workflow",|ui|{
+        ui.collapsing("Reviewed analysis workflow",|ui|{
             ui.small("Reuse current source reports and exact request bytes. Geometry, cases and specifications stay locked except for the explicitly editable fields.");
             ui.menu_button("Export next reviewed handoff",|ui|{
-                for stage in &stages{
-                    if ui.button(stage.label()).clicked(){export=Some(*stage);ui.close();}
+                for category in ["Functional targets and GD&T","Sensitivity and follow-up","Dimensional process allocation","GD&T acquisition and route comparison"]{
+                    if stages.iter().any(|s|s.category()==category){
+                        ui.menu_button(category,|ui|{
+                            for stage in stages.iter().filter(|s|s.category()==category){
+                                if ui.button(format!("{} · from {}",stage.label(),stage.source().label())).clicked(){export=Some(*stage);ui.close();}
+                            }
+                        });
+                    }
                 }
             });
             if stages.contains(&Stage::Intake)&&ui.button("Export external acquisition instructions").clicked(){acquire=true;}
-            ui.small("Complete only the editable JSON fields. Missing observations stay unknown; new process records require independent external evidence.");
+            ui.small("Complete only editable fields. New process hypotheses or limits require explicit evidence; missing GD&T observations stay unknown.");
             if ui.button("Run completed handoff (confirm reviewed inputs)").clicked(){calculate=true;}
             ui.small("Running evaluates the supplied evidence only. It does not approve PMI, specifications, manufacturing routes or production yield.");
         });
@@ -1213,6 +1220,7 @@ impl Workbench{
             if let Some(e)=&self.pose_error{ui.small(e);}
         }
         if r.job==Job::OptimizeRigid{optimization_view::show(ui,content,&mut self.report_item);}
+        allocation_view::show(ui,r.job,content,&mut self.report_item);
         if matches!(r.job,Job::Shared|Job::OptimizeShared)&&shared_view::show(ui,content,&mut self.selected){self.show_report=false;self.show_pose=false;}
         if matches!(r.job,Job::JointFit|Job::OptimizeJointFit)&&joint_view::show(ui,content,&mut self.selected){self.show_report=false;self.show_pose=false;}
         let content=if r.job==Job::AutoModel{

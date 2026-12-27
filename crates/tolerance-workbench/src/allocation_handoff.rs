@@ -158,3 +158,11 @@ pub(crate) fn compile_gdt_plan(mut v:Value)->Result<Value,String>{
     m.insert("candidates".into(),json!(candidates));
     let _:tolerance_assembly::parametric_gdt_process_plan::Request=parse(&v)?;Ok(v)
 }
+
+pub(crate) fn route_fields(model:Value)->Result<(Value,Value),String>{
+    let (locked,editable)=fields(model,None,false)?;
+    let route=json!({"id":"","process_evidence":"","cost_evidence":"","base_cost_per_started_unit":null,
+        "setup_cost_per_lot":null,"process":null,"catalogs":editable["catalogs"]});
+    Ok((locked,json!({"routes":[route.clone(),route],"allocation_policy":editable["policy"],"lot_size":null,"objective":null,
+        "baseline_route_id":"","comparability_evidence":"","max_total_combinations":null})))
+}
