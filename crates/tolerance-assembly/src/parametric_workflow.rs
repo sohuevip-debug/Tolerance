@@ -15,6 +15,12 @@ pub enum Stage{
     ExplicitCases,
     ProcessQuality{process:quality::ProcessInput,nominal_warm_start:bool,max_trace_records:usize},
 }
+impl Stage{
+    fn name(&self)->&'static str{match self{
+        Self::Prepare=>"prepare",Self::Nominal=>"nominal",Self::ExplicitCases=>"explicit_cases",
+        Self::ProcessQuality{..}=>"process_quality",
+    }}
+}
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request{
@@ -32,6 +38,8 @@ pub struct Report{
     pub nominal_pose:Option<pose::Report>,pub nominal_manufacturing_case:Option<prop::CaseReport>,
     pub explicit_cases:Option<prop::Report>,pub process_quality:Option<quality::Report>,
     pub cad_or_pmi_modified:bool,pub engineering_release_authorized:bool,
+    pub requested_stage:&'static str,pub executed_stage:Option<&'static str>,
+    pub analysis_blocked_reason:Option<&'static str>,pub structural_graph_location:&'static str,
 }
 pub fn evaluate(exchange:&Exchange,mut r:Request,m:&ai::Model)->Result<Report,String>{
     if r.workflow_id.trim().is_empty()||r.review.document_key!=exchange.document_key||
@@ -54,15 +62,21 @@ pub fn evaluate(exchange:&Exchange,mut r:Request,m:&ai::Model)->Result<Report,St
     }else{None};
     // Regenerate AI draft and revalidate engineering selections with the
     // existing approval boundary. This function never auto-promotes a role.
-    let approved=review::approve(exchange,&r.draft,m,&r.review)?;
+    let mut approved=review::approve(exchange,&r.draft,m,&r.review)?;
+    // Review already generated the validated structural audit. Keep one
+    // authoritative copy, preserving the workflow-level output when requested.
+    let structural_graph=if r.include_structural_graph{approved.structural_audit.take()}else{None};
+    let structural_graph_location=if structural_graph.is_some(){"workflow.structural_graph"}
+        else if approved.structural_audit.is_some(){"review.structural_audit"}else{"unavailable_pose_only"};
     let model=approved.propagation_scenario.as_ref();
-    let structural_graph=if r.include_structural_graph{
-        Some(graph::analyze(exchange,model.ok_or("structural manufacturing graph requires reviewed manufacturing inputs")?)?)
-    }else{None};
+    let requested_stage=r.stage.name();
+    let blocked=approved.requires_scalar_conflict_resolution_before_use&&requested_stage!="prepare";
+    let analysis_blocked_reason=blocked.then_some("reviewed_scalar_conflicts_require_resolution");
+    let executed_stage=if blocked{None}else{Some(requested_stage)};
     let mut nominal_pose=None;let mut nominal_manufacturing_case=None;
     let mut explicit_cases=None;let mut process_quality=None;
-    let status=match r.stage{
-        Stage::Prepare=>"reviewed_inputs_prepared_not_solved",
+    let status=if blocked{"numeric_stage_blocked_scalar_conflicts_require_resolution"}else{match r.stage{
+        Stage::Prepare=>if approved.requires_scalar_conflict_resolution_before_use{"reviewed_inputs_prepared_scalar_conflicts_require_resolution"}else{"reviewed_inputs_prepared_not_solved"},
         Stage::Nominal=>{
             if let Some(s)=model{
                 let prepared=prop::Model::new(exchange,s,1)?;
@@ -78,7 +92,7 @@ pub fn evaluate(exchange:&Exchange,mut r:Request,m:&ai::Model)->Result<Report,St
         Stage::ExplicitCases=>{
             let s=model.ok_or("case propagation requires reviewed manufacturing scenario")?;
             let q=prop::evaluate(exchange,s)?;
-            let status=if q.unresolved_cases>0{"explicit_cases_evaluated_with_unknowns"}else{"explicit_cases_locally_evaluated"};
+            let status=if s.cases.is_empty(){"explicit_cases_empty_nominal_only"}else if q.unresolved_cases>0{"explicit_cases_evaluated_with_unknowns"}else{"explicit_cases_locally_evaluated"};
             explicit_cases=Some(q);status
         }
         Stage::ProcessQuality{process,nominal_warm_start,max_trace_records}=>{
@@ -88,8 +102,8 @@ pub fn evaluate(exchange:&Exchange,mut r:Request,m:&ai::Model)->Result<Report,St
             let status=if q.out_of_box+q.unresolved_in_box>0{"process_records_evaluated_with_unknowns"}else{"process_records_locally_evaluated"};
             process_quality=Some(q);status
         }
-    };
-    Ok(Report{document_key:exchange.document_key.clone(),workflow_id:r.workflow_id,basis:"One explicit reviewed workflow. AI candidate search is regenerated at review, additional functional dimensions use exact native witnesses and independent engineering limits, and selected analysis delegates to existing numerical kernels. Structural connectivity is not numerical influence; local solve or sample success is not production release.",
+    }};
+    Ok(Report{document_key:exchange.document_key.clone(),workflow_id:r.workflow_id,basis:"One explicit reviewed workflow. AI candidate search is regenerated at review, additional functional dimensions use exact native witnesses and independent engineering limits, and selected analysis delegates to existing numerical kernels. Structural connectivity is not numerical influence; local solve or sample success is not production release. Reviewed scalar conflicts block this workflow's numerical stage while preserving review and correction evidence; absence of detected conflicts is not feasibility certification.",
         status,added_measurement_ids,native_targets,review:approved,structural_graph,nominal_pose,nominal_manufacturing_case,explicit_cases,process_quality,
-        cad_or_pmi_modified:false,engineering_release_authorized:false})
+        cad_or_pmi_modified:false,engineering_release_authorized:false,requested_stage,executed_stage,analysis_blocked_reason,structural_graph_location})
 }
