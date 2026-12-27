@@ -1,11 +1,11 @@
 //! Goal-oriented orchestration of existing CLI jobs. No geometry, solver or AI implementation lives here.
 use crate::{Job,Project,Report,run,stamp};
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum Goal { Unified, Axial, Radial, Spatial, Parametric, Floating }
+pub enum Goal { Unified, Axial, SharedAxial, Radial, Spatial, Parametric, Floating }
 impl Goal {
-    pub const ALL:[Self;6]=[Self::Unified,Self::Axial,Self::Radial,Self::Spatial,Self::Parametric,Self::Floating];
+    pub const ALL:[Self;7]=[Self::Unified,Self::Axial,Self::SharedAxial,Self::Radial,Self::Spatial,Self::Parametric,Self::Floating];
     pub fn label(self)->&'static str { match self {
-        Self::Unified=>"Automatic model discovery",Self::Axial=>"Axial dimension chain",Self::Radial=>"Radial fit / clearance",
+        Self::Unified=>"Automatic model discovery",Self::Axial=>"Axial dimension chain",Self::SharedAxial=>"Shared axial targets",Self::Radial=>"Radial fit / clearance",
         Self::Spatial=>"Spatial assembly",Self::Parametric=>"Parametric / GD&T workflow",
         Self::Floating=>"Floating assembly",
     }}
@@ -13,7 +13,7 @@ impl Goal {
         use Job::*;
         match (self,phase) {
             (Self::Unified,Phase::Discovery)=>&[Inspect,Contacts,Fits],
-            (Self::Axial,Phase::Discovery)=>&[Inspect,Contacts],
+            (Self::Axial|Self::SharedAxial,Phase::Discovery)=>&[Inspect,Contacts],
             (Self::Radial,Phase::Discovery)=>&[Inspect,Fits],
             (Self::Spatial|Self::Floating,Phase::Discovery)=>&[Inspect,Contacts,Fits],
             (Self::Parametric,Phase::Discovery)=>&[Inspect],
@@ -23,13 +23,14 @@ impl Goal {
             (Self::Radial,Phase::Draft)=>&[DraftRadial],
             (Self::Spatial,Phase::Draft)=>&[DraftSpatial],
             (Self::Parametric,Phase::Draft)=>&[ParametricAutoModel],
-            (Self::Floating,Phase::Draft)=>&[], // no unreviewed floating solver input
+            (Self::Floating|Self::SharedAxial,Phase::Draft)=>&[], // no unreviewed floating solver input
             (Self::Axial,Phase::Analysis)=>&[ApprovedAxial],
+            (Self::SharedAxial,Phase::Analysis)=>&[Shared],
             (Self::Radial,Phase::Analysis)=>&[ApprovedRadial],
             (Self::Spatial,Phase::Analysis)=>&[RigidQuality],
             (Self::Parametric,Phase::Analysis)=>&[ParametricWorkflow],
             (Self::Floating,Phase::Analysis)=>&[FloatingCaseQualification],
-            (Self::Axial,Phase::Optimization)=>&[OptimizeShared],
+            (Self::Axial|Self::SharedAxial,Phase::Optimization)=>&[OptimizeShared],
             (Self::Radial,Phase::Optimization)=>&[OptimizeJointFit],
             (Self::Spatial,Phase::Optimization)=>&[OptimizeRigid],
             (Self::Parametric,Phase::Optimization)=>&[ParametricAllocationAdvice],

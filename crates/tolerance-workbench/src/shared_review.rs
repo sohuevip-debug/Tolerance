@@ -1,19 +1,20 @@
 //! Translate independently reviewed axial cases into a *proposed* shared
 //! scenario. The canonical identity is owned by the existing solver.
 use crate::{Job,Project,Stamp,casebook,read_json,stamp,MAX_JSON};
+use serde::Serialize;
 use serde_json::{Value,json};
-use std::{collections::{BTreeMap,BTreeSet},path::PathBuf};
+use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf},fs};
 use tolerance_assembly::{proposal::Target,shared_stackup::{self,Identity},approval::Approval};
-#[derive(Clone,Debug,PartialEq,Eq)]
+#[derive(Clone,Debug,PartialEq,Eq,Serialize)]
 pub struct Source{
     pub directory:PathBuf,pub inputs:Vec<Stamp>,pub executable:Stamp,pub manifest:Stamp,pub result:Stamp,
 }
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,Serialize)]
 pub struct Use{
     pub target_id:String,pub edge_index:usize,pub sign:f64,pub nominal_mm:f64,pub bounds_mm:[f64;2],
     pub origin:Value,pub kind:String,
 }
-#[derive(Clone,Debug)]
+#[derive(Clone,Debug,Serialize)]
 pub struct Variable{
     pub id:String,pub identity:Identity,pub direction:[f64;3],pub occurrences:Vec<Use>,pub conflict:bool,
 }
@@ -90,4 +91,50 @@ pub fn prepare(project:&Project,selected:&[PathBuf])->Result<Draft,String>{
     Ok(Draft{sources,catalog:catalog.ok_or("missing catalog")?,context:context.ok_or("missing context")?,
         scenario:json!({"document_key":key,"reviewer":"","sharing_source":"","targets":targets}),
         variables,target_labels,conflicts})
+}
+
+impl Draft{
+    pub fn has_shared_identity(&self)->bool{
+        self.variables.iter().any(|v|v.occurrences.iter().map(|u|&u.target_id).collect::<BTreeSet<_>>().len()>1)
+    }
+}
+#[derive(Clone,Debug)]
+pub struct Attachment{pub paths:Vec<PathBuf>,pub directory:PathBuf}
+/// Promotion is explicit and source-locked; no reconciliation of conflicting
+/// reviewed deviations, no guessed correlations, and no solver execution.
+pub fn attach(project:&Project,draft:&Draft,reviewer:&str,sharing_source:&str,confirmed:bool,dir:&Path)->Result<Attachment,String>{
+    if !confirmed||reviewer.trim().is_empty()||sharing_source.trim().is_empty(){return Err("explicit sharing reviewer, engineering source and confirmation required".into())}
+    if !draft.conflicts.is_empty(){return Err("conflicting shared variable evidence; revise independent reviewed cases".into())}
+    if !draft.has_shared_identity(){return Err("no shared axial identity across selected targets".into())}
+    let ids=draft.sources.iter().map(|s|s.directory.clone()).collect::<Vec<_>>();
+    let current=prepare(project,&ids)?;
+    if current.sources!=draft.sources||current.scenario!=draft.scenario||current.catalog!=draft.catalog||current.context!=draft.context||
+        !current.conflicts.is_empty()||!current.has_shared_identity(){
+        return Err("source cases changed; recreate shared review".into())
+    }
+    let mut scenario=current.scenario.clone();
+    scenario["reviewer"]=json!(reviewer.trim());scenario["sharing_source"]=json!(sharing_source.trim());
+    let _:shared_stackup::Scenario=serde_json::from_value(scenario.clone()).map_err(|e|e.to_string())?;
+    fs::create_dir(dir).map_err(|e|e.to_string())?;
+    let result=(||{
+        let root=fs::canonicalize(dir).map_err(|e|e.to_string())?;
+        let path=root.join("shared-scenario.json");
+        crate::write_json(&path,&scenario)?;
+        let scenario_stamp=stamp(&path)?;
+        crate::write_json(&root.join("shared-source.json"),&json!({
+            "schema_version":1,"status":"reviewed_sharing_request_not_calculated",
+            "document_key":scenario["document_key"],"reviewer":reviewer.trim(),"sharing_source":sharing_source.trim(),
+            "source_cases":current.sources,"target_labels":current.target_labels,"variables":current.variables,
+            "scenario":scenario_stamp,"catalog":current.catalog,"context":current.context
+        }))?;
+        // Verify each source case again after creating the request. The
+        // existing solver will independently recompute paths and identities.
+        let again=prepare(project,&ids)?;
+        if again.sources!=draft.sources||again.scenario!=draft.scenario||stamp(&path)?!=scenario_stamp{
+            return Err("shared review source changed during export".into())
+        }
+        Ok(Attachment{paths:vec![current.catalog.path.clone(),current.context.path.clone(),path],directory:root})
+    })();
+    if result.is_err(){for name in ["shared-scenario.json","shared-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
+    result
 }
