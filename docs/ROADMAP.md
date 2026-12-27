@@ -702,3 +702,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Reviewed workflow and replay workbench (development only)
 - Four new jobs (56 total): AI review packet and feedback archive, staged reviewed workflow, controlling-case replay. Exports from current reports; nominal/case rigid display with exact perturbed witness annotations, native face/UV identity checks and distinct local deformation caveat. No geometry writeback, automatic label approval or tests.
+
+### Revision-stamped cross-stage handoff (development only)
+- Workbench can generate a complete semantic review-round input from the original stamped semantic policy/model and blank feedback template. Extreme-to-replay input uses original stamped manufacturing model, exact variable order, controlling probe, all observed target values and original nominal start policy; explicit user-supplied numerical reproduction tolerance remains required. Input digests checked before and after reading; no auto-approval or solving. No compile/tests.

@@ -422,6 +422,68 @@ pub fn pose_display_at(report:&Report,geometry:&Geometry,replay_nominal:bool)->R
     Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:if matches!(report.job,Job::ParametricPose|Job::ParametricReplay){payload["locally_satisfied"].as_bool()==Some(true)}else{payload["verified_nominal_feasible"].as_bool()==Some(true)}})
 }
 
+/// Read the exact originally analyzed job input, with before/after stamps.
+fn stamped_job_input(project:&Project,report:&Report,index:usize)->Result<Value,String>{
+    if !project.report_is_current(report)?{return Err("analysis inputs changed; rerun the source job".into())}
+    let source=report.inputs.get(3+index).ok_or("missing stamped job input")?;
+    if stamp(&source.path)?!=*source{return Err("job input changed before handoff".into())}
+    let value=read_json::<Value>(&source.path,MAX_JSON)?;
+    if stamp(&source.path)?!=*source||!project.report_is_current(report)?{return Err("job input changed during handoff".into())}
+    Ok(value)
+}
+/// A template is not an approved feedback label. Carry precisely the
+/// semantic policy and model identity from the source packet.
+pub fn prepare_semantic_round(project:&Project,report:&Report)->Result<Value,String>{
+    if report.job!=Job::ParametricReviewPacket{return Err("source must be a semantic review packet".into())}
+    let input=stamped_job_input(project,report,0)?;
+    let semantic=input["draft"].get("semantic").filter(|v|v.is_object()).ok_or("missing original semantic policy")?;
+    let feedback=report.payload.get("feedback_template").filter(|v|v.is_object()).ok_or("missing feedback template")?;
+    if feedback["document_key"].as_str()!=Some(report.document_key.as_str()){return Err("feedback revision mismatch".into())}
+    let model=stamped_job_input(project,report,1)?;
+    if model["model_id"]!=report.payload["model_id"]||model["training_data_id"]!=report.payload["training_data_id"]{
+        return Err("review packet model identity mismatch".into())
+    }
+    Ok(serde_json::json!({"semantic":semantic,"expected_model_id":model["model_id"],
+        "expected_training_data_id":model["training_data_id"],"feedback":feedback}))
+}
+/// Build a replay request from the exact extreme-search input and its
+/// controlling probe; never guess variable order or fabricate tolerances.
+pub fn prepare_extreme_replay(project:&Project,report:&Report,target_index:usize,maximum:bool)->Result<Value,String>{
+    if report.job!=Job::ParametricExtremes{return Err("source must be an extreme search report".into())}
+    let input=stamped_job_input(project,report,0)?;
+    let model=input.get("model").filter(|v|v.is_object()).ok_or("missing original manufacturing model")?;
+    if model["assembly"]["document_key"].as_str()!=Some(report.document_key.as_str()){return Err("extreme model revision mismatch".into())}
+    let target=report.payload["targets"].as_array().and_then(|a|a.get(target_index)).ok_or("unknown extreme target")?;
+    let extreme=&target[if maximum{"observed_max"}else{"observed_min"}];
+    let probe_id=extreme["probe_id"].as_str().ok_or("no resolved controlling probe")?;
+    let probe=report.payload["probes"].as_array().and_then(|a|a.iter().find(|p|p["id"].as_str()==Some(probe_id))).ok_or("missing controlling probe")?;
+    let variables=model["variables"].as_array().ok_or("missing manufacturing variables")?;
+    let order=report.payload["variable_order"].as_array().ok_or("missing extreme variable order")?;
+    let values=probe["values"].as_array().ok_or("missing controlling offsets")?;
+    if variables.len()!=order.len()||values.len()!=order.len()||probe["values"]!=extreme["variables"]||
+        variables.iter().zip(order).any(|(v,id)|&v["id"]!=id){return Err("controlling variable identities changed".into())}
+    for (x,v) in values.iter().zip(variables){
+        let x=x.as_f64().filter(|v|v.is_finite()).ok_or("invalid controlling offset")?;
+        let lo=v["lower"].as_f64().ok_or("missing variable lower bound")?;
+        let hi=v["upper"].as_f64().ok_or("missing variable upper bound")?;
+        if x<lo||x>hi{return Err("controlling offset outside reviewed interval".into())}
+    }
+    let observed=probe["measurements"].as_array().ok_or("controlling probe has no measurements")?;
+    let targets=model["measurements"].as_array().ok_or("missing model targets")?;
+    if observed.len()!=targets.len()||observed.iter().zip(targets).any(|(v,t)|v["id"]!=t["id"]||v["value_mm"].as_f64().is_none()){
+        return Err("controlling target identity mismatch".into())
+    }
+    // Default reproduction difference is intentionally left null. User
+    // supplies a numerical comparison tolerance; no design limit is inferred.
+    let expected:Vec<_>=observed.iter().map(|v|serde_json::json!({"measurement_id":v["id"],"expected_mm":v["value_mm"],"allowed_difference_mm":null})).collect();
+    let hash=report_hash(report)?;
+    let warm=input["nominal_warm_start"].as_bool().ok_or("missing original start policy")?;
+    Ok(serde_json::json!({"model":model,"replay_id":format!("extreme-replay/{}",&hash[..16]),
+        "case_id":if probe_id=="nominal"{"extreme/nominal-replay"}else{probe_id},"values":values,
+        "engineering_source":format!("Extreme report SHA-256 {hash}; target {}; {} probe {}",target["measurement_id"],if maximum{"maximum"}else{"minimum"},probe_id),
+        "nominal_warm_start":warm,"expected":expected}))
+}
+
 /// Stable fingerprint of the reviewed analysis envelope (including inputs).
 fn report_hash(r:&Report)->Result<String,String>{
     let bytes=serde_json::to_vec(r).map_err(|e|e.to_string())?;

@@ -545,6 +545,23 @@ impl Workbench{
                 }
             }
         }
+        if r.job==Job::ParametricReviewPacket&&ui.button("Prepare complete review round request").clicked(){
+            match wb::prepare_semantic_round(&self.project,r){
+                Ok(v)=>{self.editor=serde_json::to_string_pretty(&v).unwrap_or_default();self.editor_title="semantic-review-round.json".into();}
+                Err(e)=>self.status=e,
+            }
+        }
+        if r.job==Job::ParametricExtremes{
+            ui.small("Replay uses the original stamped model and probe offsets. Enter an explicit reproduction difference tolerance for each expected target.");
+            for (label,maximum) in [("Prepare minimum replay",false),("Prepare maximum replay",true)]{
+                if ui.button(label).clicked(){
+                    match wb::prepare_extreme_replay(&self.project,r,self.report_item,maximum){
+                        Ok(v)=>{self.editor=serde_json::to_string_pretty(&v).unwrap_or_default();self.editor_title="controlling-case-replay.json".into();}
+                        Err(e)=>self.status=e,
+                    }
+                }
+            }
+        }
         if r.job==Job::ParametricReviewRound{
             if let Some(v)=content.get("archive").filter(|v|v.is_object()){
                 if ui.button("Export reviewed feedback archive").clicked(){
