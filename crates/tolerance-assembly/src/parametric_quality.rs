@@ -23,10 +23,10 @@ pub enum ProcessInput{Existing(Process),Copula(CopulaInput)}
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum CopulaInput{GaussianCopula{model:copula_records::Model}}
 impl ProcessInput{
-    fn metadata(&self)->Result<process_records::Metadata,String>{
+    pub(crate) fn metadata(&self)->Result<process_records::Metadata,String>{
         match self{Self::Existing(p)=>process_records::metadata(p),Self::Copula(CopulaInput::GaussianCopula{model})=>copula_records::metadata(model)}
     }
-    fn visit(&self,ids:&[String],max_records:usize,consume:impl FnMut(&[f64])->Result<(),String>)->Result<process_records::Metadata,String>{
+    pub(crate) fn visit(&self,ids:&[String],max_records:usize,consume:impl FnMut(&[f64])->Result<(),String>)->Result<process_records::Metadata,String>{
         match self{
             Self::Existing(p)=>process_records::visit(p,ids.len(),max_records,consume),
             Self::Copula(CopulaInput::GaussianCopula{model})=>copula_records::visit(model,ids,max_records,consume),
