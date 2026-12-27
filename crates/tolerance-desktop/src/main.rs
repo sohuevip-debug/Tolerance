@@ -461,7 +461,7 @@ impl Workbench{
                 });
             }
         }
-        let list=["targets","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
+        let list=["targets","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -494,7 +494,7 @@ impl Workbench{
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template","pose_scenario","propagation_scenario"]{
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template","pose_scenario","propagation_scenario","measurement","scenario"]{
                 if let Some(v)=item.get(key).or_else(||content.get(key)).filter(|v|!v.is_null()){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }
@@ -503,6 +503,29 @@ impl Workbench{
                 if ui.button("Export target").clicked(){match save_json("target.json",target){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
             }
         });
+        if matches!(r.job,Job::ParametricReview|Job::ParametricScenarioEdit){
+            let model=if r.job==Job::ParametricReview{&content["propagation_scenario"]}else{&content["scenario"]};
+            if model.is_object(){
+                ui.collapsing("Prepare explicit numerical revision",|ui|{
+                    ui.small("The attached model is a snapshot. Choose a field, supply new limits, revision IDs and evidence, then attach the saved request to Reviewed numerical scenario revision.");
+                    for v in model["variables"].as_array().into_iter().flatten().take(128){
+                        if ui.button(format!("Revise variable {}",v["id"])).clicked(){
+                            let bounds=serde_json::json!([v["lower"],v["upper"]]);
+                            let edit=serde_json::json!({"kind":"variable_bounds","variable_id":v["id"],"expected":bounds,"replacement":bounds,"evidence":""});
+                            let request=parametric_view::revision_template(&r.document_key,model,&content["revision_id"],edit);
+                            self.editor=serde_json::to_string_pretty(&request).unwrap_or_default();self.editor_title="parametric-scenario-edit.json".into();
+                        }
+                    }
+                    for m in model["measurements"].as_array().into_iter().flatten().take(128){
+                        if ui.button(format!("Revise measurement {}",m["id"])).clicked(){
+                            let edit=serde_json::json!({"kind":"measurement_limits","measurement_id":m["id"],"expected_mm":m["limits_mm"],"replacement_mm":m["limits_mm"],"evidence":""});
+                            let request=parametric_view::revision_template(&r.document_key,model,&content["revision_id"],edit);
+                            self.editor=serde_json::to_string_pretty(&request).unwrap_or_default();self.editor_title="parametric-scenario-edit.json".into();
+                        }
+                    }
+                });
+            }
+        }
         if !self.editor_title.is_empty(){
             ui.separator();ui.heading("Review template");ui.label("Enter explicit sources, limits and confirmations. Saving does not approve an analysis.");
             if let Ok(mut value)=serde_json::from_str::<Value>(&self.editor){
@@ -581,7 +604,11 @@ impl eframe::App for Workbench{
                     let max=contribution.as_ref().unwrap().values().copied().map(f64::abs).fold(0.0_f64,f64::max);
                     ui.label(format!("Linked-variable share: blue negative · orange positive · gray unavailable · max |share| {:.2}%",max*100.0));
                 }
-                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref(),contribution.as_ref());
+                let nominal=self.project.report.as_ref().filter(|r|self.report_current&&r.job==Job::ParametricTargets)
+                    .and_then(|r|r.payload["targets"].as_array().and_then(|v|v.get(self.report_item)))
+                    .zip(self.geometry.as_ref()).and_then(|(item,g)|parametric_view::nominal_annotation(item,g));
+                if nominal.is_some(){ui.small("Gold: projected nominal dimension · teal: actual native witnesses / projection link.");}
+                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref(),contribution.as_ref(),nominal.as_ref());
             }else{ui.centered_and_justified(|ui|{ui.label("Attach the three Drafton exchange files or import STEP to begin.");});}
         });
     }

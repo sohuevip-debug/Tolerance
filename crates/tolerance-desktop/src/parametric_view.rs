@@ -15,9 +15,69 @@ pub fn face_map(item:&Value,g:&Geometry)->BTreeMap<FaceKey,f64>{
         if g.parametric_patches.iter().any(|p|p.key==k&&p.occt_tshape_id==id){map.insert(k,x);}
     }}map
 }
+/// Do not trust coordinates without the currently loaded native witnesses.
+pub fn nominal_annotation(item:&Value,g:&Geometry)->Option<crate::annotation::ParametricAnnotation>{
+    fn point(v:&Value)->Option<[f64;3]>{
+        let x:[f64;3]=serde_json::from_value(v.clone()).ok()?;
+        x.iter().all(|x|x.is_finite()).then_some(x)
+    }
+    let geometry=&item["geometry"];
+    let a=point(&geometry["point_a_mm"])?;let b=point(&geometry["point_b_mm"])?;
+    for (w,expected) in [(&item["a"],a),(&item["b"],b)]{
+        let k=key(&w["face"])?;let id=w["occt_tshape_id"].as_u64()?;
+        let uv:[f64;2]=serde_json::from_value(w["uv"].clone()).ok()?;
+        if uv.iter().any(|x|!x.is_finite()){return None}
+        let p=g.parametric_patches.iter().find(|p|p.key==k&&p.occt_tshape_id==id)?;
+        let q=p.sample(uv[0],uv[1]).ok()?.point_mm;
+        if q.iter().zip(expected).any(|(x,y)|!x.is_finite()||(*x-y).abs()>1e-8*(1.0+x.abs().max(y.abs()))){return None}
+    }
+    let start=point(&geometry["annotation_start_mm"])?;
+    let end=point(&geometry["annotation_end_mm"])?;
+    let value=geometry["value_mm"].as_f64().filter(|v|v.is_finite())?;
+    Some(crate::annotation::ParametricAnnotation{a,b,start,end,value})
+}
+/// Build an explicit edit request; user supplies revision IDs, reviewer,
+/// changed values and evidence. Neither saving nor viewing authorizes it.
+pub fn revision_template(document:&str,model:&Value,parent:&Value,edit:Value)->Value{
+    serde_json::json!({"document_key":document,"parent_revision_id":parent.as_str().unwrap_or(""),
+        "revision_id":"","reviewer":"","source":"","model":model,"edits":[edit]})
+}
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricTargets=>{
+            ui.heading(format!("Functional target · {}",text(&item["id"])));
+            ui.label(format!("Nominal: {} mm",text(&item["geometry"]["value_mm"])));
+            ui.label(format!("Kind: {} · limits: {}",text(&item["kind"]),text(&item["limits_mm"])));
+            ui.label(format!("Native A: {} · B: {}",text(&item["a_trim_classifier"]),text(&item["b_trim_classifier"])));
+            ui.label(format!("Geometry error sum: {} mm",text(&item["geometric_error_sum_mm"])));
+            ui.label(text(&item["status"]));
+            for (name,w) in [("Witness A",&item["a"]),("Witness B",&item["b"])]{
+                if let Some(f)=key(&w["face"]){
+                    if ui.selectable_label(selected.as_ref()==Some(&f),format!("{name} · {} #{} · UV {}",f.occurrence_key,f.topology_id,text(&w["uv"]))).clicked(){*selected=Some(f);show_geometry=true;}
+                }
+            }
+            if ui.button("Show nominal witness dimension").clicked(){
+                if let Some(f)=key(&item["a"]["face"]){*selected=Some(f);show_geometry=true;}
+            }
+            if let Some(paths)=item["path_search"]["paths"].as_array(){
+                ui.collapsing(format!("Reviewed graph paths ({})",paths.len()),|ui|{
+                    ui.label(format!("Incomplete search: {}",text(&item["path_search"]["incomplete"])));
+                    for path in paths.iter().take(32){ui.label(format!("{} · contacts {}",text(&path["occurrences"]),text(&path["contact_ids"])));}
+                });
+            }
+            ui.small("Nominal witness geometry; graph paths are connectivity only. A reviewed input is not a solved tolerance chain.");
+        }
+        Job::ParametricScenarioEdit=>{
+            ui.heading(format!("Revision {} → {}",text(&report["parent_revision_id"]),text(&report["revision_id"])));
+            ui.label(format!("Reviewer: {} · source: {}",text(&report["reviewer"]),text(&report["source"])));
+            ui.label(format!("{} · {}",text(&item["category"]),text(&item["object_id"])));
+            ui.label(format!("Before: {}",text(&item["before"])));
+            ui.label(format!("After: {}",text(&item["after"])));
+            ui.label(format!("Evidence: {}",text(&item["evidence"])));
+            ui.colored_label(Color32::YELLOW,"No solve performed on revised model; previous solver results are invalid.");
+            ui.label(format!("Process review required: {}",text(&report["process_review_required_for_variables"])));
+        }
         Job::ParametricKnowledge=>{
             ui.heading("Reviewed knowledge suggestion");
             ui.label(format!("Catalog {} · revision {}",text(&report["catalog_id"]),text(&report["catalog_revision"])));

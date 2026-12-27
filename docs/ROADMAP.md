@@ -654,3 +654,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Revisioned joint parametric scenario edits (development only)
 - `--brep exchange.json --parametric-edit-scenario request.json`: reviewed expected-old/new changes for shared variable bounds, functional limits and same-kind contact gaps; explicitly add a regenerated reviewed native functional target or remove by matching expected limits; optional explicit manufacturing case replacement. Preserve geometry, body poses, effects/bindings and contact semantics; reject duplicates and stale expectations; run existing input validation only, not solver. Return before/after audit, process-review flags and serializable revised propagation scenario; old results invalid. No compile/tests.
+
+### Functional target and scenario revision workbench (development only)
+- Two workbench jobs (44 total); view nominal native witness annotations and graph path inventory, with projected endpoints visibly separate from actual witnesses. Require current report and loaded native face/UV agreement. Reviewed numerical revision panel displays before/after evidence, provides explicit bounds/limits edit templates and exports revised scenario for a separate propagation job. No automatic solve, new geometry inference or PMI writeback. No compile/tests.

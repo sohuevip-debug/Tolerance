@@ -59,14 +59,15 @@ impl Preview{
         if g.parametric_patches.len()>512{truncated=true;}
         Self{segments,truncated}
     }
-    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>,contribution:Option<&BTreeMap<FaceKey,f64>>){
+    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>,contribution:Option<&BTreeMap<FaceKey,f64>>,parametric:Option<&crate::annotation::ParametricAnnotation>){
         let size=ui.available_size().max(Vec2::new(100.,100.));
         let (rect,response)=ui.allocate_exact_size(size,egui::Sense::click());
         let painter=ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect,8.,Color32::from_rgb(15,23,35));
-        if self.segments.is_empty(){painter.text(rect.center(),egui::Align2::CENTER_CENTER,"No supported finite trim witnesses",egui::FontId::proportional(14.),Color32::GRAY);return}
+        if self.segments.is_empty()&&parametric.is_none(){painter.text(rect.center(),egui::Align2::CENTER_CENTER,"No supported finite trim witnesses",egui::FontId::proportional(14.),Color32::GRAY);return}
         let(mut lo,mut hi)=([f64::INFINITY;2],[f64::NEG_INFINITY;2]);
         for s in &self.segments{for q in [view.project(s.a),view.project(s.b)]{for j in 0..2{lo[j]=lo[j].min(q[j]);hi[j]=hi[j].max(q[j]);}}}
+        if let Some(a)=parametric{for q in [a.a,a.b,a.start,a.end].map(|p|view.project(p)){for j in 0..2{lo[j]=lo[j].min(q[j]);hi[j]=hi[j].max(q[j]);}}}
         let center=[lo[0]/2.+hi[0]/2.,lo[1]/2.+hi[1]/2.];
         let scale=((rect.width() as f64*0.88)/(hi[0]-lo[0]).max(1e-9)).min((rect.height() as f64*0.88)/(hi[1]-lo[1]).max(1e-9))*zoom as f64;
         if !scale.is_finite(){return}
@@ -93,7 +94,8 @@ impl Preview{
             }
         }
         if click.is_some(){*selected=best.map(|(_,key)|key.clone())}
-        if let Some(a)=annotation{crate::annotation::draw(&painter,rect,a,map);}
+        if let Some(a)=parametric{crate::annotation::draw_parametric(&painter,rect,a,map);}
+        else if let Some(a)=annotation{crate::annotation::draw(&painter,rect,a,map);}
         painter.text(Pos2::new(rect.left()+12.,rect.top()+12.),egui::Align2::LEFT_TOP,
             "Finite trim schematic · no solid visibility / collision rendering",egui::FontId::proportional(12.),Color32::LIGHT_GRAY);
     }
