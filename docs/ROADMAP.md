@@ -750,3 +750,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Fixed-manufacturing-state common floating qualification (development only)
 - `--floating-case-qualification trim.json cylinders.json request.json`: reuse the compiled bounded first-order model, freeze the manufacturing columns in reviewed variable order, and search a shared adjustable configuration for selected dimensions, material-aware axis zones, gauges, slabs, patterns, cylindrical fields or explicitly node-only profile limits. Report witness / proven model-infeasible / unresolved / outside-domain separately, optional base feasibility diagnosis and normalized/decoded motion vectors. No manufactured solid, nonlinear seating or statistical yield claim. No compile/tests.
+
+### Floating fixed-state route comparison (development only)
+- `--floating-case-process-options trim.json cylinders.json request.json`: reuse route partition/cost rules and one compiled conditional floating case analysis; compare explicit disjoint case sets by numerical common-configuration existence bounds, uncertainty and externally supplied cost. Distinguish modeled cost per witnessed record from physical accepted-unit cost; report Pareto options and reviewed finite-policy candidate only. No fabrication yield, route causality or compile/tests.

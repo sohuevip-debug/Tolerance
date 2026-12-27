@@ -96,8 +96,13 @@ pub(crate) fn validate_route_membership(r:&Request)->Result<(),String>{
     }
     let ids:BTreeSet<_>=a.model.cases.iter().map(|v|v.id.as_str()).collect();
     if ids.len()!=a.model.cases.len()||ids.iter().any(|id|!present(id)||*id=="nominal"){return Err("invalid or duplicate route case identity".into())}
+    validate_case_partition(&r.routes,&r.baseline_route_id,&ids)
+}
+/// Common explicit case-to-route partition and cost provenance validation.
+pub(crate) fn validate_case_partition(route_inputs:&[Route],baseline_route_id:&str,ids:&BTreeSet<&str>)->Result<(),String>{
+    if !(2..=16).contains(&route_inputs.len())||ids.is_empty(){return Err("invalid route partition inventory".into())}
     let mut seen=BTreeSet::new();let mut routes=BTreeSet::new();
-    for route in &r.routes{
+    for route in route_inputs{
         if !present(&route.id)||!routes.insert(route.id.as_str())||!present(&route.process_evidence)||!present(&route.cost_evidence)||
             !cost::cost(route.recurring_cost_per_started_unit)||!cost::cost(route.setup_cost_per_lot)||
             route.case_ids.is_empty()||route.case_ids.len().saturating_add(route.unrepresented_records)>100_000||
@@ -108,7 +113,7 @@ pub(crate) fn validate_route_membership(r:&Request)->Result<(),String>{
             if !ids.contains(id.as_str())||!seen.insert(id.as_str()){return Err("route case IDs must be distinct, reviewed and assigned once".into())}
         }
     }
-    if seen!=ids||!routes.contains(r.baseline_route_id.as_str()){return Err("all model cases must be assigned exactly once and baseline route must exist".into())}
+    if &seen!=ids||!routes.contains(baseline_route_id){return Err("all model cases must be assigned exactly once and baseline route must exist".into())}
     Ok(())
 }
 pub fn evaluate(exchange:&Exchange,cylinders:&fit::CylinderTrimInput,r:&Request)->Result<Report,String>{
