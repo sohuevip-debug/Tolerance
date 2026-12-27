@@ -563,3 +563,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 ### Native parametric candidate and reviewed trim cover (development only)
 - Drafton source adapter exports exact mapped native cone, sphere, ring torus and nonperiodic NURBS support with native edge P-curve basis inventory. Unapproved records abstain in all solvers.
 - Review CLI promotes selected identity-bound candidates into conservative rectangular UV covers from positive-weight clamped P-curve hulls and native bounds, with mandatory chart coverage, normal orientation and NURBS regularity evidence. Holes and nonrectangular boundaries are over-covered, not clipped; a non-enclosed cover cannot establish failure. Native build, branch integration validation and real models remain untested.
+
+### Periodic support (development only)
+- Native compact cyclic OCCT NURBS axes use CAD-IR exact knot/pole/weight expansion over the reviewed chart candidate; solver accepts general nonclamped active intervals with C1 internal joins. Compact periodic P-curve control hulls cover every period without sampling. Chart and regularity approval still mandatory; bounded expansion, no arbitrary seam reparameterization or exact trim clipping. No build/tests.

@@ -1,4 +1,4 @@
-//! Restricted, nonperiodic, positive-weight tensor-product NURBS.
+//! Positive-weight tensor-product NURBS, including exact unwrapped periodic bases.
 //! Control net is [u][v], knots expanded with multiplicity; C1 interior only.
 use super::*;
 use serde::{Serialize,Deserialize};
@@ -20,19 +20,24 @@ fn axis(k:&[f64],p:usize,n:usize)->bool{
     if !(2..=8).contains(&p)||n<=p||n>256||k.len()!=n+p+1||
         !k.iter().all(|v|v.is_finite())||!k.windows(2).all(|w|w[1]>=w[0])||
         k[p]>=k[n]||!(k[n]-k[p]).is_finite() {return false}
-    if !k[..=p].iter().all(|v|*v==k[p])||!k[n..].iter().all(|v|*v==k[n]) {return false}
-    let mut i=p+1;
-    while i<n {
+    // An unwrapped periodic basis need not be clamped. Only the active
+    // interval [k[p], k[n]] is evaluable; every internal join must be C1.
+    let mut i=0;
+    while i<k.len() {
         let start=i;
-        if k[i]<=k[p]||k[i]>=k[n]{return false}
-        while i<n&&k[i]==k[start]{i+=1}
-        if i-start>=p{return false}
+        while i<k.len()&&k[i]==k[start]{i+=1}
+        let m=i-start;
+        if m>p+1||(k[start]>k[p]&&k[start]<k[n]&&m>=p){return false}
     }
     true
 }
 fn basis(k:&[f64],p:usize,n:usize,t:f64)->(Vec<f64>,Vec<f64>){
     let mut b=vec![0.0;k.len()-1];
-    if t==k[n] {b[n-1]=1.0}
+    if t==k[n] {
+        // Left limit at active end; unlike a clamped basis, exterior knots
+        // remain present and repeated knots can move the final nonzero span.
+        if let Some(i)=(0..n).rev().find(|&i|k[i]<t&&k[i+1]==t){b[i]=1.0}
+    }
     else {for i in 0..b.len(){if k[i]<=t&&t<k[i+1]{b[i]=1.0;break}}}
     let mut lower=Vec::new();
     for d in 1..=p{

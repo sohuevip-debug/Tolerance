@@ -73,19 +73,32 @@ impl PCurve {
     /// Full basis hull is used even when the edge only uses a sub-interval.
     fn hull(&self)->Result<[[f64;2];2],String>{
         let n=self.poles.len();let d=self.degree as usize;
-        if !self.nurbs_found||self.periodic||!(1..=32).contains(&d)||n<=d||n>4096||
+        if !self.nurbs_found||!(1..=32).contains(&d)||n<=d||n>4096||
             self.knots.len()!=self.multiplicities.len()||self.knots.len()<2||
             !self.knots.iter().all(|x|x.is_finite())||!self.knots.windows(2).all(|w|w[0]<w[1])||
             !self.multiplicities.iter().all(|m|*m>0&&*m<=d as i32+1)||
-            self.multiplicities.iter().map(|m|*m as usize).sum::<usize>()!=n+d+1||
-            self.multiplicities.first()!=Some(&(d as i32+1))||self.multiplicities.last()!=Some(&(d as i32+1))||
             !interval(self.range)||!interval(self.basis_range)||
             self.basis_range[0]!=self.knots[0]||self.basis_range[1]!=self.knots[self.knots.len()-1]||
-            self.range[0]<self.basis_range[0]||self.range[1]>self.basis_range[1]||
             self.poles.iter().flatten().any(|x|!x.is_finite())||
             (self.rational&&self.weights.len()!=n)||
             (!self.weights.is_empty()&&(self.weights.len()!=n||self.weights.iter().any(|w|!w.is_finite()||*w<=0.))) {
             return Err("unsupported or inconsistent exact pcurve basis".into())
+        }
+        let sum=self.multiplicities.iter().map(|m|*m as usize).sum::<usize>();
+        if self.periodic {
+            // Native compact OCCT periodic curve. Its entire cyclic control
+            // hull contains every period; parameter range may cross the seam.
+            let seam=self.multiplicities[0] as usize;
+            let period=self.knots[self.knots.len()-1]-self.knots[0];
+            if seam>d||self.multiplicities.last()!=self.multiplicities.first()||
+                self.multiplicities.iter().any(|m|*m as usize>d)||sum!=n+seam||
+                !period.is_finite()||period<=0.0||(self.range[1]-self.range[0])>period*64.0{
+                return Err("unsupported periodic pcurve convention or span".into())
+            }
+        }else if sum!=n+d+1||self.multiplicities.first()!=Some(&(d as i32+1))||
+            self.multiplicities.last()!=Some(&(d as i32+1))||
+            self.range[0]<self.basis_range[0]||self.range[1]>self.basis_range[1] {
+            return Err("unsupported nonperiodic pcurve basis".into())
         }
         let mut b=[[f64::INFINITY,f64::NEG_INFINITY];2];
         for pole in &self.poles{for j in 0..2{b[j][0]=b[j][0].min(pole[j]);b[j][1]=b[j][1].max(pole[j]);}}
