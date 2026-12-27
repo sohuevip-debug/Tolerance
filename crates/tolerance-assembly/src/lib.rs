@@ -292,3 +292,5 @@ pub mod parametric_semantic_feedback;
 pub mod parametric_knowledge;
 
 pub mod parametric_datum_targets;
+
+pub mod parametric_contribution;
