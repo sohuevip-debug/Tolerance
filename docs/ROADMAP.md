@@ -774,3 +774,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Fixed-state structural influence screening (development only)
 - Compile signed nonzero coefficient support from existing mate, datum, probe, zone and slab rows for the reviewed fixed-state acceptance scope. Separate direct coefficients from conservative adjustable-column connectivity; cap ranked shared-support candidate pairs at 64. Never infer perturbation steps, physical sensitivity, covariance or approval. No new geometry engine or tests.
+
+### Explicit two-variable coupled qualification (development only)
+- `--floating-case-interactions trim.json cylinders.json request.json`: same reviewed floating model, one anchor and 1–10 documented variable pairs with signed steps in their original units. Generate A, B, A+B cases without clipping; reuse aggregate case search limits and compare binary existence contrast with unresolved intervals. Structural shared factors are included for investigation, never proof of causal interaction. No probability, derivative, physical seating or tests.

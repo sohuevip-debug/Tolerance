@@ -343,3 +343,5 @@ pub mod floating_case_sensitivity;
 pub mod floating_datum_diagnostics;
 
 pub mod floating_influence;
+
+pub mod floating_case_interactions;
