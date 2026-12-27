@@ -672,3 +672,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Multi-target local sensitivity matrix and screening (development only)
 - `--parametric-joint-sensitivity request.json` reuses the existing nonlinear sensitivity run. Additional near-active contact inequality state changes invalidate smooth local slopes. Report fixed/unknown/unstable variables separately, signed interval-weighted excursions, complete-only local linear box projections and scaled matrix rank, shared same/opposing-sign screening candidates. Never treat local projection as a nonlinear bound or automatically remove a variable. No new solver or compile/tests.
+
+### Reviewed optimization-to-engineering handoff (development only)
+- `--parametric-allocation-review request.json` re-evaluates the original paired comparison, validates exact level IDs, scales, costs and per-variable evidence, then applies explicit sample-policy/cost/paired-change/regression gates. Failed gate yields no revision. An independently specified manufacturing domain edit (not auto-scaled) may pass through the existing revision API with expected-old checks. Retain old-domain comparison provenance, require fresh process evidence and reanalysis; no CAD/PMI writeback or manufacturing release. No compile/tests.
