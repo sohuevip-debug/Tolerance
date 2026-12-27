@@ -48,11 +48,22 @@ pub struct CornerCoupling{
     pub opposing_controlling_endpoint_ids:Vec<String>,
 }
 #[derive(Debug,Serialize)]
+pub struct VariablePriority{
+    pub variable_id:String,pub unit:String,pub signed_bounds:[f64;2],
+    pub bound_faces:Vec<FaceKey>,pub stable_or_fixed_target_count:usize,
+    pub candidate_target_ids:Vec<String>,pub unresolved_target_ids:Vec<String>,
+    pub max_stable_excursion_mm:Option<f64>,
+    pub max_relative_excursion:Option<f64>,
+    pub nominal_margin_consumption_target_ids:Vec<String>,
+    pub review_status:&'static str,
+}
+#[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub basis:&'static str,pub columns:Vec<Column>,pub targets:Vec<Target>,
     pub shared_candidates:Vec<Shared>,pub complete_stable_matrix:bool,pub local_scaled_matrix_rank:Option<usize>,
     pub controlling_corner_couplings:Vec<CornerCoupling>,pub all_local_linearized_box_projections_within_limits:Option<bool>,
     pub sensitivity:sensitivity::Report,
+    pub variable_priorities:Vec<VariablePriority>,
 }
 pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     if !r.relative_screening_threshold.is_finite()||!(0.0..=1.0).contains(&r.relative_screening_threshold){
@@ -157,9 +168,53 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
                 shared_nonzero_stable_variable_ids:shared,same_controlling_endpoint_ids:same,opposing_controlling_endpoint_ids:opposing});
         }
     }}
+    // Aggregate per-variable evidence across targets without summing relative
+    // scores from different functional dimensions. Unknown rows never rank as zero.
+    let mut variable_priorities=Vec::with_capacity(columns.len());
+    for (k,col) in columns.iter().enumerate(){
+        let mut stable_count=0;let mut candidate=Vec::new();let mut unresolved=Vec::new();
+        let mut margin_targets=Vec::new();let mut maximum:Option<f64>=None;let mut relative:Option<f64>=None;
+        for t in &targets{
+            let c=&t.cells[k];
+            if c.screening_status=="candidate_for_review"{candidate.push(t.measurement_id.clone());}
+            if let Some(x)=c.stable_excursion_mm{
+                stable_count+=1;maximum=Some(maximum.map_or(x,|v|v.max(x)));
+                if let Some(q)=c.fraction_of_largest_stable_excursion{relative=Some(relative.map_or(q,|v|v.max(q)));}
+                // Does this single stable affine term consume the entire
+                // nonnegative nominal margin on either side?
+                if let Some([lo,hi])=c.linearized_deviation_mm{
+                    let lower=t.nominal_mm-t.limits_mm[0];let upper=t.limits_mm[1]-t.nominal_mm;
+                    if (lower>=0.0&&lo<0.0&&-lo>=lower)||(upper>=0.0&&hi>0.0&&hi>=upper){
+                        margin_targets.push(t.measurement_id.clone());
+                    }
+                }
+            }else{unresolved.push(t.measurement_id.clone());}
+        }
+        let fixed=col.signed_bounds==[0.0,0.0];
+        let review_status=if fixed{"fixed_zero_interval"}else if !margin_targets.is_empty(){"local_margin_consumption_review"}
+            else if !unresolved.is_empty(){"incomplete_keep_for_review"}
+            else if !candidate.is_empty(){"screened_candidate_for_review"}
+            else{"low_local_excursion_not_excluded"};
+        let faces=s.bindings.iter().filter(|b|b.variable_id==col.variable_id).map(|b|b.face.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        variable_priorities.push(VariablePriority{variable_id:col.variable_id.clone(),unit:col.unit.clone(),signed_bounds:col.signed_bounds,
+            bound_faces:faces,stable_or_fixed_target_count:stable_count,candidate_target_ids:candidate,unresolved_target_ids:unresolved,
+            max_stable_excursion_mm:maximum,max_relative_excursion:relative,nominal_margin_consumption_target_ids:margin_targets,review_status});
+    }
+    // Priority evidence is diagnostic only. Model variable order is preserved
+    // in columns/cells and in all numerical vectors.
+    fn priority_rank(status:&str)->usize{match status{
+        "local_margin_consumption_review"=>0,"incomplete_keep_for_review"=>1,
+        "screened_candidate_for_review"=>2,"low_local_excursion_not_excluded"=>3,_=>4,
+    }}
+    variable_priorities.sort_by(|a,b|priority_rank(a.review_status).cmp(&priority_rank(b.review_status))
+        .then(b.nominal_margin_consumption_target_ids.len().cmp(&a.nominal_margin_consumption_target_ids.len()))
+        .then(b.unresolved_target_ids.len().cmp(&a.unresolved_target_ids.len()))
+        .then(b.candidate_target_ids.len().cmp(&a.candidate_target_ids.len()))
+        .then(b.max_relative_excursion.unwrap_or(0.0).total_cmp(&a.max_relative_excursion.unwrap_or(0.0)))
+        .then(a.variable_id.cmp(&b.variable_id)));
     let complete=targets.iter().all(|t|t.complete_stable_linearization);
     let joint_projection=if targets.iter().any(|t|t.local_box_projection_within_limits==Some(false)){Some(false)}else if complete{Some(true)}else{None};
     let local_scaled_matrix_rank=if complete{Some(crate::mobility::rank(&matrix)?)}else{None};
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local two-scale nonlinear manufacturing sensitivity, screened by each variable's reviewed signed interval. Unknown derivatives remain absent; complete linear box projections are diagnostic only and cannot bound nonlinear errors. Shared signs refer to measured value, not quality improvement or process correlation. Controlling local corners describe only complete affine rows and may not be the true nonlinear extrema. No variable is automatically excluded.",
-        columns,targets,shared_candidates,complete_stable_matrix:complete,local_scaled_matrix_rank,controlling_corner_couplings:corner_couplings,all_local_linearized_box_projections_within_limits:joint_projection,sensitivity:solved})
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local two-scale nonlinear manufacturing sensitivity, screened by each variable's reviewed signed interval. Unknown derivatives remain absent; complete linear box projections are diagnostic only and cannot bound nonlinear errors. Shared signs refer to measured value, not quality improvement or process correlation. Controlling local corners describe only complete affine rows and may not be the true nonlinear extrema. Variable review priorities preserve missing target evidence and single-term nominal margin consumption; they are not a variance allocation. No variable is automatically excluded.",
+        columns,targets,shared_candidates,complete_stable_matrix:complete,local_scaled_matrix_rank,controlling_corner_couplings:corner_couplings,all_local_linearized_box_projections_within_limits:joint_projection,sensitivity:solved,variable_priorities})
 }
