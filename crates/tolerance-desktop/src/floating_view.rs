@@ -243,10 +243,14 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
         for t in profiles{
             ui.group(|ui|{
                 ui.strong(t["id"].as_str().unwrap_or("Profile field"));
-                ui.label(format!("Continuous outer profile: {} · limits: {}",interval(&t["outer_profile_bounds_mm"]),interval(&t["limits_mm"])));
+                ui.label(format!("Node outer bounds: {} · limits: {}",interval(&t["outer_node_bounds_mm"]),interval(&t["limits_mm"])));
+                if t["confirmed_interpolation_model"].as_bool()==Some(true){
+                    ui.label(format!("Modeled interpolated profile outer bounds: {}",interval(&t["outer_profile_bounds_mm"])));
+                }else{ui.colored_label(Color32::YELLOW,"Interpolation model not confirmed; node-only evidence.");}
                 ui.label(format!("Angular interpolation remainder: {} mm · exported geometry error (separate): {} mm",t["interpolation_remainder_mm"],t["geometry_error_mm"]));
                 if t["witnessed_node_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness violates a profile node");}
-                else if t["outer_bounds_within_limits"].as_bool()==Some(true){ui.colored_label(Color32::GREEN,"Conditional inclusion of modeled profile");}
+                else if t["confirmed_interpolation_model"].as_bool()==Some(true)&&t["outer_bounds_within_limits"].as_bool()==Some(true){ui.colored_label(Color32::GREEN,"Conditional inclusion of modeled profile");}
+                else if t["node_outer_within_limits"].as_bool()==Some(true){ui.colored_label(Color32::YELLOW,"Node bounds included; whole-field verdict unresolved");}
                 else{ui.colored_label(Color32::YELLOW,"Profile unresolved");}
                 if let Ok(key)=serde_json::from_value::<FaceKey>(t["face"].clone()){if ui.small_button("Select profile face").clicked(){*selected=Some(key);navigate=true;}}
             });

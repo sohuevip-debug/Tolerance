@@ -768,3 +768,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Modeled profile and floating diagnostics workbench (development only)
 - Add two jobs (67 total), show necessary/sufficient profile search evidence and inward limits, per-variable challenge transition bounds and selected datum stage release comparison, nominal face links and stamped engineering report. No finite pose preview, physical datum change, yield or compile/tests.
+
+### Legacy profile report evidence boundary (development only)
+- Preserve node outer bounds and node inclusion separately. Only explicitly confirmed interpolation exposes modeled whole-field outer bounds/inclusion in the original floating report and desktop. Older requests without confirmation default to node-only evidence; no manufactured geometry certificate or compile/tests.

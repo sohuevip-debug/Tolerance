@@ -36,7 +36,8 @@ pub struct Trace{
     pub id:String,pub face:FaceKey,pub nodes_mm:Vec<V>,pub normals_world:Vec<V>,
     pub probe_indices:Vec<usize>,pub coefficients_mm_per_unit:Vec<Vec<f64>>,
     pub interpolation_remainder_mm:f64,pub geometry_error_mm:f64,pub confirmed_interpolation_model:bool,
-    pub limits_mm:be::Interval,pub outer_profile_bounds_mm:Option<be::Interval>,
+    pub limits_mm:be::Interval,pub outer_node_bounds_mm:Option<be::Interval>,pub node_outer_within_limits:Option<bool>,
+    pub outer_profile_bounds_mm:Option<be::Interval>,
     pub outer_bounds_within_limits:Option<bool>,pub witnessed_node_violation:bool,
 }
 fn finite(v:V)->bool{v.iter().all(|x|x.is_finite()&&x.abs()<=1e12)}
@@ -154,7 +155,7 @@ pub(crate) fn append(scene:&ValidatedScene,planes:&contact::TrimInput,cylinders:
         }
         out.push(Trace{id:q.id.clone(),face:q.face.clone(),nodes_mm:nodes,normals_world:normals,probe_indices,
             coefficients_mm_per_unit:coefficients,interpolation_remainder_mm:remainder,geometry_error_mm:face.geometric_error_mm,confirmed_interpolation_model:q.confirmed_interpolation_model,limits_mm:q.limits_mm,
-            outer_profile_bounds_mm:None,outer_bounds_within_limits:None,witnessed_node_violation:false});
+            outer_node_bounds_mm:None,node_outer_within_limits:None,outer_profile_bounds_mm:None,outer_bounds_within_limits:None,witnessed_node_violation:false});
     }Ok(out)
 }
 /// Sufficient node limits for the entire reviewed interpolated field.
@@ -179,6 +180,13 @@ pub(crate) fn finish(traces:&mut [Trace],report:&be::Report)->Result<(),String>{
             let q=report.outputs.get(i).ok_or("missing profile node output")?;
             t.witnessed_node_violation|=q.witnessed_violation;
             if let Some(b)=q.outer_bounds_mm{range=Some(range.map_or(b,|a|be::Interval(a.0.min(b.0),a.1.max(b.1))));}
+        }
+        t.outer_node_bounds_mm=range;
+        t.node_outer_within_limits=range.map(|b|b.0>=t.limits_mm.0&&b.1<=t.limits_mm.1);
+        if !t.confirmed_interpolation_model{
+            // Do not publish a whole-field verdict from unconfirmed node
+            // interpolation. Node-only evidence remains available.
+            t.outer_profile_bounds_mm=None;t.outer_bounds_within_limits=None;continue
         }
         if let Some(b)=range{
             let e=t.interpolation_remainder_mm;
