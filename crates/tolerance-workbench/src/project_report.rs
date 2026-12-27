@@ -39,12 +39,44 @@ fn target_table(out:&mut String,v:&Value){
     }
     if rows.len()>256{let _=writeln!(out,"\n{} additional target rows omitted; see the complete JSON report.",rows.len()-256);}
 }
+fn render_shared(out:&mut String,v:&Value){
+    out.push_str("\n### Shared axial target intervals\n\n");
+    out.push_str("| Target | Nominal mm | Worst min mm | Worst max mm | Acceptance mm | Individual decision |\n|---|---:|---:|---:|---|---|\n");
+    for o in v["outputs"].as_array().into_iter().flatten().take(64){
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(o,&["id"]),first(o,&["nominal_mm"]),first(o,&["worst_min_mm"]),first(o,&["worst_max_mm"]),first(o,&["acceptance_limits_mm"]),first(o,&["worst_case_pass"]));
+    }
+    out.push_str("\nInterval-span contributions are descriptive worst-case widths, not statistical variance contributions, yield or physical clearance. Zero total span has no share.\n");
+    match crate::shared_review::contributions(v){
+        Ok(targets)=>for t in targets{
+            let _=writeln!(out,"\n**{}** · total span {:.6} mm\n",cell(&t.target_id),t.total_span_mm);
+            out.push_str("| Variable | Signed coefficient | Contribution interval mm | Span mm | Span share |\n|---|---:|---|---:|---:|\n");
+            for c in t.variables.iter().filter(|c|c.coefficient!=0.){
+                let pct=c.span_share.map(|x|format!("{:.2}%",100.*x)).unwrap_or_else(||"—".into());
+                let _=writeln!(out,"| {} | {:+.6} | [{:+.6}, {:+.6}] | {:.6} | {} |",cell(&c.variable_id),c.coefficient,c.signed_interval_mm[0],c.signed_interval_mm[1],c.span_mm,pct);
+            }
+        },
+        Err(e)=>{let _=writeln!(out,"\nContribution evidence unavailable: {}",cell(&e));}
+    }
+    if let Some(o)=v.get("optimization").filter(|v|v.is_object()){
+        out.push_str("\n### New symmetric allocation proposal (not applied)\n");
+        metrics(out,o,&["status"]);metrics(out,&o["allocation"],&["cost_model_source","surrogate_cost","dual_cost_lower_bound","relative_optimality_gap"]);
+        out.push_str("\n| Variable | Proposed half-width mm | Source |\n|---|---:|---|\n");
+        for a in o["allocation"]["allocations"].as_array().into_iter().flatten().take(128){
+            let _=writeln!(out,"| {} | {} | {} |",first(a,&["variable_id"]),first(a,&["half_width"]),first(a,&["source"]));
+        }
+        out.push_str("\n| Target | Proposed minimum mm | Proposed maximum mm | Limits mm |\n|---|---:|---:|---|\n");
+        for a in o["proposed_outputs"].as_array().into_iter().flatten().take(64){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(a,&["id"]),first(a,&["worst_min_mm"]),first(a,&["worst_max_mm"]),first(a,&["acceptance_limits_mm"]));
+        }
+    }
+}
 fn render(out:&mut String,r:&Report)->Result<(),String>{
     let _=writeln!(out,"\n## {}\n\nReport SHA-256: `{}`",cell(r.job.label()),report_hash(r)?);
     let v=&r.payload;
     metrics(out,v,&["status","basis","model","format","search_incomplete","candidate_search_incomplete","omitted_search_pairs",
         "requires_engineering_confirmation","locally_satisfied","nominal_within_all_limits","meets_reviewed_risk_policy","recommended_index",
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
+    if matches!(r.job,Job::Shared|Job::OptimizeShared){render_shared(out,v);}
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
     if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingHighdimensional|Job::FloatingObservedCover|Job::FloatingObservedRouteOptions|Job::FloatingDatumDiagnostics){

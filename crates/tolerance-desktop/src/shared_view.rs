@@ -41,6 +41,29 @@ pub fn show(ui:&mut egui::Ui,data:&Value,selected:&mut Option<FaceKey>)->bool{
             });
         });
     });
+    ui.collapsing("Worst-case interval-span contribution by target",|ui|{
+        ui.small("Signed interval width share, not variance contribution or manufacturing yield.");
+        match tolerance_workbench::shared_review::contributions(data){
+            Ok(targets)=>for t in targets{
+                ui.collapsing(format!("{} · span {:.6} mm",t.target_id,t.total_span_mm),|ui|{
+                    for c in t.variables.iter().filter(|c|c.coefficient!=0.){
+                        ui.label(format!("{} · coefficient {:+.4} · span {:.6} mm",c.variable_id,c.coefficient,c.span_mm));
+                        if let Some(share)=c.span_share{ui.add(egui::ProgressBar::new(share.clamp(0.,1.) as f32).show_percentage());}
+                        if let Some(v)=vars.iter().find(|v|v["id"].as_str()==Some(c.variable_id.as_str())){
+                            ui.horizontal_wrapped(|ui|{
+                                for end in ["a","b"]{
+                                    if let Ok(k)=serde_json::from_value::<FaceKey>(v["identity"][end].clone()){
+                                        if ui.small_button(format!("{} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);highlight=true;}
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+            },
+            Err(e)=>{ui.colored_label(Color32::YELLOW,e);}
+        }
+    });
     if let Some(opt)=data.get("optimization").filter(|v|v.is_object()){
         ui.heading("Proposed symmetric allocation (not applied)");
         ui.small(opt["status"].as_str().unwrap_or("proposal requires review"));

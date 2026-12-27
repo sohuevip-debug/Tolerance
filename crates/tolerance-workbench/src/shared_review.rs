@@ -215,3 +215,39 @@ pub fn attach_policy(project:&Project,draft:&PolicyDraft,confirmed:bool,dir:&Pat
     if result.is_err(){for name in ["allocation-policy.json","allocation-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
     result
 }
+
+/// Descriptive interval-span contributions computed from existing solver rows.
+/// These are not variance contributions, process correlations or new results.
+#[derive(Clone,Debug,Serialize)]
+pub struct Contribution{
+    pub variable_id:String,pub coefficient:f64,pub signed_interval_mm:[f64;2],pub span_mm:f64,pub span_share:Option<f64>,
+}
+#[derive(Clone,Debug,Serialize)]
+pub struct TargetContribution{pub target_id:String,pub total_span_mm:f64,pub variables:Vec<Contribution>}
+pub fn contributions(data:&Value)->Result<Vec<TargetContribution>,String>{
+    let vars=data["variables"].as_array().filter(|a|a.len()<=128).ok_or("missing shared variables")?;
+    let outputs=data["outputs"].as_array().filter(|a|a.len()<=64).ok_or("missing shared targets")?;
+    let matrix=data["jacobian_mm_per_mm"].as_array().filter(|a|a.len()==outputs.len()).ok_or("missing shared Jacobian rows")?;
+    let mut results=Vec::new();
+    for (o,row) in outputs.iter().zip(matrix){
+        let id=o["id"].as_str().ok_or("missing target ID")?;
+        let coeff=row.as_array().filter(|a|a.len()==vars.len()).ok_or("invalid shared Jacobian width")?;
+        let mut variables=Vec::new();let mut total=0.;
+        for (v,c) in vars.iter().zip(coeff){
+            let variable_id=v["id"].as_str().ok_or("missing variable ID")?;
+            let coeff=c.as_f64().filter(|x|x.is_finite()).ok_or("invalid coefficient")?;
+            let lo=v["lower_mm"].as_f64().filter(|x|x.is_finite()).ok_or("invalid lower deviation")?;
+            let hi=v["upper_mm"].as_f64().filter(|x|x.is_finite()).ok_or("invalid upper deviation")?;
+            if lo>hi{return Err("invalid shared interval".into())}
+            let a=coeff*lo;let b=coeff*hi;let bounds=[a.min(b),a.max(b)];let span=bounds[1]-bounds[0];
+            if !span.is_finite()||!bounds.iter().all(|x|x.is_finite()){return Err("contribution arithmetic overflow".into())}
+            total+=span;
+            variables.push(Contribution{variable_id:variable_id.into(),coefficient:coeff,signed_interval_mm:bounds,span_mm:span,span_share:None});
+        }
+        if !total.is_finite(){return Err("contribution span overflow".into())}
+        if total>0.{for v in &mut variables{v.span_share=Some(v.span_mm/total);}}
+        variables.sort_by(|a,b|b.span_mm.total_cmp(&a.span_mm).then_with(||a.variable_id.cmp(&b.variable_id)));
+        results.push(TargetContribution{target_id:id.into(),total_span_mm:total,variables});
+    }
+    Ok(results)
+}
