@@ -268,3 +268,5 @@ pub mod parametric_pose;
 pub mod parametric_propagation;
 
 pub mod parametric_sensitivity;
+
+pub mod parametric_quality;

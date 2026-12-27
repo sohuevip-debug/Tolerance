@@ -597,3 +597,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Parametric sensitivity and multi-path diagnostics (development only)
 - `--brep exchange.json --parametric-sensitivity scenario.json`: reviewed shared-variable central differences at h and h/2, one-sided slope consistency, sliding-window state changes, frozen-pose versus reseated response, selected mixed finite-difference interactions and positive-corner nonadditivity. All perturbations share a nominal seed with cold retry. Body contact graph cycle rank, shortest paths and alternative path indicators are connectivity diagnostics only; unresolved or inconsistent derivatives are not certified. No compile/tests.
+
+### Nonlinear parametric process quality (development only)
+- `--brep exchange.json --parametric-quality scenario.json`: reuse shared correlated Gaussian RNG/PSD factor or complete joint empirical records. Re-solve each in-box sample from same nominal seed with optional cold retry, retain out-of-domain and unresolved cases as unknown. Per-measurement conditional moments, quantiles, input/output covariance, associations, bounded issue traces and finite-record pass fraction range; Wilson interval only for all-classified Gaussian model samples. Bounded work; no production-yield, global feasibility or physical collision claim. No compile/tests.
