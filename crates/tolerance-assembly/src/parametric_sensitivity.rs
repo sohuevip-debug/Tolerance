@@ -48,9 +48,15 @@ pub struct VariableReport{
 pub struct MixedSlope{
     pub measurement_id:String,pub mixed_mm_per_unit_product:Option<f64>,
     pub positive_corner_additivity_residual_mm:Option<f64>,
+    /// Corner order: --, -+, +-, ++. Raw observed residuals, not a bound.
+    pub corner_additivity_residuals_mm:[Option<f64>;4],
+    pub maximum_observed_abs_additivity_residual_mm:Option<f64>,
+    pub resolved_corner_count:usize,pub stable_contact_branch:bool,
+    pub stable_mixed_mm_per_unit_product:Option<f64>,pub interaction_status:&'static str,
 }
 #[derive(Debug,Serialize)]
-pub struct InteractionReport{pub a:String,pub b:String,pub slopes:Vec<MixedSlope>,pub cases:Vec<CaseReport>}
+pub struct InteractionReport{pub a:String,pub b:String,pub slopes:Vec<MixedSlope>,pub cases:Vec<CaseReport>,
+    pub contact_window_state_changed:bool,pub contact_active_state_changed:bool}
 #[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub basis:&'static str,pub graph:Graph,
@@ -101,7 +107,7 @@ fn measurement(r:&CaseReport,i:usize)->Option<f64>{r.measurements.as_ref().and_t
 fn changed(r:&CaseReport,base:&CaseReport)->bool{
     match (&r.solution,&base.solution){
         (Some(a),Some(b))=>a.mates.len()!=b.mates.len()||a.mates.iter().zip(&b.mates).any(|(a,b)|
-            a.a_window_limit_reached!=b.a_window_limit_reached||a.b_window_limit_reached!=b.b_window_limit_reached),
+            a.id!=b.id||a.a_window_limit_reached!=b.a_window_limit_reached||a.b_window_limit_reached!=b.b_window_limit_reached),
         _=>true,
     }
 }
@@ -131,7 +137,7 @@ fn active_changed(r:&CaseReport,base:&CaseReport,s:&propagation::Scenario)->bool
     a.mates.iter().zip(&b.mates).zip(&s.assembly.mates).any(|((x,y),m)|
         x.id!=m.id||y.id!=m.id||state(m,x)!=state(m,y))
 }
-fn slope(a:Option<f64>,b:Option<f64>,h:f64)->Option<f64>{let v=(a?-b?)/h;v.is_finite().then_some(v)}
+fn slope(a:Option<f64>,b:Option<f64>,h:f64)->Option<f64>{if !h.is_finite()||h==0.0{return None}let v=(a?-b?)/h;v.is_finite().then_some(v)}
 fn direct(v:&Option<Vec<Value>>,i:usize)->Option<f64>{v.as_ref().and_then(|v|v.get(i)).map(|v|v.value_mm)}
 pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     if s.steps.is_empty()||s.steps.len()>32||s.interactions.len()>16||
@@ -185,7 +191,7 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
             let consistent=coarse.zip(fine).zip(negative.zip(positive)).map(|((a,b),(c,d))|close(a,b)&&close(c,d)&&!window_changed&&!active_state_changed);
             slopes.push(Slope{measurement_id:m.id.clone(),nominal_mm:base_values[j],coarse_mm_per_unit:coarse,fine_mm_per_unit:fine,
                 negative_side_mm_per_unit:negative,positive_side_mm_per_unit:positive,fixed_pose_mm_per_unit:fixed,
-                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b),scale_and_side_consistent:consistent,contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
+                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b).filter(|x|x.is_finite()),scale_and_side_consistent:consistent,contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
         }
         variables.push(VariableReport{variable_id:t.variable_id.clone(),unit:s.model.variables[i].unit.clone(),step:h,
             paths:paths(&adj,&s.model,&t.variable_id),slopes,cases});
@@ -199,17 +205,45 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         }
         let av=variables.iter().find(|v|v.variable_id==t.a).ok_or("missing variable sensitivity")?;
         let bv=variables.iter().find(|v|v.variable_id==t.b).ok_or("missing variable sensitivity")?;
+        // A mixed response is only locally interpretable within the same
+        // observed branch as the nominal and all corresponding axis probes.
+        let window_changed=cases.iter().chain(av.cases.iter()).chain(bv.cases.iter()).any(|r|changed(r,&baseline));
+        let active_state_changed=cases.iter().chain(av.cases.iter()).chain(bv.cases.iter()).any(|r|active_changed(r,&baseline,&s.model));
         let mut slopes=Vec::new();
         for (j,m) in s.model.measurements.iter().enumerate(){
-            let mixed=(||{let a=measurement(&cases[0],j)?;let b=measurement(&cases[1],j)?;
+            let denominator=4.0*h*z;
+            let mixed=(||{
+                if !denominator.is_finite()||denominator==0.0{return None}
+                let a=measurement(&cases[0],j)?;let b=measurement(&cases[1],j)?;
                 let c=measurement(&cases[2],j)?;let d=measurement(&cases[3],j)?;
-                let v=(d-c-b+a)/(4.0*h*z);v.is_finite().then_some(v)})();
-            let residual=(||{let v=measurement(&cases[3],j)?-measurement(&av.cases[1],j)?-measurement(&bv.cases[1],j)?+base_values[j];
-                v.is_finite().then_some(v)})();
-            slopes.push(MixedSlope{measurement_id:m.id.clone(),mixed_mm_per_unit_product:mixed,positive_corner_additivity_residual_mm:residual});
+                let v=((d-c)-(b-a))/denominator;v.is_finite().then_some(v)
+            })();
+            let residuals:[Option<f64>;4]=std::array::from_fn(|k|{
+                let ai=k/2;let bi=k%2;
+                (||{
+                    let v=(measurement(&cases[k],j)?-measurement(&av.cases[ai],j)?)
+                        -(measurement(&bv.cases[bi],j)?-base_values[j]);
+                    v.is_finite().then_some(v)
+                })()
+            });
+            let resolved_corner_count=cases.iter().filter(|q|measurement(q,j).is_some_and(|v|v.is_finite())).count();
+            let maximum=residuals.iter().flatten().map(|v|v.abs()).reduce(f64::max);
+            let axes_consistent=av.slopes[j].scale_and_side_consistent==Some(true)&&bv.slopes[j].scale_and_side_consistent==Some(true);
+            let stable_branch=!window_changed&&!active_state_changed;
+            let stable=if stable_branch&&axes_consistent&&residuals.iter().all(Option::is_some){mixed}else{None};
+            let status=if resolved_corner_count!=4||residuals.iter().any(Option::is_none){"incomplete_corner_or_axis_evidence"}
+                else if !stable_branch{"contact_state_changed_observed_interaction_only"}
+                else if !axes_consistent{"axis_inconsistent_observed_interaction_only"}
+                else if stable.is_none(){"numeric_interaction_unavailable"}
+                else{"single_scale_mixed_response_same_observed_branch"};
+            slopes.push(MixedSlope{measurement_id:m.id.clone(),mixed_mm_per_unit_product:mixed,
+                positive_corner_additivity_residual_mm:residuals[3],corner_additivity_residuals_mm:residuals,
+                maximum_observed_abs_additivity_residual_mm:maximum,resolved_corner_count,
+                stable_contact_branch:stable_branch,stable_mixed_mm_per_unit_product:stable,interaction_status:status});
         }
-        interactions.push(InteractionReport{a:t.a.clone(),b:t.b.clone(),slopes,cases});
+        interactions.push(InteractionReport{a:t.a.clone(),b:t.b.clone(),slopes,cases,
+            contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
     }
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local symmetric two-scale perturbation solves from one nominal seed; fixed-pose versus reseated derivative and selected mixed finite differences; contact graph paths are connectivity diagnostics, not a unique physical propagation path; unresolved evaluations omitted, no global sensitivity proof",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local symmetric two-scale perturbation solves from one nominal seed; fixed-pose versus reseated derivative and selected mixed finite differences with four observed additive residuals and nominal branch checks; a same-branch mixed estimate is single scale, not a converged Hessian; contact graph paths are connectivity diagnostics, not a unique physical propagation path; unresolved evaluations omitted, no global sensitivity proof",
         graph,baseline,variables,interactions})
 }
