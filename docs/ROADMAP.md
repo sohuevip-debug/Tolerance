@@ -666,3 +666,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Multi-loop and paired allocation workbench / engineering summary (development only)
 - Two additional workbench jobs (46 total). Native face selection for direct and contact-mediated variable candidates, fundamental loop orientation/IDs, shared-target dependencies. Paired joint and per-target transition grids, explicit pass bounds, signed margin/cost changes and record examples. Engineering summary reports structural cycles and paired comparison bounds separately. Existing stamped reports, raw JSON, geometry selection and CLI routing retained. No compile/tests.
+
+### Local finite-pose constraint rank diagnosis (development only)
+- `--parametric-pose-diagnostic request.json` differentiates signed geometric quantities at a locally satisfied nominal pose using two finite-difference scales inside the review bounds. Gap equality, zero-limit tangent/opposition vector equalities and near-active inequality margins are separate. Fixed chart parameters excluded; boundary flags retained; unreliable rows omitted from ranks. Per-contact row-removal rank loss is a local diagnostic only, not removable-mate proof or physical DOF. Reuse existing contact solver and rank routine. No compile/tests.

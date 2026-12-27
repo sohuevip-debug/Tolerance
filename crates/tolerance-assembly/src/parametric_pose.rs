@@ -218,3 +218,6 @@ fn solve_prepared(s:&Scenario,variation:&impl Fn(&WorldPatch,[f64;2],Sample)->Re
         parts:s.parts.iter().zip(p).map(|(v,pose)|PartPose{occurrence_key:v.occurrence_key.clone(),pose}).collect(),mates,solver:sol,
         locally_satisfied,status:if locally_satisfied{"local_finite_point_correspondences_satisfied_not_solid_contact"}else{"local_search_unverified_not_infeasibility_certificate"}})
 }
+
+#[path="parametric_pose_diagnostic.rs"]
+pub mod diagnostic;
