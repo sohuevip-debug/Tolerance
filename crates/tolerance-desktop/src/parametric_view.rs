@@ -77,6 +77,52 @@ fn transitions(ui:&mut egui::Ui,id:&str,v:&Value){
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricJointPattern=>{
+            ui.heading(format!("Same-case pattern {}",text(&item["id"])));
+            ui.label(format!("Combined pass {} · failure or estimate {} · unknown {}",text(&report["combined_pass"]),text(&report["combined_fail_or_estimate"]),text(&report["combined_unknown"])));
+            ui.label(format!("Datum {} · pattern pass {} · failure or estimate {} · unknown {}",text(&item["datum_system_id"]),text(&item["observed_pass"]),text(&item["observed_failure_or_estimate"]),text(&item["unknown"])));
+            ui.small("One common planar pose per pattern; different patterns do not prove simultaneous fixture feasibility.");
+            ui.horizontal_wrapped(|ui|{for f in item["faces"].as_array().into_iter().flatten(){
+                if let Some(k)=key(f){if ui.button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}}
+            }});
+            for c in item["cases"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("{} · {}",text(&c["case_id"]),text(&c["status"])),|ui|{
+                    ui.label(format!("Observation source: {}",text(&c["observations_source"])));
+                    let q=&c["evaluation"];
+                    if q.is_null(){ui.label(format!("Missing or unresolved checks: {}",text(&c["missing_check_ids"])));}
+                    else{
+                        ui.label(format!("Fixed: {} · floating: {}",text(&q["fixed_status"]),text(&q["floating_status"])));
+                        ui.label(format!("Shared shift {} mm · angle {} rad",text(&q["common_translation_mm"]),text(&q["shared_rotation"]["angle_rad"])));
+                        ui.label(format!("At-witness radial excess {} mm · search lower estimate {} mm · numerical band {} mm",text(&q["floating_maximum_radial_excess_at_witness_mm"]),text(&q["floating_search_lower_estimate_mm"]),text(&q["numerical_band_mm"])));
+                        for m in q["members"].as_array().into_iter().flatten(){
+                            ui.label(format!("Fixed {} / {} mm · lower {} / {} mm · bonus {} mm · size valid {}",text(&m["fixed_zone_diameter_mm"]),text(&m["fixed_effective_limit_mm"]),text(&m["floating_zone_diameter_mm"]),text(&m["floating_effective_limit_mm"]),text(&m["bonus_mm"]),text(&m["size_within_limits"])));
+                            if let Some(k)=key(&m["face"]){if ui.small_button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}}
+                        }
+                    }
+                });
+            }
+        }
+        Job::ParametricGdtSpecOptions=>{
+            ui.heading("GD&T specification comparison");
+            ui.label(format!("Lowest weighted change among qualified options: {}",text(&report["lowest_change_qualified_id"])));
+            ui.small("Finite case policy, unchanged observations and manufacturing model. Engineering confirmation required; no process improvement claim.");
+            let baseline=&report["baseline"];
+            ui.label(format!("Baseline bounds {} · {}",text(&baseline["finite_pass_fraction_bounds"]),text(&baseline["policy_status"])));
+            ui.label(format!("Option {} · {}",text(&item["id"]),text(&item["policy_status"])));
+            ui.label(format!("Pass {} · fail {} · unknown {} · bounds {}",text(&item["passed"]),text(&item["failed"]),text(&item["unknown"]),text(&item["finite_pass_fraction_bounds"])));
+            ui.label(format!("Weighted change {} · max widening {} mm · paired recoveries {} · regressions {}",text(&item["weighted_absolute_change"]),text(&item["maximum_widening_mm"]),text(&item["observed_recoveries"]),text(&item["observed_regressions"])));
+            for t in item["targets"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("{}: {} → {} mm",text(&t["check_id"]),text(&t["baseline_base_mm"]),text(&t["base_mm"])),|ui|{
+                    ui.label(format!("Reviewed bounds {} mm · source {}",text(&t["bound_mm"]),text(&t["bound_source"])));
+                    ui.label(format!("Pass {} · fail {} · unknown {} · out-of-size {}",text(&t["observed_pass"]),text(&t["observed_fail"]),text(&t["unknown"]),text(&t["out_of_size"])));
+                    ui.label(format!("Largest observed required base (valid size): {} mm · case {}",text(&t["largest_required_base_mm_where_size_valid"]),text(&t["controlling_case_id"])));
+                    if let Some(k)=key(&t["feature"]){if ui.button(format!("Nominal face {} #{}",k.occurrence_key,k.topology_id)).clicked(){*selected=Some(k);show_geometry=true;}}
+                });
+            }
+            ui.collapsing("Case outcomes",|ui|{for c in item["cases"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · {} · failed checks {} · unknown {}",text(&c["case_id"]),text(&c["outcome"]),text(&c["failed_check_ids"]),text(&c["unknown_check_ids"])));
+            }});
+        }
         Job::ParametricJointGdt=>{
             ui.heading("Case-linked GD&T");
             ui.label(format!("Joint pass {} · fail {} · unknown {}",text(&report["joint_pass"]),text(&report["joint_fail"]),text(&report["joint_unknown"])));

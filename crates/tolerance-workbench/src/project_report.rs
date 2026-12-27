@@ -55,6 +55,20 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
     }else if r.job==Job::ParametricWorkflow{
         metrics(out,v,&["workflow_id","status","engineering_release_authorized","cad_or_pmi_modified"]);
         metrics(out,&v["review"],&["reviewer","model_id","candidate_search_incomplete","unselected_ranked_pairs"]);
+    }else if r.job==Job::ParametricJointPattern{
+        metrics(out,v,&["combined_pass","combined_fail_or_estimate","combined_unknown"]);
+        out.push_str("\n| Pattern | Datum | Pass | Failure or estimate | Unknown |\n|---|---|---|---|---|\n");
+        for t in v["groups"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["datum_system_id"]),first(t,&["observed_pass"]),first(t,&["observed_failure_or_estimate"]),first(t,&["unknown"]));
+        }
+        out.push_str("\nIndependent shared planar pattern poses, not a simultaneous fixture certification.\n");
+    }else if r.job==Job::ParametricGdtSpecOptions{
+        metrics(out,v,&["lowest_change_qualified_id","requires_engineering_confirmation"]);
+        out.push_str("\n| Option | Finite pass bounds | Unknown fraction | Weighted change | Policy |\n|---|---|---|---|---|\n");
+        for t in std::iter::once(&v["baseline"]).chain(v["options"].as_array().into_iter().flatten()){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["finite_pass_fraction_bounds"]),first(t,&["unknown_fraction"]),first(t,&["weighted_absolute_change"]),first(t,&["policy_status"]));
+        }
+        out.push_str("\nUnchanged observed cases only; preference weights are not manufacturing costs, no automatic release.\n");
     }else if r.job==Job::ParametricJointGdt{
         metrics(out,v,&["joint_pass","joint_fail","joint_unknown"]);
         out.push_str("\n| Check | Observed pass | Observed fail | Unknown | Maximum observed deviation mm |\n|---|---|---|---|---|\n");
