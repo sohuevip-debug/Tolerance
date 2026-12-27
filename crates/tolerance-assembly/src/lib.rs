@@ -357,3 +357,5 @@ pub mod floating_joint_projection;
 pub mod floating_joint_allocation;
 
 pub mod floating_joint_allocation_review;
+
+pub mod floating_adaptive_projection;

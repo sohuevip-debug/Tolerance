@@ -816,3 +816,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Allocation proposal review workbench (development only)
 - Add 74th job, create an intentionally incomplete review template only from the current stamped original allocation input and eligible Pareto selection. Leave reviewer, revision IDs, independent evidence and acknowledgement unset. Show recalculated gates, revision changes and export proposal only while the review report is current. No automatic scenario application, release, or tests.
+
+### Adaptive manufacturing-domain partition (development only)
+- `--floating-adaptive-projection trim.json cylinders.json request.json`: reviewed 2–4 variable axes, max 63 queries, bounded depth and relative width. Split unresolved cells on largest relative coordinate width; preserve actual parent/child records, closed full-domain cover and unresolved leaves on budget/depth/numeric limit. Existing uncontracted fixed-adjustable proof and infeasibility exclusion only; check contradictions across witness and excluded cells. No probability from volumes or inferred physical robustness. No tests.
