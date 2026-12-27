@@ -49,7 +49,7 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
     if let Some(outputs)=e["outputs"].as_array(){
         egui::Grid::new("floating_envelope_outputs").striped(true).show(ui,|ui|{
             for label in ["Probe","Outer bounds","Reviewed limits","Witness enclosure","Outcome"]{ui.strong(label);}ui.end_row();
-            for (i,o) in outputs.iter().enumerate(){
+            for (i,o) in outputs.iter().take(content["measurements"].as_array().map_or(0,Vec::len)).enumerate(){
                 let id=content["measurements"].get(i).and_then(|m|m["id"].as_str()).unwrap_or("Probe");
                 ui.label(id);ui.label(interval(&o["outer_bounds_mm"]));ui.label(interval(&o["limits_mm"]));ui.label(interval(&o["witnessed_values_mm"]));
                 if o["witnessed_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Witness outside limits");}
@@ -234,6 +234,21 @@ pub fn show(ui:&mut egui::Ui,content:&Value,selected:&mut Option<FaceKey>)->bool
                     if let Some(j)=r.as_u64(){show_check(&format!("Derived-axis straightness segment {i}"),&e["axis_zones"][j as usize],"outer_diameter_mm","diameter_limit_mm");}
                 }}
                 if let Ok(key)=serde_json::from_value::<FaceKey>(t["face"].clone()){if ui.small_button("Select cylindrical face").clicked(){*selected=Some(key);navigate=true;}}
+            });
+        }
+    }
+    if let Some(profiles)=content["profile_field_traces"].as_array().filter(|v|!v.is_empty()){
+        ui.separator();ui.heading("Surface / line signed profile");
+        ui.small("Corresponding normal envelope with interpolation remainder, not closest-point or actual manufactured surface certification.");
+        for t in profiles{
+            ui.group(|ui|{
+                ui.strong(t["id"].as_str().unwrap_or("Profile field"));
+                ui.label(format!("Continuous outer profile: {} · limits: {}",interval(&t["outer_profile_bounds_mm"]),interval(&t["limits_mm"])));
+                ui.label(format!("Angular interpolation remainder: {} mm · exported geometry error (separate): {} mm",t["interpolation_remainder_mm"],t["geometry_error_mm"]));
+                if t["witnessed_node_violation"].as_bool()==Some(true){ui.colored_label(Color32::RED,"Joint witness violates a profile node");}
+                else if t["outer_bounds_within_limits"].as_bool()==Some(true){ui.colored_label(Color32::GREEN,"Conditional inclusion of modeled profile");}
+                else{ui.colored_label(Color32::YELLOW,"Profile unresolved");}
+                if let Ok(key)=serde_json::from_value::<FaceKey>(t["face"].clone()){if ui.small_button("Select profile face").clicked(){*selected=Some(key);navigate=true;}}
             });
         }
     }

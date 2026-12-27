@@ -252,3 +252,5 @@ mod tests {
  pub mod radial;
 
 pub mod cylinder_field;
+
+pub mod profile_field;

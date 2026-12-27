@@ -344,6 +344,17 @@ impl Workbench{
                     }
                 });
             }
+            if let Some(candidates)=content["profile_field_candidates"].as_array().filter(|v|!v.is_empty()){
+                ui.collapsing("Draft signed profile fields",|ui|{
+                    ui.small("Nominal face/grid only. Review reference, corresponding-normal offsets, limits and interpolation.");
+                    for candidate in candidates{
+                        if ui.button(format!("Edit {}",candidate["id"].as_str().unwrap_or("profile candidate"))).clicked(){
+                            let mut draft=content["floating_envelope_template"].clone();draft["profile_fields"]=serde_json::json!([candidate]);
+                            self.editor=serde_json::to_string_pretty(&draft).unwrap_or_default();self.editor_title="floating-envelope-profile-draft.json".into();
+                        }
+                    }
+                });
+            }
             if let Some(candidates)=content["cylindrical_field_candidates"].as_array().filter(|v|!v.is_empty()){
                 ui.collapsing("Draft cylindrical form fields",|ui|{
                     ui.small("Proposed angular/axial grid only. Supply reviewed node offsets, shared effects, limits and interpolation evidence.");
