@@ -620,7 +620,7 @@ impl Workbench{
         ui.collapsing("Reviewed analysis workflow",|ui|{
             ui.small("Reuse current source reports and exact request bytes. Geometry, cases and specifications stay locked except for the explicitly editable fields.");
             ui.menu_button("Export next reviewed handoff",|ui|{
-                for category in ["Functional targets and GD&T","AI semantic review","Sensitivity and follow-up","Dimensional process allocation","Quality, capability and replay","GD&T acquisition and route comparison"]{
+                for category in ["Functional targets and GD&T","AI semantic review","Knowledge and engineering revision","Sensitivity and follow-up","Dimensional process allocation","Quality, capability and replay","GD&T acquisition and route comparison"]{
                     if stages.iter().any(|s|s.category()==category){
                         ui.menu_button(category,|ui|{
                             for stage in stages.iter().filter(|s|s.category()==category){

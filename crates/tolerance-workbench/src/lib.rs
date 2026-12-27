@@ -740,3 +740,5 @@ mod allocation_handoff;
 mod quality_handoff;
 
 mod semantic_handoff;
+
+mod knowledge_handoff;
