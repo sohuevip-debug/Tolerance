@@ -657,3 +657,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Functional target and scenario revision workbench (development only)
 - Two workbench jobs (44 total); view nominal native witness annotations and graph path inventory, with projected endpoints visibly separate from actual witnesses. Require current report and loaded native face/UV agreement. Reviewed numerical revision panel displays before/after evidence, provides explicit bounds/limits edit templates and exports revised scenario for a separate propagation job. No automatic solve, new geometry inference or PMI writeback. No compile/tests.
+
+### Reviewed multi-loop structural contact and variable graph (development only)
+- `--parametric-chain-graph scenario.json` validates the existing reviewed joint model, constructs a contact multigraph and deterministic spanning forest, identifies fundamental closed loops including parallel contacts, and maps every functional target to exact direct bindings and conservative contact-mediated candidate links. Emit shared-variable target coupling and reviewed native face inventory; unbound does not mean missing tolerance. Reachability is not numerical influence, independence, or additive stack-up. Reuse solver validation only. No compile/tests.

@@ -298,3 +298,5 @@ pub mod parametric_contribution;
 pub mod parametric_measurement;
 
 pub mod parametric_scenario_edit;
+
+pub mod parametric_chain_graph;
