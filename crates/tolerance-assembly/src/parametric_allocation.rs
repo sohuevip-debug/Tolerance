@@ -73,14 +73,18 @@ fn dominates(a:&Alternative,b:&Alternative)->bool{
     no_worse&&strict
 }
 pub fn optimize(exchange:&Exchange,r:&Request)->Result<Report,String>{
-    let p=&r.policy;let s=&r.model;let n=s.variables.len();let m=s.measurements.len();
-    if n==0||n>48||m==0||m>32||r.catalogs.len()!=n||p.targets.len()!=m||p.cost_unit.trim().is_empty()||
+    optimize_parts(exchange,&r.model,&r.process,&r.catalogs,&r.policy)
+}
+/// Shared kernel for route-specific process catalogs over the same reviewed B-Rep model.
+pub(crate) fn optimize_parts(exchange:&Exchange,s:&Propagation,process:&ProcessInput,catalogs:&[Catalog],p:&Policy)->Result<Report,String>{
+    let n=s.variables.len();let m=s.measurements.len();
+    if n==0||n>48||m==0||m>32||catalogs.len()!=n||p.targets.len()!=m||p.cost_unit.trim().is_empty()||
         !fraction(p.minimum_joint_pass_fraction)||!fraction(p.max_unknown_fraction)||
         !(1..=256).contains(&p.max_combinations)||!(1..=4096).contains(&p.max_records)||!s.cases.is_empty(){
         return Err("invalid allocation policy; scenario cases must be empty".into())
     }
     let mut count=1usize;
-    for (c,v) in r.catalogs.iter().zip(&s.variables){
+    for (c,v) in catalogs.iter().zip(&s.variables){
         if c.variable_id!=v.id||c.levels.is_empty()||c.levels.len()>32{return Err("allocation catalog order or size mismatch".into())}
         let mut ids=BTreeSet::new();let mut baseline=0;
         for l in &c.levels{
@@ -98,7 +102,7 @@ pub fn optimize(exchange:&Exchange,r:&Request)->Result<Report,String>{
     for (t,q) in p.targets.iter().zip(&s.measurements){
         if t.measurement_id!=q.id||!fraction(t.minimum_pass_fraction){return Err("target order or policy mismatch".into())}
     }
-    let metadata=r.process.metadata()?;
+    let metadata=process.metadata()?;
     if metadata.records==0||metadata.records>p.max_records||
         count.saturating_mul(metadata.records).saturating_mul(n.max(m))>10_000_000{
         return Err("allocation joint sample work budget exceeded".into())
@@ -108,7 +112,7 @@ pub fn optimize(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let model=Model::new(exchange,s,planned)?;
     let ids:Vec<_>=s.variables.iter().map(|v|v.id.clone()).collect();
     let mut records=Vec::new();
-    let meta=r.process.visit(&ids,p.max_records,|x|{
+    let meta=process.visit(&ids,p.max_records,|x|{
         if x.len()!=n||x.iter().any(|v|!v.is_finite()){return Err("invalid base allocation sample".into())}
         records.push(x.to_vec());Ok(())
     })?;
@@ -121,7 +125,7 @@ pub fn optimize(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let mut alternatives=Vec::new();let mut baseline_index=None;
     for index in 0..count{
         let mut cursor=index;let mut choices=Vec::new();
-        for (c,v) in r.catalogs.iter().zip(&s.variables){
+        for (c,v) in catalogs.iter().zip(&s.variables){
             let l=c.levels[cursor%c.levels.len()].clone();cursor/=c.levels.len();
             choices.push(Choice{variable_id:c.variable_id.clone(),level:l,reviewed_domain:[v.lower,v.upper]});
         }

@@ -282,3 +282,5 @@ pub mod parametric_allocation;
 pub mod parametric_allocation_advice;
 
 pub mod parametric_risk;
+
+pub mod parametric_route_allocation;
