@@ -13,6 +13,8 @@ pub struct Loop{pub closing_contact_id:String,pub component:usize,pub oriented_s
 pub struct Component{
     pub index:usize,pub occurrences:Vec<String>,pub contact_ids:Vec<String>,
     pub spanning_tree_contact_ids:Vec<String>,pub cycle_rank:usize,
+    pub fixed_occurrences:Vec<String>,pub nominal_fixed_occurrences:Vec<String>,
+    pub nonzero_fixed_occurrences:Vec<String>,pub bounded_free_pose_coordinate_count:usize,
 }
 #[derive(Debug,Serialize)]
 pub struct VariableLink{
@@ -20,10 +22,17 @@ pub struct VariableLink{
     pub contact_bound_faces:Vec<FaceKey>,pub reachable_components:Vec<usize>,
 }
 #[derive(Debug,Serialize)]
+pub struct ReferencePath{
+    pub endpoint:FaceKey,pub fixed_occurrence:String,pub contact_path:Vec<Step>,
+    pub equally_near_fixed_occurrences:Vec<String>,
+}
+#[derive(Debug,Serialize)]
 pub struct Target{
     pub measurement_id:String,pub a:FaceKey,pub b:FaceKey,pub components:Vec<usize>,
     pub shortest_contact_path:Option<Vec<Step>>,pub reachable_loop_ids:Vec<String>,
     pub links:Vec<VariableLink>,
+    pub endpoint_reference_paths:Vec<ReferencePath>,pub distinct_contact_components:bool,
+    pub potential_nonfixed_variable_ids:Vec<String>,pub endpoints_without_direct_bindings:Vec<FaceKey>,
 }
 #[derive(Debug,Serialize)]
 pub struct FaceInventory{
@@ -45,6 +54,8 @@ pub struct Report{
     pub exact_scalar_limit_conflict_count:usize,
     pub fixed_contact_gap_groups:Vec<FixedContactGapGroup>,pub fixed_contact_target_checks:Vec<FixedContactTargetCheck>,
     pub sliding_contacts_excluded_from_scalar_checks:usize,
+    pub nonfixed_variables_without_structural_target_link:Vec<String>,
+    pub cross_component_target_ids:Vec<String>,
 }
 #[derive(Debug,Serialize)]
 pub struct FixedContactGapGroup{
@@ -164,7 +175,22 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         members.sort();tree_edges.sort();
         let mut contact_ids:Vec<_>=contact_edges.iter().map(|&e|s.assembly.mates[e].id.clone()).collect();contact_ids.sort();
         let cycle_rank=contact_edges.len()+1-members.len();
-        components.push(Component{index:c,occurrences:members,contact_ids,spanning_tree_contact_ids:tree_edges,cycle_rank});
+        let mut fixed_occurrences=Vec::new();let mut nominal_fixed_occurrences=Vec::new();
+        let mut nonzero_fixed_occurrences=Vec::new();let mut bounded_free_pose_coordinate_count=0;
+        for key in &members{
+            let part=&s.assembly.parts[index[key.as_str()]];
+            let free=(0..3).filter(|&k|part.translation_bounds_mm[0][k]!=part.translation_bounds_mm[1][k]).count()
+                +(0..3).filter(|&k|part.rotation_bounds_rad[0][k]!=part.rotation_bounds_rad[1][k]).count();
+            bounded_free_pose_coordinate_count+=free;
+            if free==0{
+                fixed_occurrences.push(key.clone());
+                if part.translation_bounds_mm==[[0.0;3];2]&&part.rotation_bounds_rad==[[0.0;3];2]{
+                    nominal_fixed_occurrences.push(key.clone());
+                }else{nonzero_fixed_occurrences.push(key.clone());}
+            }
+        }
+        components.push(Component{index:c,occurrences:members,contact_ids,spanning_tree_contact_ids:tree_edges,cycle_rank,
+            fixed_occurrences,nominal_fixed_occurrences,nonzero_fixed_occurrences,bounded_free_pose_coordinate_count});
     }
     let mut loops=Vec::new();
     for (e,&(a,b)) in edges.iter().enumerate(){
@@ -200,8 +226,8 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         for v in &s.variables{
             let mut direct=BTreeSet::new();let mut contact=BTreeSet::new();let mut reachable=BTreeSet::new();
             for bind in s.bindings.iter().filter(|b|b.variable_id==v.id){
-                if bind.face==m.a.face||bind.face==m.b.face{direct.insert(bind.face.clone());}
                 let c=assignment[index[bind.face.occurrence_key.as_str()]];
+                if bind.face==m.a.face||bind.face==m.b.face{direct.insert(bind.face.clone());reachable.insert(c);}
                 if scope.contains(&c)&&!faces[&bind.face].contact_ids.is_empty(){
                     contact.insert(bind.face.clone());reachable.insert(c);
                 }
@@ -211,9 +237,25 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
                     contact_bound_faces:contact.into_iter().collect(),reachable_components:reachable.into_iter().collect()});
             }
         }
+        let mut endpoint_reference_paths=Vec::new();
+        for (face,start) in [(&m.a.face,a),(&m.b.face,b)]{
+            let mut candidates:Vec<_>=components[assignment[start]].fixed_occurrences.iter().filter_map(|k|
+                path(&adj,start,index[k.as_str()]).map(|p|(k,p))).collect();
+            candidates.sort_by(|a,b|a.1.len().cmp(&b.1.len()).then(a.0.cmp(b.0)));
+            if let Some((key,p))=candidates.first(){
+                let equally_near_fixed_occurrences=candidates.iter().filter(|(_,q)|q.len()==p.len()).map(|(k,_)|k.to_string()).collect();
+                endpoint_reference_paths.push(ReferencePath{endpoint:face.clone(),fixed_occurrence:key.to_string(),
+                    contact_path:p.iter().map(|&(a,b,e)|step(s,a,b,e)).collect(),equally_near_fixed_occurrences});
+            }
+        }
+        let potential_nonfixed_variable_ids=s.variables.iter().filter(|v|[v.lower,v.upper]!=[0.0,0.0]&&
+            links.iter().any(|q|q.variable_id==v.id)).map(|v|v.id.clone()).collect();
+        let endpoints_without_direct_bindings=[&m.a.face,&m.b.face].into_iter()
+            .filter(|f|faces[*f].bound_variable_ids.is_empty()).cloned().collect::<BTreeSet<_>>().into_iter().collect();
         targets.push(Target{measurement_id:m.id.clone(),a:m.a.face.clone(),b:m.b.face.clone(),components:scope.iter().copied().collect(),
             shortest_contact_path:path(&adj,a,b).map(|p|p.into_iter().map(|(a,b,e)|step(s,a,b,e)).collect()),
-            reachable_loop_ids:loops.iter().filter(|l|scope.contains(&l.component)).map(|l|l.closing_contact_id.clone()).collect(),links});
+            reachable_loop_ids:loops.iter().filter(|l|scope.contains(&l.component)).map(|l|l.closing_contact_id.clone()).collect(),links,endpoint_reference_paths,
+            distinct_contact_components:assignment[a]!=assignment[b],potential_nonfixed_variable_ids,endpoints_without_direct_bindings});
     }
     let mut target_couplings=Vec::new();
     for i in 0..targets.len(){for j in i+1..targets.len(){
@@ -229,5 +271,8 @@ pub fn analyze(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let exact_scalar_limit_conflict_count=equivalent_measurement_limit_groups.iter().filter(|g|g.conflicting).count();
     let (fixed_contact_gap_groups,fixed_contact_target_checks)=fixed_contact_checks(s);
     let sliding_contacts_excluded_from_scalar_checks=s.assembly.mates.iter().filter(|m|!fixed(m)).count();
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility. Fixed ordered contact witnesses provide necessary gap and distance intervals including the solver residual allowance; these arithmetic diagnostics do not certify full nonlinear infeasibility. Sliding and reversed normal expressions are excluded.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count,fixed_contact_gap_groups,fixed_contact_target_checks,sliding_contacts_excluded_from_scalar_checks})
+    let nonfixed_variables_without_structural_target_link=s.variables.iter().filter(|v|[v.lower,v.upper]!=[0.0,0.0]&&
+        !targets.iter().any(|t|t.links.iter().any(|l|l.variable_id==v.id))).map(|v|v.id.clone()).collect();
+    let cross_component_target_ids=targets.iter().filter(|t|t.distinct_contact_components).map(|t|t.measurement_id.clone()).collect();
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Reviewed structural contact multigraph and exact face binding inventory. Fundamental loops include parallel contacts; reachability only over-approximates possible reseating influence, not numerical sensitivity, covariance or independent scalar stackups. Unbound faces do not imply missing tolerance. Exact equivalent measurement interval contradictions concern identical scalar expressions, not unrelated contact or assembly feasibility. Fixed ordered contact witnesses provide necessary gap and distance intervals including the solver residual allowance; these arithmetic diagnostics do not certify full nonlinear infeasibility. Sliding and reversed normal expressions are excluded. Fixed-reference paths, unlinked variables and free bound-coordinate counts are structural diagnostics, not datum-frame qualification, physical mobility rank or grounds to discard variables.",components,loops,targets,target_couplings,face_inventory:faces.into_values().collect(),unbound_reviewed_face_count,total_contact_cycle_rank,equivalent_measurement_limit_groups,exact_scalar_limit_conflict_count,fixed_contact_gap_groups,fixed_contact_target_checks,sliding_contacts_excluded_from_scalar_checks,nonfixed_variables_without_structural_target_link,cross_component_target_ids})
 }
