@@ -138,3 +138,80 @@ pub fn attach(project:&Project,draft:&Draft,reviewer:&str,sharing_source:&str,co
     if result.is_err(){for name in ["shared-scenario.json","shared-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
     result
 }
+
+#[derive(Clone,Debug)]
+pub struct PolicyRow{
+    pub id:String,pub current_bounds_mm:[f64;2],pub source:String,
+    pub min_half_width:String,pub max_half_width:String,pub cost_coefficient:String,
+}
+#[derive(Clone,Debug)]
+pub struct PolicyDraft{
+    pub report_sha256:String,pub inputs:Vec<Stamp>,pub executable:Stamp,
+    pub cost_model_source:String,pub rows:Vec<PolicyRow>,
+}
+fn current_shared(project:&Project)->Result<&crate::Report,String>{
+    let r=project.report.iter().chain(project.report_history.iter()).find(|r|r.job==Job::Shared).ok_or("run shared axial calculation first")?;
+    if !project.report_is_current(r)?{return Err("shared calculation inputs changed".into())}
+    Ok(r)
+}
+/// Allocation variables come from the actual shared result in its solver
+/// order, not the UI's proposed groups. All manufacturing/cost fields start blank.
+pub fn prepare_policy(project:&Project)->Result<PolicyDraft,String>{
+    let r=current_shared(project)?;
+    let vars=r.payload["variables"].as_array().filter(|a|!a.is_empty()&&a.len()<=128).ok_or("missing shared variable list")?;
+    let mut ids=BTreeSet::new();let mut rows=Vec::new();
+    for v in vars{
+        let id=v["id"].as_str().filter(|s|!s.is_empty()).ok_or("missing variable ID")?;
+        if !ids.insert(id){return Err("duplicate variable ID".into())}
+        let lo=v["lower_mm"].as_f64().filter(|x|x.is_finite()).ok_or("missing lower deviation")?;
+        let hi=v["upper_mm"].as_f64().filter(|x|x.is_finite()).ok_or("missing upper deviation")?;
+        if lo>hi{return Err("invalid shared variable bounds".into())}
+        rows.push(PolicyRow{id:id.into(),current_bounds_mm:[lo,hi],source:String::new(),
+            min_half_width:String::new(),max_half_width:String::new(),cost_coefficient:String::new()});
+    }
+    Ok(PolicyDraft{report_sha256:crate::report_hash(r)?,inputs:r.inputs.clone(),executable:r.executable.clone(),cost_model_source:String::new(),rows})
+}
+pub fn policy_value(d:&PolicyDraft)->Result<Value,String>{
+    if d.cost_model_source.trim().is_empty(){return Err("enter a documented cost model source".into())}
+    if d.rows.is_empty()||d.rows.len()>128{return Err("invalid allocation row count".into())}
+    let mut rows=Vec::new();
+    for v in &d.rows{
+        let number=|s:&str|s.trim().parse::<f64>().ok().filter(|x|x.is_finite()&&*x>0.);
+        let min=number(&v.min_half_width).ok_or_else(||format!("{}: enter positive minimum half-width",v.id))?;
+        let max=number(&v.max_half_width).ok_or_else(||format!("{}: enter positive maximum half-width",v.id))?;
+        let cost=number(&v.cost_coefficient).ok_or_else(||format!("{}: enter positive cost coefficient",v.id))?;
+        if min>max||v.source.trim().is_empty(){return Err(format!("{}: ordered widths and source required",v.id))}
+        rows.push(json!({"id":v.id,"unit":"mm","source":v.source.trim(),"min_half_width":min,"max_half_width":max,"cost_coefficient":cost}));
+    }
+    Ok(json!({"cost_model_source":d.cost_model_source.trim(),"variables":rows}))
+}
+pub fn attach_policy(project:&Project,draft:&PolicyDraft,confirmed:bool,dir:&Path)->Result<Attachment,String>{
+    if !confirmed{return Err("explicit cost and symmetric tolerance assumption confirmation required".into())}
+    let policy=policy_value(draft)?;
+    let original=prepare_policy(project)?;
+    if original.report_sha256!=draft.report_sha256||original.inputs!=draft.inputs||original.executable!=draft.executable||
+        original.rows.len()!=draft.rows.len()||original.rows.iter().zip(&draft.rows).any(|(a,b)|a.id!=b.id||a.current_bounds_mm!=b.current_bounds_mm){
+        return Err("shared calculation changed; rebuild allocation policy".into())
+    }
+    if original.inputs.len()!=6{return Err("shared calculation input schema mismatch".into())}
+    fs::create_dir(dir).map_err(|e|e.to_string())?;
+    let result=(||{
+        let root=fs::canonicalize(dir).map_err(|e|e.to_string())?;let path=root.join("allocation-policy.json");
+        crate::write_json(&path,&policy)?;
+        let policy_stamp=stamp(&path)?;
+        crate::write_json(&root.join("allocation-source.json"),&json!({
+            "status":"reviewed_symmetric_allocation_request_not_calculated",
+            "source_report_sha256":original.report_sha256,"source_inputs":original.inputs,"source_executable":original.executable,
+            "policy":policy_stamp
+        }))?;
+        let again=prepare_policy(project)?;
+        if again.report_sha256!=original.report_sha256||again.inputs!=original.inputs||again.executable!=original.executable||stamp(&path)?!=policy_stamp{
+            return Err("shared calculation changed during policy export".into())
+        }
+        let mut paths=original.inputs.iter().skip(3).map(|s|s.path.clone()).collect::<Vec<_>>();
+        paths.push(path);
+        Ok(Attachment{paths,directory:root})
+    })();
+    if result.is_err(){for name in ["allocation-policy.json","allocation-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
+    result
+}
