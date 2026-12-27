@@ -16,6 +16,8 @@ A Rust-native engineering tolerance-stackup engine intended to integrate with [D
 - Headless CLI, fixtures and unit tests; standalone Windows/Linux CI.
 
 ## Current development boundary
+Tolerance is independent of DFM/DFM-rs, manufacturing assessment, CAM and other unrelated analysis systems; no integration is planned. Explicit process observations and allocation costs remain inputs to its own tolerance-statistics workflows. Drafton is used for geometry, assembly identity and visualization only.
+
 Drafton native STEP export is staged on its separate integration branch; Tolerance provides a standalone desktop workbench and existing analytical, parametric, semantic, GD&T, quality and allocation workflows. Native compilation and real industrial STEP validation, trained industrial model weights, full standards conformance, arbitrary trimmed geometry coverage and measured production-quality validation remain open. See docs/ROADMAP.md. Historical batches below describe their state when introduced, not current overall completion.
 
 ## Build

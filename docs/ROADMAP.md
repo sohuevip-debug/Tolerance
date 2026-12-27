@@ -7,6 +7,7 @@
 4. Explicit provenance for nominal geometry, design tolerance, standards assumptions, measured process distributions, and AI candidate inference.
 5. Rust first, native Windows x64; no runtime Python dependency; no duplicate geometry kernel.
 6. Verify AGPL vs Drafton PolyForm-NC before source-level integration/distribution.
+7. Tolerance is a standalone tolerance analysis product. Do not integrate DFM, DFM-rs, manufacturing feasibility/assessment, CAM or other unrelated analysis modules. Drafton remains the geometry/assembly/display source only. Explicit user-supplied process distributions, observation records and allocation costs are inputs to Tolerance's own statistical and optimization analyses, not an external manufacturing-module integration.
 
 | Phase | Deliverables | Gate |
 |---|---|---|
@@ -18,7 +19,7 @@
 | P6 AI | optional GNN assembly semantics, feature/datum ranking, abstention and calibration | held-out assemblies and confidence calibration |
 | P7 2D/3D | Jacobian/SDT, covariance, non-linear contact, reproducible Monte Carlo and correlations | analytic+OTAF comparative tests |
 | P8 GD&T | datum reference frames, material conditions, feature tolerance zones, form deviation | standard and NIST reference cases |
-| P9 DFM+optimization | measured capability, sensitivity, yield-cost constraints, allocation | scenario/real inspection comparisons |
+| P9 tolerance statistics and allocation | measured capability, sensitivity, yield-cost constraints, allocation | scenario/real inspection comparisons |
 | P10 UI | Drafton ribbon, tree+3D/2D linked highlighting, reports, optional PMI writeback | Windows Release and real assembly end-to-end |
 
 ## First next integrations
@@ -906,3 +907,8 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 - The existing ordered 3-2-1 locator evaluator reuses the exact nominal three-plane intersection, solves observed origin relative to the primary point, checks the smallest primary triangle altitude and projected secondary span and verifies cumulative point-normal row ranks 3/5/6 with relative, normalized lever arms. Numeric rank is not generalized datum seating, trim validation or physical contact force evidence.
 - Existing GD&T evaluator separates static nominal-zone compatibility from observed checks. Joint dimensional/GD&T analysis validates all static zones before propagation, caches nominal datum frames and uses the same single-check kernel. Locator residual and rank diagnostics are retained for each observed datum frame. A case-specific transfer or zone evaluation failure remains unknown with a diagnostic, not a fabricated fail/pass or loss of every other result; malformed input identity, observation shape and static definitions are rejected.
 - Common-datum joint policy reports decision-unknown separately from incomplete evidence (known failures can coexist with missing checks), per-check unknown reasons, signed size-limit margin separately from zone margin, and pairwise observed pass/fail contingency plus the finite co-failure fraction lower/upper bounds. A known passing member rules out co-failure even when the other is unresolved. Existing policy thresholds still use decision-unknown fraction; no inferred process probability/correlation, simultaneous datum simulator or new analysis task. No build or tests.
+
+### Directional nonlinear extremes and joint violation evidence (development only)
+- Reuse resolved nominal and individual axis endpoint probes to propose target-specific mixed-sign nonlinear search seeds. Re-solve every distinct candidate with the existing local assembly solver within the original evaluation budget; cached probes are reused. Missing axis evidence is explicit and suppresses the additive prediction, not the observed measurement. Seeds precede interior points and coordinate polls, so a tight budget can reduce latter coverage. Neither an affine prediction nor a resolved extreme certifies a global bound.
+- Report lower/upper observed margins, separate violation counts, and the controlling observed limit (ties are unspecified). For every target pair, count same-probe joint pass, each single failure, joint failure and unresolved probes; retain a joint counterexample input vector where available. Report the largest observed simultaneous failure count and its witness. Counts describe deterministic search coverage, not likelihood or production yield. No new analysis command, workbench task or solver.
+- Scope is restricted to standalone tolerance analysis. No DFM or other manufacturing evaluation integration. No compilation, tests or CI execution in these changes.

@@ -32,7 +32,17 @@ pub struct Target{
     pub measurement_id:String,pub a:FaceKey,pub b:FaceKey,pub limits_mm:[f64;2],
     pub observed_min:Option<Extremum>,pub observed_max:Option<Extremum>,
     pub observed_signed_margin_mm:Option<f64>,pub observed_violation_count:usize,
+    pub observed_lower_margin_mm:Option<f64>,pub observed_upper_margin_mm:Option<f64>,
+    pub observed_lower_violation_count:usize,pub observed_upper_violation_count:usize,
+    pub controlling_observed_limit:Option<&'static str>,
     pub status:&'static str,
+}
+#[derive(Debug,Serialize)]
+pub struct PairEvidence{
+    pub a_measurement_id:String,pub b_measurement_id:String,
+    pub both_within_limits:usize,pub only_a_violates:usize,pub only_b_violates:usize,
+    pub both_violate:usize,pub unresolved:usize,
+    pub first_joint_violation:Option<Case>,
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
@@ -41,6 +51,8 @@ pub struct Report{
     pub resolved_probes:usize,pub unknown_probes:usize,pub observed_joint_violations:usize,
     pub termination:&'static str,pub poll_rounds:usize,pub controlling_cases:Vec<Case>,
     pub global_bounds_certified:bool,pub directional_seeds:Vec<DirectionalSeed>,
+    pub pair_evidence:Vec<PairEvidence>,pub maximum_simultaneous_violations:Option<usize>,
+    pub simultaneous_violation_witness:Option<Case>,
 }
 const PRIMES:[u32;48]=[2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223];
 fn radical(mut k:usize,p:u32)->f64{
@@ -188,17 +200,61 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         for i in [a,b].into_iter().flatten(){if i!=0{chosen.insert(i);}}
         let extremum=|i:usize|{let p=&search.probes[i];Extremum{probe_id:p.id.clone(),value_mm:p.measurements.as_ref().unwrap()[j].value_mm,variables:p.values.clone()}};
         let min=a.map(extremum);let max=b.map(extremum);
-        let margin=min.as_ref().zip(max.as_ref()).map(|(a,b)|(a.value_mm-t.limits_mm[0]).min(t.limits_mm[1]-b.value_mm));
+        let lower_margin=min.as_ref().map(|a|a.value_mm-t.limits_mm[0]).filter(|x|x.is_finite());
+        let upper_margin=max.as_ref().map(|b|t.limits_mm[1]-b.value_mm).filter(|x|x.is_finite());
+        let margin=lower_margin.zip(upper_margin).map(|(a,b)|a.min(b));
+        let controlling=lower_margin.zip(upper_margin).and_then(|(a,b)|{
+            if a<b{Some("lower")}else if b<a{Some("upper")}else{None}
+        });
+        let lower_violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|v[j].value_mm<t.limits_mm[0])).count();
+        let upper_violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|v[j].value_mm>t.limits_mm[1])).count();
         let violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|!v[j].within_limits)).count();
         targets.push(Target{measurement_id:t.id.clone(),a:t.a.face.clone(),b:t.b.face.clone(),limits_mm:t.limits_mm,
             observed_min:min,observed_max:max,observed_signed_margin_mm:margin,observed_violation_count:violations,
+            observed_lower_margin_mm:lower_margin,observed_upper_margin_mm:upper_margin,
+            observed_lower_violation_count:lower_violations,observed_upper_violation_count:upper_violations,
+            controlling_observed_limit:controlling,
             status:if violations>0{"observed_counterexample"}else if a.is_none(){"no_resolved_probe"}else{"no_violation_observed_not_certified"}});
     }
+    // Paired decisions must come from the very same resolved assembly pose
+    // and input vector. Marginal extrema cannot establish simultaneous failure.
+    let mut pair_evidence=Vec::with_capacity(m*(m-1)/2);
+    for a in 0..m{for b in a+1..m{
+        let mut row=PairEvidence{a_measurement_id:s.measurements[a].id.clone(),
+            b_measurement_id:s.measurements[b].id.clone(),both_within_limits:0,
+            only_a_violates:0,only_b_violates:0,both_violate:0,unresolved:0,first_joint_violation:None};
+        for p in &search.probes{
+            let Some(v)=&p.measurements else{row.unresolved+=1;continue};
+            match (v[a].within_limits,v[b].within_limits){
+                (true,true)=>row.both_within_limits+=1,
+                (false,true)=>row.only_a_violates+=1,
+                (true,false)=>row.only_b_violates+=1,
+                (false,false)=>{
+                    row.both_violate+=1;
+                    if row.first_joint_violation.is_none(){
+                        row.first_joint_violation=Some(Case{id:p.id.clone(),values:p.values.clone()});
+                    }
+                }
+            }
+        }
+        pair_evidence.push(row);
+    }}
+    let mut simultaneous:Option<(usize,usize)>=None;
+    for (i,p) in search.probes.iter().enumerate(){
+        let Some(v)=&p.measurements else{continue};
+        let count=v.iter().filter(|v|!v.within_limits).count();
+        if simultaneous.is_none_or(|(_,previous)|count>previous){simultaneous=Some((i,count));}
+    }
+    let maximum_simultaneous_violations=simultaneous.map(|(_,count)|count);
+    let simultaneous_violation_witness=simultaneous.filter(|(_,count)|*count>0).map(|(i,_)|{
+        if i!=0{chosen.insert(i);}
+        Case{id:search.probes[i].id.clone(),values:search.probes[i].values.clone()}
+    });
     let controlling_cases=chosen.into_iter().map(|i|Case{id:search.probes[i].id.clone(),values:search.probes[i].values.clone()}).collect();
     let resolved=search.probes.iter().filter(|p|p.measurements.is_some()).count();
     let violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|v.iter().any(|v|!v.within_limits))).count();
     let probes=search.probes;let unknown=probes.len()-resolved;
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, mixed-sign seeds guided by resolved axis responses, low-discrepancy interior seeds and bounded rotating coordinate polls. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, mixed-sign seeds guided by resolved axis responses, low-discrepancy interior seeds and bounded rotating coordinate polls. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently. Pair counts are deterministic search observations, not probabilities or population quality estimates.",
         variable_order:s.variables.iter().map(|v|v.id.clone()).collect(),nominal,probes,targets,resolved_probes:resolved,
-        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false,directional_seeds})
+        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false,directional_seeds,pair_evidence,maximum_simultaneous_violations,simultaneous_violation_witness})
 }
