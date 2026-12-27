@@ -53,7 +53,10 @@ struct Deltas{n:usize,mean:f64,lo:Option<f64>,hi:Option<f64>}
 impl Deltas{
     fn add(&mut self,x:f64)->Result<(),String>{
         if !x.is_finite(){return Err("paired difference overflow".into())}
-        self.n+=1;self.mean+=(x-self.mean)/self.n as f64;
+        self.n+=1;
+        let n=self.n as f64;
+        self.mean=self.mean*((n-1.0)/n)+x/n;
+        if !self.mean.is_finite(){return Err("paired mean overflow".into())}
         self.lo=Some(self.lo.map_or(x,|v|v.min(x)));self.hi=Some(self.hi.map_or(x,|v|v.max(x)));
         Ok(())
     }
@@ -61,14 +64,19 @@ impl Deltas{
 #[derive(Debug,Serialize)]
 pub struct TargetContrast{
     pub measurement_id:String,pub limits_mm:[f64;2],pub required_pass_fraction:f64,pub pass:Contrast,
+    /// Before/after rows and columns: below lower, within, above upper, unknown.
+    pub limit_side_transition_counts:[[usize;4];4],
     pub jointly_resolved_records:usize,pub observed_mean_value_change_mm:Option<f64>,
     pub observed_value_change_range_mm:Option<[f64;2]>,pub observed_mean_signed_margin_change_mm:Option<f64>,
+    pub observed_signed_margin_change_range_mm:Option<[f64;2]>,
+    pub worst_paired_before_margin_mm:Option<f64>,pub worst_paired_after_margin_mm:Option<f64>,
 }
 #[derive(Debug,Serialize)]
 pub struct Example{
     pub record_index:usize,pub before_joint:Classification,pub after_joint:Classification,
     pub before_status:&'static str,pub after_status:&'static str,
     pub before_values:Option<Vec<Value>>,pub after_values:Option<Vec<Value>>,
+    pub raw_offsets:Vec<f64>,pub before_violation_count:Option<usize>,pub after_violation_count:Option<usize>,
 }
 #[derive(Default,Debug,Serialize)]
 pub struct Diagnostics{pub outside_domain:usize,pub unresolved_local:usize,pub cold_retries:usize}
@@ -77,7 +85,10 @@ pub struct Report{
     pub document_key:String,pub comparison_id:String,pub reviewer:String,pub evidence:String,pub basis:&'static str,
     pub process:Metadata,pub changes:Vec<Choice>,pub cost_unit:String,pub before_cost_per_unit:f64,
     pub after_cost_per_unit:f64,pub cost_change_per_unit:f64,pub nominal_within_limits:bool,
-    pub joint:Contrast,pub targets:Vec<TargetContrast>,pub before_diagnostics:Diagnostics,pub after_diagnostics:Diagnostics,
+    pub joint:Contrast,pub targets:Vec<TargetContrast>,
+    /// Index k gives the number of jointly resolved records with after-before
+    /// violation count = k - number of targets.
+    pub paired_violation_count_change_histogram:Vec<usize>,pub paired_violation_count_unknown:usize,pub before_diagnostics:Diagnostics,pub after_diagnostics:Diagnostics,
     pub before_meets_sample_policy:bool,pub after_meets_sample_policy:bool,
     pub examples:Vec<Example>,pub omitted_transition_examples:usize,
 }
@@ -88,6 +99,13 @@ fn level(l:&Level)->bool{
 }
 fn classify(v:Option<&Value>)->Classification{
     match v{Some(v) if v.within_limits=>Classification::Pass,Some(_)=>Classification::Fail,None=>Classification::Unknown}
+}
+fn side(v:Option<&Value>,limits:[f64;2])->usize{
+    match v{
+        Some(q) if q.value_mm<limits[0]=>0,
+        Some(q) if q.value_mm>limits[1]=>2,
+        Some(_)=>1,None=>3,
+    }
 }
 fn joint(v:Option<&[Value]>)->Classification{
     match v{Some(v) if v.iter().all(|x|x.within_limits)=>Classification::Pass,Some(_)=>Classification::Fail,None=>Classification::Unknown}
@@ -135,6 +153,10 @@ pub fn evaluate(exchange:&Exchange,r:Request)->Result<Report,String>{
     let mut total=Counts::default();let mut per:Vec<_>=(0..m).map(|_|Counts::default()).collect();
     let mut deltas:Vec<_>=(0..m).map(|_|Deltas::default()).collect();
     let mut margins:Vec<_>=(0..m).map(|_|Deltas::default()).collect();
+    let mut before_margin:Vec<_>=(0..m).map(|_|Deltas::default()).collect();
+    let mut after_margin:Vec<_>=(0..m).map(|_|Deltas::default()).collect();
+    let mut sides=vec![[[0usize;4];4];m];
+    let mut histogram=vec![0usize;2*m+1];let mut histogram_unknown=0;
     let mut da=Diagnostics::default();let mut db=Diagnostics::default();let mut count=0;
     let mut examples=Vec::new();let mut omitted=0;
     let process=r.process.visit(&ids,p.max_records,|raw|{
@@ -145,20 +167,30 @@ pub fn evaluate(exchange:&Exchange,r:Request)->Result<Report,String>{
         let (a,sa)=measure(&model,s,xa,format!("compare/before/{i}"),warm,base.as_deref(),&mut da)?;
         let (b,sb)=measure(&model,s,xb,format!("compare/after/{i}"),warm,base.as_deref(),&mut db)?;
         let ja=joint(a.as_deref());let jb=joint(b.as_deref());total.add(ja,jb);
+        let before_violations=a.as_ref().map(|v|v.iter().filter(|q|!q.within_limits).count());
+        let after_violations=b.as_ref().map(|v|v.iter().filter(|q|!q.within_limits).count());
+        if let Some((before,after))=before_violations.zip(after_violations){
+            histogram[m+after-before]+=1;
+        }else{histogram_unknown+=1;}
         let mut changed=ja!=jb;
         for j in 0..m{
             let av=a.as_ref().map(|v|&v[j]);let bv=b.as_ref().map(|v|&v[j]);
             let ca=classify(av);let cb=classify(bv);per[j].add(ca,cb);changed|=ca!=cb;
+            let sa=side(av,s.measurements[j].limits_mm);let sb=side(bv,s.measurements[j].limits_mm);
+            sides[j][sa][sb]+=1;changed|=sa!=sb;
             if let (Some(av),Some(bv))=(av,bv){
                 deltas[j].add(bv.value_mm-av.value_mm)?;
                 let [lo,hi]=s.measurements[j].limits_mm;
                 let margin=|x:f64|(x-lo).min(hi-x);
-                margins[j].add(margin(bv.value_mm)-margin(av.value_mm))?;
+                let ma=margin(av.value_mm);let mb=margin(bv.value_mm);
+                before_margin[j].add(ma)?;after_margin[j].add(mb)?;
+                margins[j].add(mb-ma)?;
             }
         }
         if changed||ja==Classification::Unknown||jb==Classification::Unknown{
             if examples.len()<r.max_transition_examples{
-                examples.push(Example{record_index:i,before_joint:ja,after_joint:jb,before_status:sa,after_status:sb,before_values:a,after_values:b});
+                examples.push(Example{record_index:i,before_joint:ja,after_joint:jb,before_status:sa,after_status:sb,before_values:a,after_values:b,
+                    raw_offsets:raw.to_vec(),before_violation_count:before_violations,after_violation_count:after_violations});
             }else{omitted+=1;}
         }
         Ok(())
@@ -169,9 +201,12 @@ pub fn evaluate(exchange:&Exchange,r:Request)->Result<Report,String>{
         let d=&deltas[j];let mrg=&margins[j];
         TargetContrast{measurement_id:s.measurements[j].id.clone(),limits_mm:s.measurements[j].limits_mm,
             required_pass_fraction:p.targets[j].minimum_pass_fraction,pass:c.finish(count),
+            limit_side_transition_counts:sides[j],
             jointly_resolved_records:d.n,observed_mean_value_change_mm:(d.n>0).then_some(d.mean),
             observed_value_change_range_mm:d.lo.zip(d.hi).map(|(l,h)|[l,h]),
-            observed_mean_signed_margin_change_mm:(mrg.n>0).then_some(mrg.mean)}
+            observed_mean_signed_margin_change_mm:(mrg.n>0).then_some(mrg.mean),
+            observed_signed_margin_change_range_mm:mrg.lo.zip(mrg.hi).map(|(l,h)|[l,h]),
+            worst_paired_before_margin_mm:before_margin[j].lo,worst_paired_after_margin_mm:after_margin[j].lo}
     }).collect();
     let meets=|before:bool|{
         let (j,d)=if before{(joint.before_pass_fraction_bounds,&da)}else{(joint.after_pass_fraction_bounds,&db)};
@@ -183,8 +218,9 @@ pub fn evaluate(exchange:&Exchange,r:Request)->Result<Report,String>{
     let before_cost_per_unit:f64=r.changes.iter().map(|c|c.before.cost_per_unit).sum();
     let after_cost_per_unit:f64=r.changes.iter().map(|c|c.after.cost_per_unit).sum();
     Ok(Report{document_key:exchange.document_key.clone(),comparison_id:r.comparison_id,reviewer:r.reviewer,evidence:r.evidence,
-        basis:"Paired identical process realizations scaled about nominal by two reviewed allocations, independently re-solved from common nominal or cold start. Pass-change bounds account for unknown record outcomes; observed margin changes use jointly resolved records only. Not production yield, global feasibility or approved tolerance changes.",
+        basis:"Paired identical process realizations scaled about nominal by two reviewed allocations, independently re-solved from common nominal or cold start. Pass-change bounds and limit-side transitions account for unknown record outcomes; observed margin and simultaneous violation-count changes use jointly resolved records only. Not production yield, global feasibility or approved tolerance changes.",
         process,changes:r.changes,cost_unit:p.cost_unit.clone(),before_cost_per_unit,after_cost_per_unit,
         cost_change_per_unit:after_cost_per_unit-before_cost_per_unit,nominal_within_limits:nominal_ok,joint,targets,
+        paired_violation_count_change_histogram:histogram,paired_violation_count_unknown:histogram_unknown,
         before_diagnostics:da,after_diagnostics:db,before_meets_sample_policy,after_meets_sample_policy,examples,omitted_transition_examples:omitted})
 }
