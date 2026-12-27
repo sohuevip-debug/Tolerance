@@ -128,13 +128,13 @@ pub fn rank(exchange:&Exchange,r:&Request,m:&Model)->Result<Ranking,String>{
         role_order:ROLES,search_incomplete:batch.search_incomplete,omitted_pairs:batch.omitted_pairs,
         pairs_without_retained_candidates:batch.pairs_without_retained_candidates,rows})
 }
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Label{
     pub family_id:String,pub document_key:String,pub pair:Pair,pub values:[f64;N],
     pub role:Role,pub engineering_evidence:String,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dataset{
     pub schema:String,pub model_id:String,pub training_data_id:String,pub reference_length_mm:f64,
