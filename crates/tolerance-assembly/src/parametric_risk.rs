@@ -108,7 +108,7 @@ pub struct FailurePair{
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
-    pub basis:&'static str,pub quality:quality::Report,pub targets:Vec<TargetRisk>,
+    pub document_key:String,pub basis:&'static str,pub quality:quality::Report,pub targets:Vec<TargetRisk>,
     pub failure_pairs:Vec<FailurePair>,pub unknown_fraction:f64,
     pub minimum_joint_pass_fraction:f64,pub maximum_unknown_fraction:f64,
     pub joint_pass_shortfall:f64,pub unknown_fraction_excess:f64,
@@ -172,7 +172,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let excess=(unknown_fraction-r.maximum_unknown_fraction).max(0.0);
     let meets=shortfall==0.0&&excess==0.0&&targets.iter().all(|t|t.pass_policy_shortfall==0.0&&
         t.nominal_within_limits==Some(true)&&t.measured_cpk_requirement_met!=Some(false));
-    Ok(Report{basis:"Local model sample risk and separately supplied actual measurement subgroup capability. Cp/Cpk use pooled within-subgroup sample variance and explicit stability/distribution evidence; evidence is not independently verified. Unknown simulations are not scrap; overlaps are not causal attribution.",
+    Ok(Report{document_key:q.document_key.clone(),basis:"Local model sample risk and separately supplied actual measurement subgroup capability. Cp/Cpk use pooled within-subgroup sample variance and explicit stability/distribution evidence; evidence is not independently verified. Unknown simulations are not scrap; overlaps are not causal attribution.",
         quality:q,targets,failure_pairs:pairs,unknown_fraction,minimum_joint_pass_fraction:r.minimum_joint_pass_fraction,
         maximum_unknown_fraction:r.maximum_unknown_fraction,joint_pass_shortfall:shortfall,unknown_fraction_excess:excess,
         meets_reviewed_risk_policy:meets})

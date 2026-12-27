@@ -9,16 +9,19 @@ use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as 
     parametric_gdt_observation_intake as intake,parametric_gdt_process_options as routes,
     parametric_joint_sensitivity as sensitivity,parametric_contribution as contribution,
     parametric_allocation as allocation,parametric_continuous_allocation as continuous,
-    parametric_allocation_compare as compare,parametric_allocation_review as allocation_review,parametric_route_allocation as route_allocation};
+    parametric_allocation_compare as compare,parametric_allocation_review as allocation_review,parametric_route_allocation as route_allocation,
+    parametric_quality as quality,parametric_risk as risk,parametric_process_uncertainty as uncertainty,parametric_replay as replay};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview,AllocationGdtPlan,AllocationPatternPlan,RouteAllocation,WorkflowPropagation,WorkflowSensitivity}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview,AllocationGdtPlan,AllocationPatternPlan,RouteAllocation,WorkflowPropagation,WorkflowSensitivity,WorkflowQuality,PropagationQuality,QualityRisk,QualityUncertainty,QualityReplay,RiskReplay,UncertaintyReplay}
 impl Stage{
-    pub const ALL:[Self;27]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview,Self::AllocationGdtPlan,Self::AllocationPatternPlan,Self::RouteAllocation,Self::WorkflowPropagation,Self::WorkflowSensitivity];
+    pub const ALL:[Self;34]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview,Self::AllocationGdtPlan,Self::AllocationPatternPlan,Self::RouteAllocation,Self::WorkflowPropagation,Self::WorkflowSensitivity,Self::WorkflowQuality,Self::PropagationQuality,Self::QualityRisk,Self::QualityUncertainty,Self::QualityReplay,Self::RiskReplay,Self::UncertaintyReplay];
     pub fn source(self)->Job{match self{
-        Self::Joint|Self::PropagationSensitivity=>Job::ParametricPropagation,
-        Self::WorkflowPropagation|Self::WorkflowSensitivity=>Job::ParametricWorkflow,
+        Self::Joint|Self::PropagationSensitivity|Self::PropagationQuality=>Job::ParametricPropagation,
+        Self::WorkflowPropagation|Self::WorkflowSensitivity|Self::WorkflowQuality=>Job::ParametricWorkflow,
+        Self::QualityRisk|Self::QualityUncertainty|Self::QualityReplay=>Job::ParametricQuality,
+        Self::RiskReplay=>Job::ParametricRisk,Self::UncertaintyReplay=>Job::ParametricProcessUncertainty,
         Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess|Self::JointSensitivity=>Job::ParametricJointGdt,
         Self::PatternProcess=>Job::ParametricJointPattern,
         Self::RouteSpecification|Self::RouteSensitivity=>Job::ParametricGdtProcessOptions,
@@ -44,6 +47,9 @@ impl Stage{
         Self::AllocationReview=>Job::ParametricAllocationReview,
         Self::AllocationGdtPlan|Self::AllocationPatternPlan=>Job::ParametricGdtProcessPlan,
         Self::RouteAllocation=>Job::ParametricRouteAllocation,
+        Self::WorkflowQuality|Self::PropagationQuality=>Job::ParametricQuality,
+        Self::QualityRisk=>Job::ParametricRisk,Self::QualityUncertainty=>Job::ParametricProcessUncertainty,
+        Self::QualityReplay|Self::RiskReplay|Self::UncertaintyReplay=>Job::ParametricReplay,
     }}
     pub(crate) fn support_job(self)->Option<Job>{match self{
         Self::AllocationGdtPlan=>Some(Job::ParametricJointGdt),Self::AllocationPatternPlan=>Some(Job::ParametricJointPattern),_=>None,
@@ -52,6 +58,7 @@ impl Stage{
         Self::Joint|Self::CommonDatum|Self::Pattern|Self::WorkflowPropagation=> "Functional targets and GD&T",
         Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity|Self::WorkflowSensitivity|Self::SensitivityContribution|Self::SensitivityFollowup=>"Sensitivity and follow-up",
         Self::SensitivityAllocation|Self::SensitivityContinuousAllocation|Self::ContributionAllocation|Self::ContributionContinuousAllocation|Self::AllocationAdvice|Self::AllocationCompare|Self::ContinuousCompare|Self::AllocationReview|Self::RouteAllocation=>"Dimensional process allocation",
+        Self::WorkflowQuality|Self::PropagationQuality|Self::QualityRisk|Self::QualityUncertainty|Self::QualityReplay|Self::RiskReplay|Self::UncertaintyReplay=>"Quality, capability and replay",
         _=>"GD&T acquisition and route comparison",
     }}
     pub fn label(self)->&'static str{match self{
@@ -72,6 +79,9 @@ impl Stage{
         Self::RouteAllocation=>"Compare separately sourced dimensional process routes",
         Self::WorkflowPropagation=>"Propagate the reviewed AI-assisted manufacturing model",
         Self::WorkflowSensitivity=>"Screen reviewed AI-assisted dimensional model",
+        Self::WorkflowQuality|Self::PropagationQuality=>"Evaluate supplied joint process records",
+        Self::QualityRisk=>"Review model risk and separate measured capability",Self::QualityUncertainty=>"Compare independent process hypotheses",
+        Self::QualityReplay|Self::RiskReplay|Self::UncertaintyReplay=>"Replay selected retained in-domain process trace",
     }}
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -153,6 +163,13 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
         }
         Stage::PropagationSensitivity=>sensitivity_fields(source_request(r)?)?,
         Stage::WorkflowPropagation=>(workflow_model(r)?,json!({})),
+        Stage::WorkflowQuality=>super::quality_handoff::fields(workflow_model(r)?)?,
+        Stage::PropagationQuality=>super::quality_handoff::fields(source_request(r)?)?,
+        Stage::QualityRisk=>super::quality_handoff::risk_fields(source_request(r)?)?,
+        Stage::QualityUncertainty=>super::quality_handoff::uncertainty_fields(source_request(r)?)?,
+        Stage::QualityReplay=>super::quality_handoff::replay_fields(source_request(r)?,&r.payload,"quality")?,
+        Stage::RiskReplay=>super::quality_handoff::replay_fields(source_request(r)?,&r.payload,"risk")?,
+        Stage::UncertaintyReplay=>super::quality_handoff::replay_fields(source_request(r)?,&r.payload,"uncertainty")?,
         Stage::WorkflowSensitivity=>sensitivity_fields(workflow_model(r)?)?,
         Stage::JointSensitivity=>{let source=source_request(r)?;let _:joint::Request=parse(&source)?;sensitivity_fields(source["model"].clone())?},
         Stage::RouteSensitivity=>sensitivity_fields(route_model(&source_request(r)?)?)?,
@@ -256,6 +273,8 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         model["cases"]=cases;model["continuation"]=json!(false);model
     }else if matches!(draft.stage,Stage::AllocationCompare|Stage::ContinuousCompare){super::allocation_handoff::compile_comparison(Value::Object(request))?}
     else if matches!(draft.stage,Stage::AllocationGdtPlan|Stage::AllocationPatternPlan){super::allocation_handoff::compile_gdt_plan(Value::Object(request))?}
+    else if draft.stage==Stage::QualityUncertainty{super::quality_handoff::compile_uncertainty(Value::Object(request))?}
+    else if matches!(draft.stage,Stage::QualityReplay|Stage::RiskReplay|Stage::UncertaintyReplay){super::quality_handoff::compile_replay(Value::Object(request))?}
     else{Value::Object(request)};
     // Only schema validation here; the original CLI remains the numerical and
     // engineering validation authority, including case and face identities.
@@ -276,6 +295,10 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::AllocationReview=>{let _:allocation_review::Request=parse(&request)?;}
         Stage::AllocationGdtPlan|Stage::AllocationPatternPlan=>{let _:plan::Request=parse(&request)?;}
         Stage::RouteAllocation=>{let _:route_allocation::Request=parse(&request)?;}
+        Stage::WorkflowQuality|Stage::PropagationQuality=>{let _:quality::Scenario=parse(&request)?;}
+        Stage::QualityRisk=>{let _:risk::Request=parse(&request)?;}
+        Stage::QualityUncertainty=>{let _:uncertainty::Request=parse(&request)?;}
+        Stage::QualityReplay|Stage::RiskReplay|Stage::UncertaintyReplay=>{let _:replay::Request=parse(&request)?;}
     }
     Ok(request)
 }
