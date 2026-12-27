@@ -1,4 +1,4 @@
-//! Orthographic/isometric schematic of verified finite trim witnesses.
+//! Orthographic/isometric schematic of verified finite trim witnesses and sampled reviewed parametric interiors.
 //! No tessellated solid, hidden-line removal or full geometry rendering.
 use eframe::egui::{self,Color32,Pos2,Stroke,Vec2};
 use tolerance_workbench::Geometry;
@@ -40,6 +40,23 @@ impl Preview{
             for i in [0,6,12,18]{add(&p.face,point(p.axis_endpoints_mm[0],i),point(p.axis_endpoints_mm[1],i),false)}
             add(&p.face,p.axis_endpoints_mm[0],p.axis_endpoints_mm[1],true);
         }
+        // Display-only chart grid. Draw edges only for cells certified inside
+        // by the supplied linear trim classifier; no fabricated triangle map.
+        use tolerance_drafton_bridge::trim_domain::CellClass;
+        for p in g.parametric_patches.iter().take(512){
+            let Some(trim)=&p.patch.trim_domain else{continue};
+            let n=12usize;
+            let lerp=|r:[f64;2],i:usize|r[0]+(r[1]-r[0])*(i as f64/n as f64);
+            for i in 0..n{for j in 0..n{
+                let u=[lerp(p.patch.u,i),lerp(p.patch.u,i+1)];let v=[lerp(p.patch.v,j),lerp(p.patch.v,j+1)];
+                if trim.classify_cell(u,v)!=CellClass::Inside{continue}
+                let points=[p.sample(u[0],v[0]),p.sample(u[1],v[0]),p.sample(u[1],v[1]),p.sample(u[0],v[1])];
+                if let [Ok(a),Ok(b),Ok(c),Ok(d)]=points{
+                    for (a,b) in [(a,b),(b,c),(c,d),(d,a)]{add(&p.key,a.point_mm,b.point_mm,false)}
+                }
+            }}
+        }
+        if g.parametric_patches.len()>512{truncated=true;}
         Self{segments,truncated}
     }
     pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>){

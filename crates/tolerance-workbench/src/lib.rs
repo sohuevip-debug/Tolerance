@@ -36,6 +36,7 @@ fn read_json<T:serde::de::DeserializeOwned>(p:&Path,max:u64)->Result<T,String>{
 }
 pub struct Geometry{
     pub scene:ValidatedScene,pub planes:TrimInput,pub cylinders:CylinderTrimInput,
+    pub parametric_patches:Vec<tolerance_drafton_bridge::parametric::WorldPatch>,
     pub stamps:Vec<Stamp>,pub coverage_warning:bool,
     pub display:Option<tolerance_drafton_bridge::display::DisplayMesh>,pub display_stamp:Option<Stamp>,
 }
@@ -43,7 +44,8 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
     let before=files.paths().into_iter().map(stamp).collect::<Result<Vec<_>,_>>()?;
     let raw:Exchange=read_json(&files.exchange,MAX_JSON)?;
     let scene=raw.validate().map_err(|e|format!("{e:?}"))?;
-    if scene.faces.is_empty(){return Err("no verified analytic B-Rep faces".into())}
+    let parametric_patches=tolerance_drafton_bridge::parametric::catalog(&raw).map_err(|e|format!("{e:?}"))?;
+    if scene.faces.is_empty()&&parametric_patches.is_empty(){return Err("no verified analytic or reviewed parametric B-Rep faces".into())}
     let planes:TrimInput=read_json(&files.planes,MAX_JSON)?;
     let cylinders:CylinderTrimInput=read_json(&files.cylinders,MAX_JSON)?;
     let p=contact::discover(&scene,&planes,ContactPolicy::default())?;
@@ -58,20 +60,56 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
         if d_before!=d_after{return Err("display input changed while loading".into())}
         (Some(d),Some(d_after))
     }else{(None,None)};
-    Ok(Geometry{scene,planes,cylinders,stamps:after,coverage_warning:warning,display,display_stamp})
+    Ok(Geometry{scene,planes,cylinders,parametric_patches,stamps:after,coverage_warning:warning,display,display_stamp})
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit}
+pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile}
 impl Job{
-    pub const ALL:[Self;21]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit];
+    pub const ALL:[Self;39]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile];
     pub fn label(self)->&'static str{match self{
+        Self::ParametricContact=>"B-Rep parametric contact candidates",
+        Self::ParametricFeatures=>"B-Rep AI semantic feature extraction",
+        Self::ParametricRank=>"B-Rep AI semantic ranking",
+        Self::ParametricFeedback=>"Reviewed AI semantic feedback",
+        Self::ParametricAutoModel=>"No-PMI parametric model draft",
+        Self::ParametricReview=>"Reviewed parametric model handoff",
+        Self::ParametricConstraints=>"Parametric contact constraints",
+        Self::ParametricPose=>"Parametric finite assembly pose",
+        Self::ParametricPropagation=>"Parametric manufacturing propagation",
+        Self::ParametricSensitivity=>"Parametric sensitivity and interactions",
+        Self::ParametricQuality=>"Parametric joint process quality",
+        Self::ParametricRisk=>"Parametric assembly risk and capability",
+        Self::ParametricAllocation=>"Parametric discrete process allocation",
+        Self::ParametricRouteAllocation=>"Parametric multi-route optimization",
+        Self::ParametricContinuousAllocation=>"Parametric continuous process optimization",
+        Self::ParametricAllocationAdvice=>"Parametric allocation recommendations",
+        Self::ParametricProfile=>"Reviewed parametric profile",
+        Self::GroupProfile=>"Reviewed grouped surface profile",
         Self::AutoModel=>"AI unified model generation",Self::ConstraintAudit=>"Constraint audit / free DOF",Self::FloatingEnvelope=>"Bounded floating assembly envelope",Self::Gdt=>"Confirmed GD&T checks",Self::PatternPosition=>"Reviewed hole pattern position",Self::RigidContact=>"Nonlinear rigid assembly contact",Self::RigidQuality=>"Nonlinear process quality",Self::OptimizeRigid=>"Optimize nonlinear process options",Self::Inspect=>"Inspect B-Rep",Self::Contacts=>"Planar contacts",Self::Fits=>"Hole / shaft fits",
         Self::Discover=>"Discover functional gaps",Self::DraftAxial=>"AI axial model draft",Self::ApprovedAxial=>"Approved axial analysis",
         Self::DraftRadial=>"AI radial model draft",Self::ApprovedRadial=>"Approved radial analysis",Self::DraftSpatial=>"Spatial model draft",
         Self::Shared=>"Shared stack-ups",Self::OptimizeShared=>"Optimize shared stack-ups",Self::JointFit=>"Joint fit & quality",Self::OptimizeJointFit=>"Optimize joint fit",
     }}
     pub fn roles(self)->&'static [&'static str]{match self{
+        Self::ParametricContact=>&["Contact search request"],
+        Self::ParametricFeatures=>&["Semantic feature request"],
+        Self::ParametricRank=>&["Semantic feature request","Trained semantic model"],
+        Self::ParametricFeedback=>&["Semantic feature request","Engineering feedback"],
+        Self::ParametricAutoModel=>&["Parametric model request","Trained semantic model"],
+        Self::ParametricReview=>&["Parametric model request","Trained semantic model","Engineering review"],
+        Self::ParametricConstraints=>&["Reviewed constraint scenario"],
+        Self::ParametricPose=>&["Reviewed finite pose scenario"],
+        Self::ParametricPropagation=>&["Reviewed propagation scenario"],
+        Self::ParametricSensitivity=>&["Reviewed sensitivity scenario"],
+        Self::ParametricQuality=>&["Reviewed joint process scenario"],
+        Self::ParametricRisk=>&["Reviewed risk scenario"],
+        Self::ParametricAllocation=>&["Reviewed allocation scenario"],
+        Self::ParametricRouteAllocation=>&["Reviewed route allocation scenario"],
+        Self::ParametricContinuousAllocation=>&["Reviewed continuous allocation scenario"],
+        Self::ParametricAllocationAdvice=>&["Reviewed allocation scenario"],
+        Self::ParametricProfile=>&["Reviewed profile scenario"],
+        Self::GroupProfile=>&["Reviewed group profile scenario"],
         Self::ConstraintAudit=>&["Confirmed mobility scenario"],Self::FloatingEnvelope=>&["Reviewed floating assembly scenario"],Self::Gdt=>&["Confirmed GD&T scenario"],Self::PatternPosition=>&["Reviewed pattern scenario"],Self::RigidContact=>&["Reviewed rigid contact scenario"],Self::RigidQuality=>&["Reviewed nonlinear process scenario"],Self::OptimizeRigid=>&["Reviewed process option scenario"],
         Self::AutoModel=>&["Automatic model request","Semantic model","Axial catalog","Diameter catalogs","Process context"],
         Self::Inspect|Self::Contacts|Self::Fits=>&[],
@@ -84,12 +122,31 @@ impl Job{
         Self::OptimizeShared=>&["Catalog","Process context","Shared scenario","Allocation policy"],
         Self::JointFit=>&["Joint scenario"],Self::OptimizeJointFit=>&["Joint scenario","Allocation policy"],
     }}
+    pub fn is_parametric(self)->bool{matches!(self,Self::ParametricContact|Self::ParametricFeatures|Self::ParametricRank|Self::ParametricFeedback|Self::ParametricAutoModel|Self::ParametricReview|Self::ParametricConstraints|Self::ParametricPose|Self::ParametricPropagation|Self::ParametricSensitivity|Self::ParametricQuality|Self::ParametricRisk|Self::ParametricAllocation|Self::ParametricRouteAllocation|Self::ParametricContinuousAllocation|Self::ParametricAllocationAdvice|Self::ParametricProfile|Self::GroupProfile)}
     fn args(self,g:&GeometryFiles,extra:&[PathBuf])->Result<Vec<std::ffi::OsString>,String>{
         use std::ffi::OsString;
         if extra.len()!=self.roles().len()||extra.iter().any(|p|p.as_os_str().is_empty()){return Err("missing required job files".into())}
         if self==Self::Inspect{return Ok([OsString::from("--inspect-export"),g.exchange.as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
         if self==Self::RigidContact{return Ok([OsString::from("--brep"),g.exchange.as_os_str().into(),OsString::from("--rigid-contact"),extra[0].as_os_str().into(),g.planes.as_os_str().into(),g.cylinders.as_os_str().into()].into())}
         let (flag,planar,cyl)=match self{
+        Self::ParametricContact=>("--parametric-contact",false,false),
+        Self::ParametricFeatures=>("--parametric-semantic-features",false,false),
+        Self::ParametricRank=>("--parametric-semantic-rank",false,false),
+        Self::ParametricFeedback=>("--parametric-semantic-feedback",false,false),
+        Self::ParametricAutoModel=>("--parametric-auto-model",false,false),
+        Self::ParametricReview=>("--parametric-review-model",false,false),
+        Self::ParametricConstraints=>("--parametric-constraints",false,false),
+        Self::ParametricPose=>("--parametric-pose",false,false),
+        Self::ParametricPropagation=>("--parametric-propagation",false,false),
+        Self::ParametricSensitivity=>("--parametric-sensitivity",false,false),
+        Self::ParametricQuality=>("--parametric-quality",false,false),
+        Self::ParametricRisk=>("--parametric-risk",false,false),
+        Self::ParametricAllocation=>("--parametric-allocate",false,false),
+        Self::ParametricRouteAllocation=>("--parametric-route-allocation",false,false),
+        Self::ParametricContinuousAllocation=>("--parametric-continuous-allocation",false,false),
+        Self::ParametricAllocationAdvice=>("--parametric-allocation-advice",false,false),
+        Self::ParametricProfile=>("--parametric-profile",false,false),
+        Self::GroupProfile=>("--group-profile",false,false),
             Self::AutoModel=>("--auto-model",true,true),Self::RigidQuality=>("--rigid-quality",true,true),Self::OptimizeRigid=>("--optimize-rigid",true,true),Self::ConstraintAudit=>("--constraint-audit",true,true),Self::FloatingEnvelope=>("--floating-envelope",true,true),Self::Gdt=>("--gdt",false,false),Self::PatternPosition=>("--pattern-position",false,true),Self::Inspect|Self::RigidContact=>unreachable!(),Self::Contacts=>("--contacts",true,false),Self::Fits=>("--fits",false,true),
             Self::Discover=>("--discover-targets",true,true),Self::DraftAxial=>("--draft-model",true,true),
             Self::ApprovedAxial=>("--approved-stackup",true,false),Self::DraftRadial=>("--draft-radial",true,true),
@@ -237,7 +294,7 @@ pub struct PoseDisplay{
 pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,String>{
     use tolerance_assembly::finite_position::{self,Pose};
     let payload=match report.job{
-        Job::RigidContact=>&report.payload,
+        Job::RigidContact|Job::ParametricPose=>&report.payload,
         Job::RigidQuality=>report.payload["worst_measured_margin_pose"].get("rigid_report").ok_or("no verified representative process pose")?,
         _=>return Err("report does not contain a rigid pose".into()),
     };
@@ -251,7 +308,7 @@ pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,Strin
     let mut poses=BTreeMap::new();
     for rec in records{
         let key=rec["occurrence_key"].as_str().ok_or("missing pose occurrence")?;
-        if !geometry.scene.faces.iter().any(|f|f.key.occurrence_key==key){return Err("unknown pose occurrence".into())}
+        if !geometry.scene.faces.iter().any(|f|f.key.occurrence_key==key)&&!geometry.parametric_patches.iter().any(|f|f.key.occurrence_key==key){return Err("unknown pose occurrence".into())}
         let pose:Pose=serde_json::from_value(rec["pose"].clone()).map_err(|e|e.to_string())?;
         finite_position::validate(&pose)?;
         if poses.insert(key,pose).is_some(){return Err("duplicate pose occurrence".into())}
@@ -271,7 +328,7 @@ pub fn pose_display(report:&Report,geometry:&Geometry)->Result<PoseDisplay,Strin
         parts.push(Some(PosePartDisplay{vertices_mm:vertices,magnitudes_mm:magnitudes}));
     }
     if posed_parts==0||!min_mm.is_finite(){return Err("no posed mesh vertices available".into())}
-    Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:payload["verified_nominal_feasible"].as_bool()==Some(true)})
+    Ok(PoseDisplay{parts,max_mm,min_mm,posed_parts,unmodeled_parts,verified:if report.job==Job::ParametricPose{payload["locally_satisfied"].as_bool()==Some(true)}else{payload["verified_nominal_feasible"].as_bool()==Some(true)}})
 }
 
 /// Stable fingerprint of the reviewed analysis envelope (including inputs).

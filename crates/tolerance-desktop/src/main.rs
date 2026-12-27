@@ -70,7 +70,7 @@ impl Workbench{
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;
         if !self.report_current{return}
         let (Some(report),Some(g))=(&self.project.report,&self.geometry)else{return};
-        if !matches!(report.job,Job::RigidContact|Job::RigidQuality){return}
+        if !matches!(report.job,Job::RigidContact|Job::RigidQuality|Job::ParametricPose){return}
         match wb::pose_display(report,g){
             Ok(field)=>{if let Some(mesh)=g.display.as_ref(){self.pose_shaded=Some(shaded::Shaded::new_pose(mesh,&field));}},
             Err(e)=>self.pose_error=Some(e),
@@ -94,12 +94,12 @@ impl Workbench{
         match result{
             Ok(Finished::Geometry(g,current,native))=>{
                 self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);self.selected=None;
-                self.status=format!("Loaded {} analytic faces{}",g.scene.faces.len(),if g.coverage_warning{" · incomplete or unsupported trim coverage"}else{""});
+                self.status=format!("Loaded {} analytic and {} reviewed parametric faces{}",g.scene.faces.len(),g.parametric_patches.len(),if g.coverage_warning{" · incomplete or unsupported trim coverage"}else{""});
                 self.geometry=Some(g);self.report_current=current&&self.project.report.is_some();self.native_current=native&&self.project.native_check.is_some();self.refresh_pose_preview();
             }
             Ok(Finished::Imported(files,g,origin))=>{
                 self.project.geometry=files;self.invalidate_report();self.start_face=None;self.end_face=None;self.dimension=None;self.project.bind(&g);self.project.native_origin=Some(origin);self.preview=Some(Preview::new(&g));self.shaded=g.display.as_ref().map(shaded::Shaded::new);
-                self.status=format!("Drafton export loaded: {} analytic faces",g.scene.faces.len());self.geometry=Some(g);self.selected=None;
+                self.status=format!("Drafton export loaded: {} analytic and {} reviewed parametric faces",g.scene.faces.len(),g.parametric_patches.len());self.geometry=Some(g);self.selected=None;
             }
             Ok(Finished::Report(r))=>{
                 self.status=format!("{} completed. Review result and limitations.",r.job.label());self.project.report=Some(r);
@@ -128,7 +128,7 @@ impl Workbench{
         ui.heading("Assembly");
         ui.text_edit_singleline(&mut self.face_filter).on_hover_text("Filter occurrence or topology ID");
         let Some(g)=&self.geometry else{ui.label("No geometry loaded.");return};
-        ui.label(format!("{} verified analytic faces",g.scene.faces.len()));
+        ui.label(format!("{} analytic · {} reviewed parametric",g.scene.faces.len(),g.parametric_patches.len()));
         let filter=self.face_filter.to_lowercase();
         let mut groups=std::collections::BTreeMap::<&str,Vec<_>>::new();
         for f in &g.scene.faces{
@@ -144,6 +144,25 @@ impl Workbench{
                         if count>=10_000{break}count+=1;
                         let kind=match &f.surface{AnalyticSurface::Plane(_)=>"Plane",AnalyticSurface::Cylinder(_)=>"Cylinder"};
                         if ui.selectable_label(self.selected.as_ref()==Some(&f.key),format!("{kind}  #{}",f.key.topology_id)).clicked(){self.selected=Some(f.key.clone())}
+                    }
+                });
+            }
+            if !g.parametric_patches.is_empty(){
+                ui.collapsing("Reviewed parametric faces",|ui|{
+                    for p in &g.parametric_patches{
+                        if count>=10_000{ui.label("Use filter for remaining faces.");break}
+                        let label=format!("{} #{}",p.key.occurrence_key,p.key.topology_id);
+                        if !filter.is_empty()&&!label.to_lowercase().contains(&filter){continue}
+                        count+=1;
+                        let kind=match &p.patch.surface{
+                            tolerance_drafton_bridge::parametric::Surface::Cone{..}=>"Cone",
+                            tolerance_drafton_bridge::parametric::Surface::Sphere{..}=>"Sphere",
+                            tolerance_drafton_bridge::parametric::Surface::Torus{..}=>"Torus",
+                            tolerance_drafton_bridge::parametric::Surface::Nurbs{..}=>"NURBS",
+                        };
+                        if ui.selectable_label(self.selected.as_ref()==Some(&p.key),format!("{kind} {label}")).clicked(){
+                            self.selected=Some(p.key.clone());self.show_pose=false;self.show_shaded=false;
+                        }
                     }
                 });
             }
@@ -250,6 +269,13 @@ impl Workbench{
                     AnalyticSurface::Plane(p)=>{ui.label(format!("Normal: {:.4?}",p.normal));ui.label(format!("Point: {:.4?} mm",p.point_mm));}
                     AnalyticSurface::Cylinder(c)=>{ui.label(format!("Radius: {:.6} mm",c.radius_mm));ui.label(format!("Axis: {:.4?}",c.axis_direction));}
                 }
+            }else if let Some(p)=g.parametric_patches.iter().find(|p|&p.key==key){
+                ui.heading("Reviewed parametric face");
+                ui.label(format!("{} · geometry {} · topology {}",key.occurrence_key,key.geometry_id,key.topology_id));
+                ui.label(format!("Native TShape {} · recovery error {:.6} mm",p.occt_tshape_id,p.geometric_error_mm));
+                ui.label(format!("UV ranges {:?} × {:?}",p.patch.u,p.patch.v));
+                ui.small(&p.patch.trim_evidence);
+                if p.patch.trim_domain.is_none(){ui.colored_label(Color32::YELLOW,"No linear trim classifier; no interior chart preview.");}
             }
         }
     }
@@ -285,6 +311,11 @@ impl Workbench{
             if ui.button("Export raw JSON").clicked(){match self.project.report_current().and_then(|ok|if ok{save_json("analysis.json",content)}else{Err("report inputs changed; rerun analysis".into())}){Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}}
         });
         if r.job==Job::FloatingEnvelope&&floating_view::show(ui,content,&mut self.selected){self.show_report=false;}
+        if r.job==Job::ParametricPose{
+            ui.label(format!("Local pose satisfied: {}",content["locally_satisfied"]));
+            if self.pose_shaded.is_some()&&ui.button("Show parametric rigid-pose displacement").clicked(){self.show_pose=true;self.show_report=false;}
+            if let Some(e)=&self.pose_error{ui.small(e);}
+        }
         if r.job==Job::RigidContact{
             let verified=content["verified_nominal_feasible"].as_bool()==Some(true);
             ui.label(format!("Analytic mate verification: {}",if verified{"verified in reviewed local model"}else{"unverified candidate"}));
@@ -403,7 +434,7 @@ impl Workbench{
                 });
             }
         }
-        let list=["targets","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
+        let list=["targets","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -431,12 +462,12 @@ impl Workbench{
         if !keys.is_empty(){
             ui.label("Related exact faces");
             ui.horizontal_wrapped(|ui|{for key in keys{
-                if ui.selectable_label(self.selected.as_ref()==Some(&key),format!("{} #{}",key.occurrence_key,key.topology_id)).clicked(){self.selected=Some(key);self.show_report=false}
+                if ui.selectable_label(self.selected.as_ref()==Some(&key),format!("{} #{}",key.occurrence_key,key.topology_id)).clicked(){self.selected=Some(key);self.show_report=false;self.show_pose=false;}
             }});
         }
         ui.horizontal_wrapped(|ui|{
-            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template"]{
-                if let Some(v)=item.get(key).or_else(||content.get(key)){
+            for key in ["approval_template","axis_position_template","mate_sdt_template","draft_request","mobility_template","gdt_template","pattern_template","rigid_template","quality_template","optimization_template","floating_envelope_template","pose_scenario","propagation_scenario"]{
+                if let Some(v)=item.get(key).or_else(||content.get(key)).filter(|v|!v.is_null()){
                     if ui.button(format!("Edit {key}")).clicked(){self.editor=serde_json::to_string_pretty(v).unwrap_or_default();self.editor_title=format!("{key}.json");}
                 }
             }
@@ -509,10 +540,11 @@ impl eframe::App for Workbench{
                 }
                 if let Some(pose)=self.pose_shaded.as_mut(){pose.show(ui,self.view,self.zoom,&mut self.selected,None,self.native_pair.as_ref());}
             }
-            else if self.show_shaded&&self.shaded.is_some(){
+            else if self.show_shaded&&self.shaded.is_some()&&!self.geometry.as_ref().zip(self.selected.as_ref()).is_some_and(|(g,k)|g.parametric_patches.iter().any(|p|&p.key==k)){
                 if let Some(shaded)=self.shaded.as_mut(){if shaded.diagnostics>0{ui.colored_label(Color32::YELLOW,format!("Display mesh diagnostics: {}",shaded.diagnostics));}shaded.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref());}
             }
             else if let Some(preview)=&self.preview{
+                if self.geometry.as_ref().is_some_and(|g|!g.parametric_patches.is_empty()){ui.small("Parametric preview: sampled classified interior UV cells only; not full tessellation or trim proof.");}
                 if preview.truncated{ui.colored_label(Color32::YELLOW,"Preview segment budget reached.");}
                 preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref());
             }else{ui.centered_and_justified(|ui|{ui.label("Attach the three Drafton exchange files or import STEP to begin.");});}
