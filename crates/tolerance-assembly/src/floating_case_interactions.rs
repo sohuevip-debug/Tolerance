@@ -52,7 +52,7 @@ fn classify(anchor:&str,states:[&str;3])->(&'static str,Option<[i8;2]>){
     };
     (kind,Some(bounds))
 }
-fn applied(s:&Step,v:&floating::Scenario,i:usize,anchor:&qual::Case)->Result<AppliedStep,String>{
+pub(crate) fn applied(s:&Step,v:&floating::Scenario,i:usize,anchor:&qual::Case)->Result<AppliedStep,String>{
     if s.unit!=v.variables[i].unit||s.evidence.trim().is_empty()||!s.signed_delta.is_finite()||s.signed_delta==0.0||s.signed_delta.abs()>1e12{
         return Err("invalid or undocumented signed pair perturbation".into())
     }

@@ -783,3 +783,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Target-to-influence provenance (development only)
 - Preserve per-target compiled acceptance before deduplication; map actual probe, planar/slab and expanded pattern/gauge member zone indices to structural factors. Label original dimensions, profile nodes, cylindrical field slabs and datum stage rows where source trace identity is available. Fixed variables remain visible but are excluded from pair suggestions; display reviewed domain and target factor mapping. No synthesized steps, no target approval, no tests.
+
+### Finite manufacturing coalition challenge (development only)
+- `--floating-case-coalitions trim.json cylinders.json request.json`: 2–5 reviewed signed steps, distinct manufacturing variables and one fixed anchor. Enumerate every subset (up to 32 fixed states), no clipping, no inferred step size. Certify finite-lattice minimal loss/recovery only when all proper subsets have opposite proven numerical status, never by assuming monotonicity. Alternating existence contrast is interval-valued or unavailable outside domain; not a mixed derivative or yield. Existing aggregate search budget applies. No tests.

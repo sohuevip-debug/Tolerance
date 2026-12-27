@@ -345,3 +345,5 @@ pub mod floating_datum_diagnostics;
 pub mod floating_influence;
 
 pub mod floating_case_interactions;
+
+pub mod floating_case_coalitions;
