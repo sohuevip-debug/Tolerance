@@ -53,6 +53,7 @@ pub struct Report{
     pub global_bounds_certified:bool,pub directional_seeds:Vec<DirectionalSeed>,
     pub pair_evidence:Vec<PairEvidence>,pub maximum_simultaneous_violations:Option<usize>,
     pub simultaneous_violation_witness:Option<Case>,
+    pub joint_objective_poll_attempts:usize,pub joint_objective_new_probes:usize,
 }
 const PRIMES:[u32;48]=[2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223];
 fn radical(mut k:usize,p:u32)->f64{
@@ -85,6 +86,26 @@ impl Search<'_,'_>{
     }
     fn observed(&self,i:usize,target:usize)->Option<f64>{
         self.probes.get(i)?.measurements.as_ref()?.get(target).map(|v|v.value_mm)
+    }
+    fn joint_best(&self)->Option<usize>{
+        // Prefer more simultaneously violated dimensions; on a tie, seek
+        // the nearest remaining acceptance boundary. No distribution,
+        // dimensional weighting, or independent marginal extrema enter this score.
+        let mut best:Option<(usize,usize,f64)>=None;
+        for (i,p) in self.probes.iter().enumerate(){
+            let Some(values)=&p.measurements else{continue};
+            let mut failures=0;let mut next_boundary=f64::INFINITY;
+            for (v,t) in values.iter().zip(&self.scenario.measurements){
+                if !v.within_limits{failures+=1;}else{
+                    let margin=(v.value_mm-t.limits_mm[0]).min(t.limits_mm[1]-v.value_mm);
+                    next_boundary=next_boundary.min(margin);
+                }
+            }
+            if best.is_none_or(|(_,count,distance)|failures>count||(failures==count&&next_boundary<distance)){
+                best=Some((i,failures,next_boundary));
+            }
+        }
+        best.map(|(i,_,_)|i)
     }
     fn best(&self,target:usize,maximize:bool)->Option<usize>{
         let mut best:Option<(usize,f64)>=None;
@@ -176,18 +197,24 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     // Fair rotating objective order and coordinate selection. Every resolved
     // probe helps every target, not just the objective that generated it.
     let mut step=r.initial_step_fraction;let mut rounds=0;
+    let objectives=2*m+if m>1{1}else{0};
+    let mut joint_objective_poll_attempts=0;let mut joint_objective_new_probes=0;
     'round:for round in 0..r.max_poll_rounds{
         if search.probes.len()>=r.max_evaluations{termination="evaluation_budget";break}
         if step<r.minimum_step_fraction{termination="step_below_minimum";break}
         let j=round%n;
         let v=&s.variables[j];let width=v.upper-v.lower;
-        for offset in 0..(2*m){
-            let objective=(offset+round)%(2*m);let target=objective/2;let maximize=objective%2==1;
-            let Some(i)=search.best(target,maximize)else{continue};
+        for offset in 0..objectives{
+            let objective=(offset+round)%objectives;let joint=objective==2*m;
+            let center_index=if joint{search.joint_best()}else{search.best(objective/2,objective%2==1)};
+            let Some(i)=center_index else{continue};
             let center=search.probes[i].values.clone();
             for direction in [-1.0,1.0]{
                 let mut x=center.clone();x[j]=(x[j]+direction*step*width).clamp(v.lower,v.upper);
+                let before=search.probes.len();
+                if joint{joint_objective_poll_attempts+=1;}
                 if search.add(x)?.is_none(){termination="evaluation_budget";break 'round}
+                if joint&&search.probes.len()>before{joint_objective_new_probes+=1;}
             }
         }
         rounds+=1;
@@ -254,7 +281,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let resolved=search.probes.iter().filter(|p|p.measurements.is_some()).count();
     let violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|v.iter().any(|v|!v.within_limits))).count();
     let probes=search.probes;let unknown=probes.len()-resolved;
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, mixed-sign seeds guided by resolved axis responses, low-discrepancy interior seeds and bounded rotating coordinate polls. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently. Pair counts are deterministic search observations, not probabilities or population quality estimates.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, mixed-sign seeds guided by resolved axis responses, low-discrepancy interior seeds and bounded rotating coordinate polls over individual extremes and (for multiple targets) simultaneous failure count. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently. Pair counts are deterministic search observations, not probabilities or population quality estimates.",
         variable_order:s.variables.iter().map(|v|v.id.clone()).collect(),nominal,probes,targets,resolved_probes:resolved,
-        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false,directional_seeds,pair_evidence,maximum_simultaneous_violations,simultaneous_violation_witness})
+        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false,directional_seeds,pair_evidence,maximum_simultaneous_violations,simultaneous_violation_witness,joint_objective_poll_attempts,joint_objective_new_probes})
 }
