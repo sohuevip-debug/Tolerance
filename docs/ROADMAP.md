@@ -645,3 +645,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Parametric signed covariance contribution (development only)
 - `--brep exchange.json --parametric-contribution scenario.json`: recompute existing two-scale nonlinear sensitivities and in-domain covariance from explicit joint process samples. Require all variables' stable slopes and a reviewed sample coverage policy; reuse shared signed covariance attribution allowing negative compensating-correlation terms. Report variance, sigma, signed shares, native face bindings and per-face maximum linked-variable indicator (not additive face or displacement attribution). Unknown or near-zero variance suppresses normalized shares. No compile/tests.
+
+### Parametric knowledge, datum and contribution visual review (development only)
+- Add three workbench jobs (42 total), dedicated standard/process provenance and 3-2-1 target review panels, target-specific signed contribution bars and native-face selection. Schematic UV/analytic segments can be colored by the dominant linked variable's signed share only where exact face/native identity is available; unavailable geometry stays gray. Explicit legend and no invented interpolation/displacement. No compile/tests.

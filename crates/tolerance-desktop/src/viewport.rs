@@ -59,7 +59,7 @@ impl Preview{
         if g.parametric_patches.len()>512{truncated=true;}
         Self{segments,truncated}
     }
-    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>){
+    pub fn show(&self,ui:&mut egui::Ui,view:View,zoom:f32,selected:&mut Option<FaceKey>,annotation:Option<&tolerance_workbench::Annotation>,pair:Option<&[String;2]>,contribution:Option<&BTreeMap<FaceKey,f64>>){
         let size=ui.available_size().max(Vec2::new(100.,100.));
         let (rect,response)=ui.allocate_exact_size(size,egui::Sense::click());
         let painter=ui.painter().with_clip_rect(rect);
@@ -72,11 +72,19 @@ impl Preview{
         if !scale.is_finite(){return}
         let map=|p:P|{let q=view.project(p);rect.center()+Vec2::new(((q[0]-center[0])*scale) as f32,((q[1]-center[1])*scale) as f32)};
         let click=if response.clicked(){response.interact_pointer_pos()}else{None};let mut best:Option<(f32,&FaceKey)>=None;
+        let contribution_max=contribution.map(|m|m.values().copied().map(f64::abs).fold(0.0_f64,f64::max)).unwrap_or(0.0);
         for s in &self.segments{
             let a=map(s.a);let b=map(s.b);
             if !a.x.is_finite()||!a.y.is_finite()||!b.x.is_finite()||!b.y.is_finite(){continue}
             let active=selected.as_ref()==Some(&s.key);
-            let color=if pair.is_some_and(|p|p[0]==s.key.occurrence_key){Color32::from_rgb(239,84,75)}else if pair.is_some_and(|p|p[1]==s.key.occurrence_key){Color32::from_rgb(248,190,65)}else if active{Color32::from_rgb(249,177,72)}else if s.axis{Color32::from_rgb(82,185,161)}else{Color32::from_rgb(123,164,209)};
+            let color=if pair.is_some_and(|p|p[0]==s.key.occurrence_key){Color32::from_rgb(239,84,75)}else if pair.is_some_and(|p|p[1]==s.key.occurrence_key){Color32::from_rgb(248,190,65)}else if active{Color32::from_rgb(249,177,72)}else if let Some(m)=contribution{
+                if let Some(x)=m.get(&s.key){
+                    let t=(x.abs()/contribution_max.max(1e-15)).clamp(0.0,1.0);
+                    let blend=|a:f64,b:f64|(a+(b-a)*t).round() as u8;
+                    if *x<0.0{Color32::from_rgb(blend(85.0,55.0),blend(90.0,160.0),blend(100.0,245.0))}
+                    else{Color32::from_rgb(blend(85.0,245.0),blend(90.0,125.0),blend(100.0,50.0))}
+                }else{Color32::from_rgb(70,77,88)}
+            }else if s.axis{Color32::from_rgb(82,185,161)}else{Color32::from_rgb(123,164,209)};
             painter.line_segment([a,b],Stroke::new(if active{2.8}else{1.},color));
             if let Some(p)=click{
                 let ab=b-a;let l=ab.length_sq();let t=if l>0.{((p-a).dot(ab)/l).clamp(0.,1.)}else{0.};

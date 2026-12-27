@@ -1,5 +1,6 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
 mod viewport;
+mod parametric_view;
 mod shaded;
 mod review;
 mod charts;
@@ -460,12 +461,13 @@ impl Workbench{
                 });
             }
         }
-        let list=["targets","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array));
+        let list=["targets","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()));
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
             &list[self.report_item]
         }else{content};
+        if parametric_view::show(ui,r.job,content,item,&mut self.selected){self.show_report=false;self.show_shaded=false;self.show_pose=false;self.native_pair=None;}
         for key in ["nominal_mm","worst_min_mm","worst_max_mm","nominal_radial_clearance_mm","worst_case_pass","worst_margin_mm","status"]{
             if let Some(v)=item.get(key){ui.label(format!("{key}: {v}"));}
         }
@@ -572,7 +574,14 @@ impl eframe::App for Workbench{
             else if let Some(preview)=&self.preview{
                 if self.geometry.as_ref().is_some_and(|g|!g.parametric_patches.is_empty()){ui.small("Parametric preview: sampled classified interior UV cells only; not full tessellation or trim proof.");}
                 if preview.truncated{ui.colored_label(Color32::YELLOW,"Preview segment budget reached.");}
-                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref());
+                let contribution=self.project.report.as_ref().filter(|r|self.report_current&&r.job==Job::ParametricContribution)
+                    .and_then(|r|r.payload["targets"].as_array().and_then(|v|v.get(self.report_item)))
+                    .zip(self.geometry.as_ref()).map(|(item,g)|parametric_view::face_map(item,g));
+                if contribution.as_ref().is_some_and(|m|!m.is_empty()){
+                    let max=contribution.as_ref().unwrap().values().copied().map(f64::abs).fold(0.0_f64,f64::max);
+                    ui.label(format!("Linked-variable share: blue negative · orange positive · gray unavailable · max |share| {:.2}%",max*100.0));
+                }
+                preview.show(ui,self.view,self.zoom,&mut self.selected,self.dimension.as_ref().map(|d|&d.annotation),self.native_pair.as_ref(),contribution.as_ref());
             }else{ui.centered_and_justified(|ui|{ui.label("Attach the three Drafton exchange files or import STEP to begin.");});}
         });
     }
