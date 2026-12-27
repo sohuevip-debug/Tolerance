@@ -4,20 +4,20 @@ use eframe::egui::{self,Color32};
 use serde_json::{json,Value};
 use tolerance_drafton_bridge::exchange::FaceKey;
 fn key(v:&Value)->Option<FaceKey>{serde_json::from_value(v.clone()).ok()}
-fn face(ui:&mut egui::Ui,v:&Value,selection:&mut Option<FaceKey>){
+pub(crate) fn face(ui:&mut egui::Ui,v:&Value,selection:&mut Option<FaceKey>){
     if let Some(k)=key(v){
         if ui.selectable_label(selection.as_ref()==Some(&k),format!("{} #{}",k.occurrence_key,k.topology_id)).clicked(){*selection=Some(k)}
     }else{ui.label("Unbound face");}
 }
-fn text(ui:&mut egui::Ui,v:&mut Value)->bool{
+pub(crate) fn text(ui:&mut egui::Ui,v:&mut Value)->bool{
     let mut s=v.as_str().unwrap_or_default().to_owned();
     if ui.text_edit_singleline(&mut s).changed(){*v=json!(s);true}else{false}
 }
-fn checked(ui:&mut egui::Ui,v:&mut Value)->bool{
+pub(crate) fn checked(ui:&mut egui::Ui,v:&mut Value)->bool{
     let mut b=v.as_bool().unwrap_or(false);
     if ui.checkbox(&mut b,"").changed(){*v=json!(b);true}else{false}
 }
-fn number(ui:&mut egui::Ui,v:&mut Value)->bool{
+pub(crate) fn number(ui:&mut egui::Ui,v:&mut Value)->bool{
     if let Some(mut x)=v.as_f64(){
         let mut changed=false;
         ui.horizontal(|ui|{
@@ -41,7 +41,7 @@ fn number(ui:&mut egui::Ui,v:&mut Value)->bool{
         commit
     }
 }
-fn limits(ui:&mut egui::Ui,v:&mut Value)->bool{
+pub(crate) fn limits(ui:&mut egui::Ui,v:&mut Value)->bool{
     if v.as_array().map_or(true,|a|a.len()!=2){
         if ui.button("Enter functional limits").clicked(){*v=json!([null,null]);return true}
         return false

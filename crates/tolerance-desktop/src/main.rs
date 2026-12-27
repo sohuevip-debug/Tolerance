@@ -11,6 +11,7 @@ mod pattern_view;
 mod quality_view;
 mod optimization_view;
 mod shared_view;
+mod joint_view;
 mod native_view;
 use eframe::egui::{self,Color32};
 use serde_json::Value;
@@ -20,7 +21,7 @@ use std::{collections::BTreeSet,path::PathBuf,sync::mpsc::{self,Receiver,TryRecv
 use tolerance_workbench::{self as wb,Geometry,GeometryFiles,Job,Project,Report};
 use tolerance_drafton_bridge::exchange::{FaceKey,AnalyticSurface};
 use viewport::{Preview,View};
-use wb::{candidate_review::{self,Kind,ReviewSession},casebook::{self,Case},shared_review,catalog::Family,guided::{Goal,Phase}};
+use wb::{candidate_review::{self,Kind,ReviewSession},casebook::{self,Case},shared_review,joint_review,catalog::Family,guided::{Goal,Phase}};
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page { Model, Target, Analyze, Optimize, Report }
 impl Page{
@@ -28,11 +29,11 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
-    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,overview:Option<wb::guided::Overview>,candidate_review:Option<ReviewSession>,case_summary:Option<casebook::Summary>,show_case_summary:bool,shared_selected:BTreeSet<PathBuf>,shared_draft:Option<shared_review::Draft>,shared_reviewer:String,shared_source:String,shared_confirmed:bool,shared_policy:Option<shared_review::PolicyDraft>,policy_confirmed:bool,worker:Option<Receiver<Result<Finished,String>>>,
+    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,overview:Option<wb::guided::Overview>,candidate_review:Option<ReviewSession>,case_summary:Option<casebook::Summary>,show_case_summary:bool,shared_selected:BTreeSet<PathBuf>,shared_draft:Option<shared_review::Draft>,shared_reviewer:String,shared_source:String,shared_confirmed:bool,shared_policy:Option<shared_review::PolicyDraft>,policy_confirmed:bool,joint_selected:BTreeSet<PathBuf>,joint_rotation:String,spatial_draft:Option<joint_review::SpatialDraft>,spatial_confirmed:bool,joint_draft:Option<joint_review::JointDraft>,joint_confirmed:bool,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
@@ -40,7 +41,7 @@ struct Workbench{
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
-    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,case_summary:None,show_case_summary:false,shared_selected:BTreeSet::new(),shared_draft:None,shared_reviewer:String::new(),shared_source:String::new(),shared_confirmed:false,shared_policy:None,policy_confirmed:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
+    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,case_summary:None,show_case_summary:false,shared_selected:BTreeSet::new(),shared_draft:None,shared_reviewer:String::new(),shared_source:String::new(),shared_confirmed:false,shared_policy:None,policy_confirmed:false,joint_selected:BTreeSet::new(),joint_rotation:String::new(),spatial_draft:None,spatial_confirmed:false,joint_draft:None,joint_confirmed:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
     report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
@@ -74,8 +75,8 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
     }
 }
 impl Workbench{
-    fn clear_geometry(&mut self){self.shared_selected.clear();self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.casebook.active=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
-    fn invalidate_report(&mut self){self.shared_policy=None;self.policy_confirmed=false;self.shared_draft=None;self.shared_confirmed=false;self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn clear_geometry(&mut self){self.joint_selected.clear();self.shared_selected.clear();self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.casebook.active=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
+    fn invalidate_report(&mut self){self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;self.shared_policy=None;self.policy_confirmed=false;self.shared_draft=None;self.shared_confirmed=false;self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
@@ -93,6 +94,7 @@ impl Workbench{
         self.worker=Some(rx);self.status="Working in background…".into();
     }
     fn load(&mut self,ctx:&egui::Context){
+        self.joint_selected.clear();self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;
         self.shared_policy=None;self.policy_confirmed=false;
         self.shared_selected.clear();self.shared_draft=None;self.shared_confirmed=false;
         self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;
@@ -133,6 +135,16 @@ impl Workbench{
                     self.status="Case calculation archived independently. Review results and save the project.".into();
                 }else{self.status="Case no longer exists in project; report file retained.".into();}
             }
+            Ok(Finished::SpatialReview(d))=>{
+                self.spatial_draft=Some(d);self.spatial_confirmed=false;self.page=Page::Target;self.show_report=false;self.show_native=false;
+                self.status="Spatial draft request prepared from audited mobility and axial cases.".into();
+            }
+            Ok(Finished::SpatialAttachment(a))=>self.apply_joint_attachment(Job::DraftSpatial,Phase::Draft,a),
+            Ok(Finished::JointReview(d))=>{
+                self.joint_draft=Some(d);self.joint_confirmed=false;self.goal=Goal::Joint;self.page=Page::Target;self.show_report=false;self.show_native=false;self.show_pose=false;
+                self.status="Mixed model candidate prepared; confirm coordinates, diameter bindings and projected clearance requirements.".into();
+            }
+            Ok(Finished::JointAttachment(a))=>self.apply_joint_attachment(Job::JointFit,Phase::Analysis,a),
             Ok(Finished::SharedPolicy(policy))=>{
                 self.shared_policy=Some(policy);self.policy_confirmed=false;self.goal=Goal::SharedAxial;self.page=Page::Optimize;self.show_report=false;self.show_native=false;
                 self.status="Allocation template prepared in solver variable order. Enter sourced manufacturing bounds and cost data.".into();
@@ -175,6 +187,12 @@ impl Workbench{
             Err(e)=>{self.status=e;self.report_current=false;self.native_current=false;self.native_pair=None;}
         }
     }
+    fn apply_joint_attachment(&mut self,job:Job,phase:Phase,a:joint_review::Attachment){
+        if a.paths.len()!=job.roles().len(){self.status="Joint attachment schema mismatch".into();return}
+        self.invalidate_report();self.project.casebook.active=None;self.project.jobs.insert(job,a.paths);
+        self.goal=Goal::Joint;self.phase=phase;self.job=job;self.family=job.family();self.page=Page::Analyze;self.show_report=false;
+        self.status=format!("{} request attached from {}. Run explicitly.",job.label(),a.directory.display());
+    }
     fn apply_case(&mut self,c:Case,report:Option<Report>,notice:Option<String>){
         let job=c.job;
         self.invalidate_report();
@@ -187,6 +205,7 @@ impl Workbench{
         if let Some(r)=report{self.project.record_report(r);self.finish_report();}
     }
     fn finish_report(&mut self){
+        self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;
         self.shared_policy=None;self.policy_confirmed=false;
         self.shared_draft=None;self.shared_confirmed=false;
         self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;
@@ -388,6 +407,68 @@ impl Workbench{
                 let dir=parent.join(format!("shared-allocation-{clock}"));
                 let p=self.project.clone();let confirmed=self.policy_confirmed;let ctx=ui.ctx().clone();
                 self.start(&ctx,move||shared_review::attach_policy(&p,&policy,confirmed,&dir).map(Finished::SharedPolicyAttachment));
+            }
+        }
+    }
+    fn joint_controls(&mut self,ui:&mut egui::Ui){
+        let before=self.joint_selected.len();let p=&self.project;
+        self.joint_selected.retain(|id|p.casebook.get(id).is_some_and(|c|c.result.is_some()&&p.document_key.as_ref()==Some(&c.document_key)&&c.inputs.get(..3)==Some(p.geometry_stamps.as_slice())));
+        if before!=self.joint_selected.len(){self.spatial_draft=None;self.joint_draft=None;self.spatial_confirmed=false;self.joint_confirmed=false;}
+        let mut audit=false;let mut prepare_spatial=false;let mut save_spatial=false;let mut prepare_joint=false;let mut save_joint=false;
+        let mut axial=Vec::new();let mut radial=Vec::new();let mut changed=false;
+        ui.collapsing("Joint axial / radial assembly",|ui|{
+            ui.small("Use an explicitly confirmed mobility model and calculated size/axial cases. No automatic fixation or clearance requirement.");
+            if ui.button("Open reviewed mobility audit task").clicked(){audit=true;}
+            for c in &self.project.casebook.cases{
+                if c.result.is_none()||self.project.document_key.as_ref()!=Some(&c.document_key)||c.inputs.get(..3)!=Some(self.project.geometry_stamps.as_slice()){continue}
+                let mut checked=self.joint_selected.contains(&c.directory);
+                if ui.checkbox(&mut checked,&c.label).changed(){
+                    changed=true;if checked{self.joint_selected.insert(c.directory.clone());}else{self.joint_selected.remove(&c.directory);}
+                }
+                if checked{if c.job==Job::ApprovedAxial{axial.push(c.directory.clone());}else if c.job==Job::ApprovedRadial{radial.push(c.directory.clone());}}
+            }
+            ui.label("Explicit small-rotation domain (rad)");
+            if ui.text_edit_singleline(&mut self.joint_rotation).changed(){changed=true;}
+            if changed{self.spatial_draft=None;self.spatial_confirmed=false;self.joint_draft=None;self.joint_confirmed=false;}
+            let rotation=self.joint_rotation.trim().parse::<f64>().ok().filter(|x|x.is_finite()&&*x>0.&&*x<=0.05);
+            let audit_available=self.project.report.iter().chain(self.project.report_history.iter()).any(|r|r.job==Job::ConstraintAudit);
+            if ui.add_enabled(audit_available&&(1..=64).contains(&axial.len())&&rotation.is_some(),egui::Button::new("Prepare spatial target draft")).clicked(){prepare_spatial=true;}
+            if let Some(d)=&self.spatial_draft{
+                ui.small("Proposed planar targets retain original axial limits; finite witnesses are calculated by the existing spatial engine.");
+                for t in d.request["targets"].as_array().into_iter().flatten(){ui.label(format!("{} · {}",t["id"],t["limits_mm"]));}
+                ui.checkbox(&mut self.spatial_confirmed,"Confirm these targets for spatial drafting");
+                if ui.add_enabled(self.spatial_confirmed,egui::Button::new("Attach spatial draft request")).clicked(){save_spatial=true;}
+            }
+            let spatial_available=self.project.report.iter().chain(self.project.report_history.iter()).any(|r|r.job==Job::DraftSpatial);
+            if ui.add_enabled(spatial_available&&(1..=16).contains(&radial.len()),egui::Button::new("Prepare mixed model from spatial draft + radial cases")).clicked(){prepare_joint=true;}
+            if let Some(d)=self.joint_draft.as_mut(){
+                for r in &d.radial_reference{ui.small(format!("{}: size-only reference {} (not projected limit)",r["id"],r["reviewed_size_only_limits_mm"]));}
+                if joint_view::edit(ui,&mut d.edited,&mut self.selected){self.joint_confirmed=false;}
+                let ready=joint_review::joint_ready(d);
+                if let Err(e)=&ready{ui.colored_label(Color32::YELLOW,e);}
+                ui.checkbox(&mut self.joint_confirmed,"Confirm joint bounded model and reviewed bindings");
+                if ui.add_enabled(ready.is_ok()&&self.joint_confirmed,egui::Button::new("Attach reviewed mixed model")).clicked(){save_joint=true;}
+            }
+        });
+        let ctx=ui.ctx().clone();
+        if audit{self.job=Job::ConstraintAudit;self.family=self.job.family();self.expert=true;self.page=Page::Analyze;self.show_report=false;}
+        else if prepare_spatial{
+            if let Ok(rotation)=self.joint_rotation.trim().parse::<f64>(){
+                self.spatial_draft=None;self.spatial_confirmed=false;
+                let p=self.project.clone();self.start(&ctx,move||joint_review::spatial_draft(&p,&axial,rotation).map(Finished::SpatialReview));
+            }
+        }else if save_spatial{
+            if let (Some(parent),Some(d))=(rfd::FileDialog::new().pick_folder(),self.spatial_draft.clone()){
+                let clock=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_nanos()).unwrap_or(0);let dir=parent.join(format!("joint-spatial-{clock}"));let confirmed=self.spatial_confirmed;
+                let p=self.project.clone();self.start(&ctx,move||joint_review::attach_spatial(&p,&d,confirmed,&dir).map(Finished::SpatialAttachment));
+            }
+        }else if prepare_joint{
+            self.joint_draft=None;self.joint_confirmed=false;
+            let p=self.project.clone();self.start(&ctx,move||joint_review::joint_draft(&p,&radial).map(Finished::JointReview));
+        }else if save_joint{
+            if let (Some(parent),Some(d))=(rfd::FileDialog::new().pick_folder(),self.joint_draft.clone()){
+                let clock=SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_nanos()).unwrap_or(0);let dir=parent.join(format!("joint-review-{clock}"));let confirmed=self.joint_confirmed;
+                let p=self.project.clone();self.start(&ctx,move||joint_review::attach_joint(&p,&d,confirmed,&dir).map(Finished::JointAttachment));
             }
         }
     }
@@ -703,7 +784,7 @@ impl Workbench{
         match self.page{
             Page::Model=>self.model_controls(ui),
             Page::Target=>{
-                self.goal_picker(ui);self.case_controls(ui);self.shared_controls(ui);self.candidate_controls(ui);
+                self.goal_picker(ui);self.case_controls(ui);self.shared_controls(ui);self.joint_controls(ui);self.candidate_controls(ui);
                 if self.candidate_review.is_none(){ui.separator();self.target_tools(ui);}
             },
             Page::Analyze=>self.guided_controls(ui,false),
