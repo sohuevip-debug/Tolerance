@@ -75,7 +75,7 @@ pub struct GraphDiagnostics{
 pub struct Draft{
     pub document_key:String,pub format:&'static str,pub model_id:String,pub training_data_id:String,
     pub reference_origin_mm:V,pub reference_length_mm:f64,pub explicit_reference:Option<String>,
-    pub search_incomplete:bool,pub omitted_search_pairs:usize,pub pairs_without_retained_candidates:usize,
+    pub search_incomplete:bool,pub omitted_search_pairs:usize,pub pairs_without_retained_candidates:usize,pub root_pruned_pairs:usize,pub eligible_search_pairs:usize,
     pub omitted_draft_contacts:usize,pub role_order:[Role;4],
     pub requires_engineering_confirmation:bool,pub reviewer:Option<String>,pub source:Option<String>,
     pub reference_candidates:Vec<ReferenceCandidate>,pub bodies:Vec<BodyDraft>,
@@ -195,7 +195,7 @@ pub fn build(exchange:&Exchange,r:&Request,m:&ai::Model)->Result<Draft,String>{
     Ok(Draft{document_key:ranking.document_key,format:"parametric_no_pmi_draft_v1",model_id:ranking.model_id,
         training_data_id:ranking.training_data_id,reference_origin_mm:r.reference_origin_mm,reference_length_mm:scale,
         explicit_reference:r.reference_occurrence.clone(),search_incomplete:ranking.search_incomplete,
-        omitted_search_pairs:ranking.omitted_pairs,pairs_without_retained_candidates:ranking.pairs_without_retained_candidates,
+        omitted_search_pairs:ranking.omitted_pairs,pairs_without_retained_candidates:ranking.pairs_without_retained_candidates,root_pruned_pairs:ranking.root_pruned_pairs,eligible_search_pairs:ranking.eligible_pairs,
         omitted_draft_contacts:omitted,role_order:ai::ROLES,requires_engineering_confirmation:true,reviewer:None,source:None,
         reference_candidates:refs,bodies,proposed_contacts:contacts,review_queue,datum_hypotheses:datums,targets,
         tolerance_hypotheses:tolerances,graph:GraphDiagnostics{components,cycle_rank,bilateral_normal_row_rank:global,

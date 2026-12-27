@@ -77,6 +77,9 @@ pub struct PairReport{
 pub struct Report{
     pub document_key:String,pub basis:&'static str,
     pub pairs:Vec<PairReport>,pub omitted_pairs:usize,pub incomplete:bool,
+    /// Root-enclosure disqualifications in automatic mode; not omitted pairs.
+    pub root_pruned_pairs:usize,
+    pub eligible_pairs:usize,
 }
 fn run_pair(a:&WorldPatch,b:&WorldPatch,r:&Request,remaining:&mut usize)->Result<PairReport,String>{
     let mut out=PairReport{pair:Pair{a:a.key.clone(),b:b.key.clone()},a_occt_tshape_id:a.occt_tshape_id,b_occt_tshape_id:b.occt_tshape_id,
@@ -133,25 +136,54 @@ pub fn discover(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let patches=parametric::catalog(exchange).map_err(|e|format!("{e:?}"))?;
     if patches.len()>512{return Err("parametric contact patch budget exceeded".into())}
     let mut pairs=Vec::new();let mut omitted=0usize;let mut used=BTreeSet::new();
-    if r.pairs.is_empty(){
+    let mut root_pruned=0usize;let mut eligible:usize=0;
+    let automatic=r.pairs.is_empty();
+    if automatic{
+        // The same conditional bounds used in the recursive search are valid
+        // at the root. Cache once per patch and spend the pair budget only on
+        // pairs that cannot be excluded by those bounds.
+        let roots=patches.iter().map(|p|cell(p,UvBox{u:p.patch.u,v:p.patch.v})).collect::<Result<Vec<_>,_>>()?;
+        let chord_limit=2.0*(r.max_opposition_error_rad*0.5).sin();
+        let mut ranked=Vec::new();
         for i in 0..patches.len(){for j in i+1..patches.len(){
             if patches[i].key.occurrence_key==patches[j].key.occurrence_key{continue}
-            if pairs.len()<r.max_pairs{pairs.push((i,j))}else{omitted+=1}
+            let (Some(a),Some(b))=(roots[i],roots[j])else{root_pruned+=1;continue};
+            let dist=norm(sub(a.center.point_mm,b.center.point_mm));
+            let radius=a.radius+b.radius+(patches[i].geometric_error_mm+patches[j].geometric_error_mm);
+            let opposition=norm(add(a.center.normal,b.center.normal));
+            let lower=(dist-radius).max(0.0);
+            let normal_lower=(opposition-(a.normal_radius+b.normal_radius)).max(0.0);
+            if !dist.is_finite()||!radius.is_finite()||!opposition.is_finite(){return Err("contact root enclosure overflow".into())}
+            if lower>r.max_gap_mm||normal_lower>chord_limit{root_pruned+=1;continue}
+            ranked.push((i,j,lower,dist));
         }}
+        ranked.sort_by(|a,b|a.2.total_cmp(&b.2).then(a.3.total_cmp(&b.3))
+            .then(patches[a.0].key.cmp(&patches[b.0].key)).then(patches[a.1].key.cmp(&patches[b.1].key)));
+        eligible=ranked.len();
+        omitted=eligible.saturating_sub(r.max_pairs);
+        pairs.extend(ranked.into_iter().take(r.max_pairs).map(|(i,j,_,_)|(i,j)));
     }else{
         for p in &r.pairs{
             let a=patches.iter().position(|f|f.key==p.a).ok_or("missing reviewed contact face A")?;
             let b=patches.iter().position(|f|f.key==p.b).ok_or("missing reviewed contact face B")?;
             if patches[a].key.occurrence_key==patches[b].key.occurrence_key||!used.insert((a.min(b),a.max(b))){return Err("duplicate or same-occurrence contact pair".into())}
+            eligible+=1;
             if pairs.len()<r.max_pairs{pairs.push((a,b))}else{omitted+=1}
         }
     }
     let mut remaining=r.max_visits;let mut reports=Vec::new();
-    for (a,b) in pairs{
+    let count=pairs.len();
+    for (index,(a,b)) in pairs.into_iter().enumerate(){
         if remaining==0{omitted+=1;continue}
-        reports.push(run_pair(&patches[a],&patches[b],r,&mut remaining)?);
+        // Reserve a share for later automatic pairs instead of allowing one
+        // difficult NURBS pair to exhaust the entire search. Unused visits
+        // carry forward. Explicit reviewed pairs keep the original order.
+        let budget=if automatic{(remaining/(count-index)).max(1)}else{remaining};
+        let mut local=budget;
+        reports.push(run_pair(&patches[a],&patches[b],r,&mut local)?);
+        remaining-=budget-local;
     }
     let incomplete=omitted>0||reports.iter().any(|p|p.incomplete||p.omitted_candidates>0||p.unresolved_leaves>0);
     Ok(Report{document_key:r.document_key.clone(),basis:"Conditional near-contact candidate search over reviewed enclosing UV domains; interval center/radius bounds and nominal normal opposition; no trim-membership proof, closest-point solution, solid interference or engineering mate confirmation",
-        pairs:reports,omitted_pairs:omitted,incomplete})
+        pairs:reports,omitted_pairs:omitted,incomplete,root_pruned_pairs:root_pruned,eligible_pairs:eligible})
 }

@@ -36,7 +36,7 @@ pub struct FeatureRow{
 pub struct Batch{
     pub document_key:String,pub schema:&'static str,pub feature_names:[&'static str;N],
     pub reference_length_mm:f64,pub search_incomplete:bool,pub omitted_pairs:usize,
-    pub pairs_without_retained_candidates:usize,pub rows:Vec<FeatureRow>,
+    pub pairs_without_retained_candidates:usize,pub root_pruned_pairs:usize,pub eligible_pairs:usize,pub rows:Vec<FeatureRow>,
 }
 fn finite_positive(x:f64)->bool{x.is_finite()&&x>0.0}
 fn family(s:&Surface)->usize{match s{Surface::Cone{..}=>0,Surface::Sphere{..}=>1,Surface::Torus{..}=>2,Surface::Nurbs{..}=>3}}
@@ -69,7 +69,7 @@ pub fn features(exchange:&Exchange,r:&Request)->Result<Batch,String>{
             unresolved_leaves:p.unresolved_leaves,search_incomplete:incomplete,values:x});
     }
     Ok(Batch{document_key:report.document_key,schema:SCHEMA,feature_names:FEATURES,reference_length_mm:scale,
-        search_incomplete:report.incomplete,omitted_pairs:report.omitted_pairs,pairs_without_retained_candidates:empty,rows})
+        search_incomplete:report.incomplete,omitted_pairs:report.omitted_pairs,pairs_without_retained_candidates:empty,root_pruned_pairs:report.root_pruned_pairs,eligible_pairs:report.eligible_pairs,rows})
 }
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -107,7 +107,7 @@ pub struct RankedRow{
 pub struct Ranking{
     pub document_key:String,pub schema:&'static str,pub model_id:String,pub training_data_id:String,
     pub role_order:[Role;4],pub search_incomplete:bool,pub omitted_pairs:usize,
-    pub pairs_without_retained_candidates:usize,pub rows:Vec<RankedRow>,
+    pub pairs_without_retained_candidates:usize,pub root_pruned_pairs:usize,pub eligible_pairs:usize,pub rows:Vec<RankedRow>,
 }
 pub fn rank(exchange:&Exchange,r:&Request,m:&Model)->Result<Ranking,String>{
     m.validate()?;
@@ -133,7 +133,7 @@ pub(crate) fn rank_batch(batch:Batch,r:&Request,m:&Model)->Result<Ranking,String
     }
     Ok(Ranking{document_key:batch.document_key,schema:SCHEMA,model_id:m.model_id.clone(),training_data_id:m.training_data_id.clone(),
         role_order:ROLES,search_incomplete:batch.search_incomplete,omitted_pairs:batch.omitted_pairs,
-        pairs_without_retained_candidates:batch.pairs_without_retained_candidates,rows})
+        pairs_without_retained_candidates:batch.pairs_without_retained_candidates,root_pruned_pairs:batch.root_pruned_pairs,eligible_pairs:batch.eligible_pairs,rows})
 }
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
