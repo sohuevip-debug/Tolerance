@@ -663,3 +663,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Paired allocation comparison (development only)
 - `--parametric-allocation-compare request.json`: compare two explicitly evidenced cost/offset-scale allocations across identical joint process records and the same reviewed model. Reuse existing local nonlinear solver and sample-start policy; keep pass/fail/unknown 3x3 transitions for joint and each target, paired pass-change bounds, jointly resolved value/margin changes, cost contrast and bounded trace examples. Unknown outcomes remain unknown; no changed CAD, tolerance approval, or production-yield claim. No compile/tests.
+
+### Multi-loop and paired allocation workbench / engineering summary (development only)
+- Two additional workbench jobs (46 total). Native face selection for direct and contact-mediated variable candidates, fundamental loop orientation/IDs, shared-target dependencies. Paired joint and per-target transition grids, explicit pass bounds, signed margin/cost changes and record examples. Engineering summary reports structural cycles and paired comparison bounds separately. Existing stamped reports, raw JSON, geometry selection and CLI routing retained. No compile/tests.

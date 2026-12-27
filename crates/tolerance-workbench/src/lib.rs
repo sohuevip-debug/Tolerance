@@ -64,15 +64,17 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile,ParametricKnowledge,ParametricDatumTargets,ParametricContribution,ParametricTargets,ParametricScenarioEdit}
+pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile,ParametricKnowledge,ParametricDatumTargets,ParametricContribution,ParametricTargets,ParametricScenarioEdit,ParametricChainGraph,ParametricAllocationCompare}
 impl Job{
-    pub const ALL:[Self;44]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile,Self::ParametricKnowledge,Self::ParametricDatumTargets,Self::ParametricContribution,Self::ParametricTargets,Self::ParametricScenarioEdit];
+    pub const ALL:[Self;46]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile,Self::ParametricKnowledge,Self::ParametricDatumTargets,Self::ParametricContribution,Self::ParametricTargets,Self::ParametricScenarioEdit,Self::ParametricChainGraph,Self::ParametricAllocationCompare];
     pub fn label(self)->&'static str{match self{
         Self::ParametricKnowledge=>"Parametric standard / process knowledge",
         Self::ParametricDatumTargets=>"Parametric 3-2-1 datum-target drafts",
         Self::ParametricContribution=>"Parametric signed contribution / face indicators",
         Self::ParametricTargets=>"Native functional target dimensions",
         Self::ParametricScenarioEdit=>"Reviewed numerical scenario revision",
+        Self::ParametricChainGraph=>"Reviewed multi-loop and target dependency graph",
+        Self::ParametricAllocationCompare=>"Paired allocation comparison",
         Self::ParametricContact=>"B-Rep parametric contact candidates",
         Self::ParametricFeatures=>"B-Rep AI semantic feature extraction",
         Self::ParametricRank=>"B-Rep AI semantic ranking",
@@ -102,6 +104,8 @@ impl Job{
         Self::ParametricContribution=>&["Reviewed contribution scenario"],
         Self::ParametricTargets=>&["Native functional target request"],
         Self::ParametricScenarioEdit=>&["Reviewed scenario edit request"],
+        Self::ParametricChainGraph=>&["Reviewed propagation scenario"],
+        Self::ParametricAllocationCompare=>&["Paired allocation request"],
         Self::ParametricContact=>&["Contact search request"],
         Self::ParametricFeatures=>&["Semantic feature request"],
         Self::ParametricRank=>&["Semantic feature request","Trained semantic model"],
@@ -132,7 +136,7 @@ impl Job{
         Self::OptimizeShared=>&["Catalog","Process context","Shared scenario","Allocation policy"],
         Self::JointFit=>&["Joint scenario"],Self::OptimizeJointFit=>&["Joint scenario","Allocation policy"],
     }}
-    pub fn is_parametric(self)->bool{matches!(self,Self::ParametricContact|Self::ParametricFeatures|Self::ParametricRank|Self::ParametricFeedback|Self::ParametricAutoModel|Self::ParametricReview|Self::ParametricConstraints|Self::ParametricPose|Self::ParametricPropagation|Self::ParametricSensitivity|Self::ParametricQuality|Self::ParametricRisk|Self::ParametricAllocation|Self::ParametricRouteAllocation|Self::ParametricContinuousAllocation|Self::ParametricAllocationAdvice|Self::ParametricProfile|Self::GroupProfile|Self::ParametricKnowledge|Self::ParametricDatumTargets|Self::ParametricContribution|Self::ParametricTargets|Self::ParametricScenarioEdit)}
+    pub fn is_parametric(self)->bool{matches!(self,Self::ParametricContact|Self::ParametricFeatures|Self::ParametricRank|Self::ParametricFeedback|Self::ParametricAutoModel|Self::ParametricReview|Self::ParametricConstraints|Self::ParametricPose|Self::ParametricPropagation|Self::ParametricSensitivity|Self::ParametricQuality|Self::ParametricRisk|Self::ParametricAllocation|Self::ParametricRouteAllocation|Self::ParametricContinuousAllocation|Self::ParametricAllocationAdvice|Self::ParametricProfile|Self::GroupProfile|Self::ParametricKnowledge|Self::ParametricDatumTargets|Self::ParametricContribution|Self::ParametricTargets|Self::ParametricScenarioEdit|Self::ParametricChainGraph|Self::ParametricAllocationCompare)}
     fn args(self,g:&GeometryFiles,extra:&[PathBuf])->Result<Vec<std::ffi::OsString>,String>{
         use std::ffi::OsString;
         if extra.len()!=self.roles().len()||extra.iter().any(|p|p.as_os_str().is_empty()){return Err("missing required job files".into())}
@@ -144,6 +148,8 @@ impl Job{
         Self::ParametricContribution=>("--parametric-contribution",false,false),
         Self::ParametricTargets=>("--parametric-targets",false,false),
         Self::ParametricScenarioEdit=>("--parametric-edit-scenario",false,false),
+        Self::ParametricChainGraph=>("--parametric-chain-graph",false,false),
+        Self::ParametricAllocationCompare=>("--parametric-allocation-compare",false,false),
         Self::ParametricContact=>("--parametric-contact",false,false),
         Self::ParametricFeatures=>("--parametric-semantic-features",false,false),
         Self::ParametricRank=>("--parametric-semantic-rank",false,false),

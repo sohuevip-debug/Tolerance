@@ -47,7 +47,28 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    target_table(out,v);
+    if r.job==Job::ParametricChainGraph{
+        metrics(out,v,&["total_contact_cycle_rank","unbound_reviewed_face_count"]);
+        out.push_str("\n### Reviewed contact loops\n");
+        for l in v["loops"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"- Closing contact: {} · component {}",first(l,&["closing_contact_id"]),first(l,&["component"]));
+            for e in l["oriented_steps"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"  - {} to {} · {}",first(e,&["from_occurrence"]),first(e,&["to_occurrence"]),first(e,&["contact_id"]));
+            }
+        }
+        out.push_str("\nStructural connectivity only; numerical coupling requires a solve.\n");
+    }else if r.job==Job::ParametricAllocationCompare{
+        metrics(out,v,&["comparison_id","reviewer","evidence","cost_unit","before_cost_per_unit","after_cost_per_unit","cost_change_per_unit","before_meets_sample_policy","after_meets_sample_policy"]);
+        metrics(out,&v["joint"],&["before_pass_fraction_bounds","after_pass_fraction_bounds","paired_pass_fraction_change_bounds","both_known","observed_recoveries","observed_regressions"]);
+        out.push_str("\n| Target | Before pass bounds | After pass bounds | Paired change bounds | Mean margin change mm | Both resolved |\n|---|---|---|---|---|---|\n");
+        for t in v["targets"].as_array().into_iter().flatten(){
+            let p=&t["pass"];
+            let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["measurement_id"]),
+                first(p,&["before_pass_fraction_bounds"]),first(p,&["after_pass_fraction_bounds"]),first(p,&["paired_pass_fraction_change_bounds"]),
+                first(t,&["observed_mean_signed_margin_change_mm"]),first(t,&["jointly_resolved_records"]));
+        }
+        out.push_str("\nPaired record bounds are not production yield confidence intervals or drawing tolerance approval.\n");
+    }else{target_table(out,v);}
     if let Some(i)=v.get("recommended_index").and_then(Value::as_u64).and_then(|x|usize::try_from(x).ok()){
         if let Some(option)=v.get("alternatives").or_else(||v.get("evaluations")).and_then(Value::as_array).and_then(|a|a.get(i)){
             out.push_str("\n### Recommended sample-policy option\n");

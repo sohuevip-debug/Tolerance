@@ -42,9 +42,95 @@ pub fn revision_template(document:&str,model:&Value,parent:&Value,edit:Value)->V
     serde_json::json!({"document_key":document,"parent_revision_id":parent.as_str().unwrap_or(""),
         "revision_id":"","reviewer":"","source":"","model":model,"edits":[edit]})
 }
+fn transitions(ui:&mut egui::Ui,id:&str,v:&Value){
+    ui.label(format!("Before pass bounds: {} · after: {}",text(&v["before_pass_fraction_bounds"]),text(&v["after_pass_fraction_bounds"])));
+    ui.label(format!("Paired pass change: {}",text(&v["paired_pass_fraction_change_bounds"])));
+    if let Some(rows)=v["transition_counts"].as_array().filter(|r|r.len()==3){
+        egui::Grid::new(id).striped(true).show(ui,|ui|{
+            ui.label("Before / after");for h in ["Pass","Fail","Unknown"]{ui.label(h);}ui.end_row();
+            for (name,row) in ["Pass","Fail","Unknown"].into_iter().zip(rows){
+                ui.label(name);
+                for j in 0..3{ui.label(text(&row[j]));}ui.end_row();
+            }
+        });
+    }
+    ui.label(format!("Observed recoveries: {} · regressions: {} · both known: {}",text(&v["observed_recoveries"]),
+        text(&v["observed_regressions"]),text(&v["both_known"])));
+}
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricChainGraph=>{
+            ui.heading("Reviewed multi-loop graph");
+            ui.label(format!("Contact cycle rank: {} · unbound reviewed faces: {}",text(&report["total_contact_cycle_rank"]),text(&report["unbound_reviewed_face_count"])));
+            ui.label(format!("Functional target: {}",text(&item["measurement_id"])));
+            for (label,w) in [("Target A",&item["a"]),("Target B",&item["b"])]{
+                if let Some(f)=key(w){
+                    if ui.selectable_label(selected.as_ref()==Some(&f),format!("{label} · {} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+                }
+            }
+            if let Some(links)=item["links"].as_array(){
+                ui.collapsing(format!("Candidate linked variables ({})",links.len()),|ui|{
+                    for link in links{
+                        ui.group(|ui|{
+                            ui.label(text(&link["variable_id"]));
+                            for (label,k) in [("Direct target face","directly_bound_measurement_faces"),("Contact-mediated candidate","contact_bound_faces")]{
+                                for w in link[k].as_array().into_iter().flatten(){
+                                    if let Some(f)=key(w){
+                                        if ui.small_button(format!("{label} · {} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+            if let Some(loops)=report["loops"].as_array(){
+                ui.collapsing(format!("Fundamental graph loops ({})",loops.len()),|ui|{
+                    for l in loops{
+                        ui.label(format!("Closing contact: {}",text(&l["closing_contact_id"])));
+                        for e in l["oriented_steps"].as_array().into_iter().flatten(){
+                            ui.small(format!("{} → {} · {}",text(&e["from_occurrence"]),text(&e["to_occurrence"]),text(&e["contact_id"])));
+                        }
+                        ui.separator();
+                    }
+                });
+            }
+            if let Some(couplings)=report["target_couplings"].as_array(){
+                ui.collapsing("Shared-variable target pairs",|ui|{
+                    for c in couplings.iter().filter(|c|c["a_measurement_id"]==item["measurement_id"]||c["b_measurement_id"]==item["measurement_id"]){
+                        ui.label(format!("{} / {} · shared {}",text(&c["a_measurement_id"]),text(&c["b_measurement_id"]),text(&c["shared_candidate_variable_ids"])));
+                    }
+                });
+            }
+            ui.small("Graph loops and candidate links are structural, not scalar stack-up terms, independence, or measured sensitivity.");
+        }
+        Job::ParametricAllocationCompare=>{
+            ui.heading("Paired allocation comparison");
+            ui.label(format!("Cost: {} → {} {} (Δ {})",text(&report["before_cost_per_unit"]),text(&report["after_cost_per_unit"]),
+                text(&report["cost_unit"]),text(&report["cost_change_per_unit"])));
+            ui.label(format!("Sample policy: {} → {}",text(&report["before_meets_sample_policy"]),text(&report["after_meets_sample_policy"])));
+            ui.group(|ui|{ui.label("Joint transitions");transitions(ui,"joint-paired-transition",&report["joint"]);});
+            ui.group(|ui|{
+                ui.label(format!("Target {}",text(&item["measurement_id"])));
+                transitions(ui,"target-paired-transition",&item["pass"]);
+                ui.label(format!("Mean value change: {} mm · mean margin change: {} mm",text(&item["observed_mean_value_change_mm"]),text(&item["observed_mean_signed_margin_change_mm"])));
+                ui.label(format!("Jointly resolved: {}",text(&item["jointly_resolved_records"])));
+            });
+            ui.collapsing("Changed allocation choices",|ui|{
+                for c in report["changes"].as_array().into_iter().flatten(){
+                    ui.label(format!("{} · offset scale {} → {} · cost {} → {}",text(&c["variable_id"]),
+                        text(&c["before"]["offset_scale"]),text(&c["after"]["offset_scale"]),text(&c["before"]["cost_per_unit"]),text(&c["after"]["cost_per_unit"])));
+                }
+            });
+            ui.collapsing("Unknown and changing record examples",|ui|{
+                for e in report["examples"].as_array().into_iter().flatten().take(256){
+                    ui.label(format!("#{} · {} → {} · {} / {}",text(&e["record_index"]),text(&e["before_joint"]),text(&e["after_joint"]),text(&e["before_status"]),text(&e["after_status"])));
+                }
+                ui.label(format!("Omitted examples: {}",text(&report["omitted_transition_examples"])));
+            });
+            ui.small("Finite paired records only; unknowns are not failures. Offset-scale changes are not approved drawing-tolerance revisions.");
+        }
         Job::ParametricTargets=>{
             ui.heading(format!("Functional target · {}",text(&item["id"])));
             ui.label(format!("Nominal: {} mm",text(&item["geometry"]["value_mm"])));
