@@ -43,10 +43,10 @@ pub struct Case{pub id:String,pub values:Vec<f64>}
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub assembly:solver::Scenario,pub variables:Vec<Variable>,pub bindings:Vec<Binding>,
-    pub measurements:Vec<Measurement>,pub cases:Vec<Case>,
+    pub measurements:Vec<Measurement>,#[serde(default)]pub cases:Vec<Case>,
     /// Use previous locally satisfied result as initial state; cold retry on
     /// an unresolved continuation. Results can be path dependent.
-    pub continuation:bool,
+    #[serde(default)]pub continuation:bool,
 }
 #[derive(Clone,Debug,Serialize)]
 pub struct Value{pub id:String,pub value_mm:f64,pub deviation_from_baseline_mm:Option<f64>,pub within_limits:bool}
@@ -68,11 +68,11 @@ pub struct Report{
 }
 fn finite(x:f64)->bool{x.is_finite()&&x.abs()<=1e12}
 fn interval(r:[f64;2])->bool{r.iter().copied().all(finite)&&r[0]<=r[1]}
-struct Model<'a>{exchange:&'a Exchange,s:&'a Scenario,patches:Vec<WorldPatch>,binding_indices:Vec<usize>}
+pub(crate) struct Model<'a>{exchange:&'a Exchange,s:&'a Scenario,patches:Vec<WorldPatch>,binding_indices:Vec<usize>}
 impl<'a> Model<'a>{
-    fn new(exchange:&'a Exchange,s:&'a Scenario)->Result<Self,String>{
+    pub(crate) fn new(exchange:&'a Exchange,s:&'a Scenario,planned_solves:usize)->Result<Self,String>{
         if exchange.document_key!=s.assembly.document_key||s.variables.is_empty()||s.variables.len()>48||s.bindings.is_empty()||s.bindings.len()>512||
-            s.measurements.is_empty()||s.measurements.len()>32||s.cases.is_empty()||s.cases.len()>128{return Err("invalid propagation dimensions".into())}
+            s.measurements.is_empty()||s.measurements.len()>32||s.cases.len()>128||planned_solves==0{return Err("invalid propagation dimensions".into())}
         let patches=parametric::catalog(exchange).map_err(|e|format!("{e:?}"))?;
         let parts:BTreeSet<_>=s.assembly.parts.iter().map(|p|p.occurrence_key.as_str()).collect();
         let mut eligible=BTreeSet::new();let mut measurement_ids=BTreeSet::new();
@@ -144,8 +144,7 @@ impl<'a> Model<'a>{
                 c.values.iter().zip(&s.variables).any(|(x,v)|!finite(*x)||*x<v.lower||*x>v.upper){return Err("invalid manufacturing case".into())}
         }
         // Bound total worst-case nonlinear residual work, including retry.
-        let solves=1usize.saturating_add(s.cases.len().saturating_mul(if s.continuation{2}else{1}));
-        let work=solves.saturating_mul(s.assembly.max_iterations).saturating_mul(205).saturating_mul(s.assembly.mates.len());
+        let work=planned_solves.saturating_mul(s.assembly.max_iterations).saturating_mul(205).saturating_mul(s.assembly.mates.len());
         if work>30_000_000{return Err("propagation nonlinear work budget exceeded".into())}
         Ok(Self{exchange,s,patches,binding_indices})
     }
@@ -199,7 +198,7 @@ impl<'a> Model<'a>{
             (norm(sample.normal)-1.0).abs()>1e-8{return Err("feature perturbation overflow or invalid normal".into())}
         Ok(sample)
     }
-    fn measurement_values(&self,r:&solver::Report,x:&[f64],baseline:Option<&[f64]>)->Result<Vec<Value>,String>{
+    pub(crate) fn measurement_values(&self,r:&solver::Report,x:&[f64],baseline:Option<&[f64]>)->Result<Vec<Value>,String>{
         let poses:BTreeMap<_,_>=r.parts.iter().map(|p|(p.occurrence_key.as_str(),&p.pose)).collect();
         let mut out=Vec::new();
         for (i,m) in self.s.measurements.iter().enumerate(){
@@ -220,7 +219,7 @@ impl<'a> Model<'a>{
         }
         Ok(out)
     }
-    fn solve(&self,id:String,x:Vec<f64>,warm:Option<&[f64]>,baseline:Option<&[f64]>)->Result<CaseReport,String>{
+    pub(crate) fn solve(&self,id:String,x:Vec<f64>,warm:Option<&[f64]>,baseline:Option<&[f64]>)->Result<CaseReport,String>{
         let vary=|p:&WorldPatch,uv:[f64;2],q:Sample|self.vary(p,uv,q,&x);
         let mut solved=solver::evaluate_variant(self.exchange,&self.s.assembly,&vary,warm);
         let retry=warm.is_some()&&solved.as_ref().map_or(true,|r|!r.locally_satisfied);
@@ -243,7 +242,9 @@ impl<'a> Model<'a>{
     }
 }
 pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
-    let model=Model::new(exchange,s)?;
+    if s.cases.is_empty(){return Err("explicit manufacturing cases required".into())}
+    let planned=1usize.saturating_add(s.cases.len().saturating_mul(if s.continuation{2}else{1}));
+    let model=Model::new(exchange,s,planned)?;
     let nominal=model.solve("nominal".into(),vec![0.0;s.variables.len()],None,None)?;
     let baseline=nominal.measurements.as_ref().map(|m|m.iter().map(|v|v.value_mm).collect::<Vec<_>>());
     let mut seed=nominal.solution.as_ref().filter(|r|r.locally_satisfied).map(|r|r.solver.parameters.clone());

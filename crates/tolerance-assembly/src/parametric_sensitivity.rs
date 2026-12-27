@@ -1,0 +1,188 @@
+//! Local re-solved manufacturing sensitivities and mixed interactions.
+//! Diagnostic contact-graph paths are topological, not a causal allocation.
+//! Finite differences do not certify uniqueness, differentiability or bounds.
+use serde::{Deserialize,Serialize};
+use std::collections::{BTreeMap,BTreeSet,VecDeque};
+use tolerance_drafton_bridge::exchange::Exchange;
+use crate::parametric_propagation::{self as propagation,Model,CaseReport,Value};
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step{pub variable_id:String,pub step:f64}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Interaction{pub a:String,pub b:String}
+#[derive(Debug,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scenario{
+    pub model:propagation::Scenario,
+    pub steps:Vec<Step>,
+    #[serde(default)]pub interactions:Vec<Interaction>,
+    pub slope_relative_tolerance:f64,
+    pub slope_absolute_tolerance:f64,
+}
+#[derive(Debug,Serialize)]
+pub struct ContactPath{
+    pub source_occurrence:String,pub target_occurrence:String,
+    pub shortest_contact_ids:Option<Vec<String>>,
+    pub alternative_contact_path:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct Graph{
+    pub occurrences:usize,pub distinct_body_pairs:usize,pub components:usize,pub cycle_rank:usize,
+    pub contact_rows:usize,
+}
+#[derive(Debug,Serialize)]
+pub struct Slope{
+    pub measurement_id:String,pub nominal_mm:f64,
+    pub coarse_mm_per_unit:Option<f64>,pub fine_mm_per_unit:Option<f64>,
+    pub negative_side_mm_per_unit:Option<f64>,pub positive_side_mm_per_unit:Option<f64>,
+    pub fixed_pose_mm_per_unit:Option<f64>,pub reseating_component_mm_per_unit:Option<f64>,
+    pub scale_and_side_consistent:Option<bool>,pub contact_window_state_changed:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct VariableReport{
+    pub variable_id:String,pub unit:String,pub step:f64,pub paths:Vec<ContactPath>,
+    pub slopes:Vec<Slope>,pub cases:Vec<CaseReport>,
+}
+#[derive(Debug,Serialize)]
+pub struct MixedSlope{
+    pub measurement_id:String,pub mixed_mm_per_unit_product:Option<f64>,
+    pub positive_corner_additivity_residual_mm:Option<f64>,
+}
+#[derive(Debug,Serialize)]
+pub struct InteractionReport{pub a:String,pub b:String,pub slopes:Vec<MixedSlope>,pub cases:Vec<CaseReport>}
+#[derive(Debug,Serialize)]
+pub struct Report{
+    pub document_key:String,pub basis:&'static str,pub graph:Graph,
+    pub baseline:CaseReport,pub variables:Vec<VariableReport>,pub interactions:Vec<InteractionReport>,
+}
+type Adj=BTreeMap<String,Vec<(String,String)>>;
+fn graph(s:&propagation::Scenario)->(Adj,Graph){
+    let mut adj:Adj=s.assembly.parts.iter().map(|p|(p.occurrence_key.clone(),vec![])).collect();
+    let mut pairs=BTreeSet::new();
+    for m in &s.assembly.mates{
+        let a=&m.a.face.occurrence_key;let b=&m.b.face.occurrence_key;
+        let p=if a<b{(a.clone(),b.clone())}else{(b.clone(),a.clone())};
+        if !pairs.insert(p){continue}
+        adj.entry(a.clone()).or_default().push((b.clone(),m.id.clone()));
+        adj.entry(b.clone()).or_default().push((a.clone(),m.id.clone()));
+    }
+    let mut seen=BTreeSet::new();let mut components=0;
+    for k in adj.keys(){if seen.insert(k.clone()){
+        components+=1;let mut stack=vec![k.clone()];
+        while let Some(a)=stack.pop(){for (b,_) in &adj[&a]{if seen.insert(b.clone()){stack.push(b.clone())}}}
+    }}
+    let n=adj.len();let e=pairs.len();
+    (adj,Graph{occurrences:n,distinct_body_pairs:e,components,cycle_rank:e.saturating_add(components).saturating_sub(n),contact_rows:s.assembly.mates.len()})
+}
+fn path(adj:&Adj,a:&str,b:&str,excluded:Option<&str>)->Option<Vec<String>>{
+    if a==b{return Some(vec![])}
+    let mut q=VecDeque::from([(a.to_owned(),Vec::<String>::new())]);let mut seen=BTreeSet::from([a.to_owned()]);
+    while let Some((k,p))=q.pop_front(){
+        for (next,id) in adj.get(&k)?{
+            if excluded==Some(id.as_str())||!seen.insert(next.clone()){continue}
+            let mut v=p.clone();v.push(id.clone());
+            if next==b{return Some(v)}q.push_back((next.clone(),v));
+        }
+    }None
+}
+fn paths(adj:&Adj,s:&propagation::Scenario,id:&str)->Vec<ContactPath>{
+    let sources:BTreeSet<_>=s.bindings.iter().filter(|b|b.variable_id==id).map(|b|b.face.occurrence_key.clone()).collect();
+    let targets:BTreeSet<_>=s.measurements.iter().flat_map(|m|[m.a.face.occurrence_key.clone(),m.b.face.occurrence_key.clone()]).collect();
+    let mut out=Vec::new();
+    for a in &sources{for b in &targets{
+        let p=path(adj,a,b,None);
+        let alternative=p.as_ref().is_some_and(|p|p.iter().any(|id|path(adj,a,b,Some(id)).is_some()));
+        out.push(ContactPath{source_occurrence:a.clone(),target_occurrence:b.clone(),shortest_contact_ids:p,alternative_contact_path:alternative});
+    }}
+    out
+}
+fn measurement(r:&CaseReport,i:usize)->Option<f64>{r.measurements.as_ref().and_then(|v|v.get(i)).map(|v|v.value_mm)}
+fn changed(r:&CaseReport,base:&CaseReport)->bool{
+    match (&r.solution,&base.solution){
+        (Some(a),Some(b))=>a.mates.len()!=b.mates.len()||a.mates.iter().zip(&b.mates).any(|(a,b)|
+            a.a_window_limit_reached!=b.a_window_limit_reached||a.b_window_limit_reached!=b.b_window_limit_reached),
+        _=>true,
+    }
+}
+fn slope(a:Option<f64>,b:Option<f64>,h:f64)->Option<f64>{let v=(a?-b?)/h;v.is_finite().then_some(v)}
+fn direct(v:&Option<Vec<Value>>,i:usize)->Option<f64>{v.as_ref().and_then(|v|v.get(i)).map(|v|v.value_mm)}
+pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
+    if s.steps.is_empty()||s.steps.len()>32||s.interactions.len()>16||
+        !s.slope_relative_tolerance.is_finite()||s.slope_relative_tolerance<0.0||
+        !s.slope_absolute_tolerance.is_finite()||s.slope_absolute_tolerance<0.0{
+        return Err("invalid sensitivity policy".into())
+    }
+    let n=s.model.variables.len();let mut steps=BTreeMap::new();
+    for t in &s.steps{
+        let i=s.model.variables.iter().position(|v|v.id==t.variable_id).ok_or("unknown sensitivity variable")?;
+        let v=&s.model.variables[i];
+        if !t.step.is_finite()||t.step<=0.0||t.step*0.5==0.0||-t.step<v.lower||t.step>v.upper||
+            steps.insert(t.variable_id.clone(),(i,t.step)).is_some(){return Err("sensitivity requires unique symmetric in-box nonzero step".into())}
+    }
+    let mut pairs=BTreeSet::new();
+    for t in &s.interactions{
+        if t.a==t.b||!steps.contains_key(&t.a)||!steps.contains_key(&t.b)||
+            !pairs.insert(if t.a<t.b{(t.a.clone(),t.b.clone())}else{(t.b.clone(),t.a.clone())}){
+            return Err("invalid interaction variable pair".into())
+        }
+    }
+    let work=1usize+2*(4*s.steps.len()+4*s.interactions.len());
+    let model=Model::new(exchange,&s.model,work)?;
+    let baseline=model.solve("nominal".into(),vec![0.0;n],None,None)?;
+    let nominal=baseline.measurements.as_ref().ok_or("sensitivity requires locally solved nominal assembly")?;
+    let base_values:Vec<_>=nominal.iter().map(|v|v.value_mm).collect();
+    let base_solution=baseline.solution.as_ref().ok_or("missing nominal solution")?;
+    let seed=Some(base_solution.solver.parameters.as_slice());
+    let (adj,graph)=graph(&s.model);
+    let mut variables=Vec::new();
+    // Each perturbation uses the same nominal continuation seed; never
+    // chain unrelated +/- samples through each other.
+    for t in &s.steps{
+        let (i,h)=steps[&t.variable_id];let mut cases=Vec::new();
+        let mut direct_values=Vec::new();
+        for (k,delta) in [-h,h,-h*0.5,h*0.5].into_iter().enumerate(){
+            let mut x=vec![0.0;n];x[i]=delta;
+            direct_values.push(model.measurement_values(base_solution,&x,Some(&base_values)).ok());
+            cases.push(model.solve(format!("sensitivity/{i}/{k}"),x,seed,Some(&base_values))?);
+        }
+        let window_changed=cases.iter().any(|r|changed(r,&baseline));
+        let mut slopes=Vec::new();
+        for (j,m) in s.model.measurements.iter().enumerate(){
+            let coarse=slope(measurement(&cases[1],j),measurement(&cases[0],j),2.0*h);
+            let fine=slope(measurement(&cases[3],j),measurement(&cases[2],j),h);
+            let negative=slope(Some(base_values[j]),measurement(&cases[2],j),h*0.5);
+            let positive=slope(measurement(&cases[3],j),Some(base_values[j]),h*0.5);
+            let fixed=slope(direct(&direct_values[3],j),direct(&direct_values[2],j),h);
+            let close=|a:f64,b:f64|(a-b).abs()<=s.slope_absolute_tolerance+s.slope_relative_tolerance*a.abs().max(b.abs());
+            let consistent=coarse.zip(fine).zip(negative.zip(positive)).map(|((a,b),(c,d))|close(a,b)&&close(c,d)&&!window_changed);
+            slopes.push(Slope{measurement_id:m.id.clone(),nominal_mm:base_values[j],coarse_mm_per_unit:coarse,fine_mm_per_unit:fine,
+                negative_side_mm_per_unit:negative,positive_side_mm_per_unit:positive,fixed_pose_mm_per_unit:fixed,
+                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b),scale_and_side_consistent:consistent,contact_window_state_changed:window_changed});
+        }
+        variables.push(VariableReport{variable_id:t.variable_id.clone(),unit:s.model.variables[i].unit.clone(),step:h,
+            paths:paths(&adj,&s.model,&t.variable_id),slopes,cases});
+    }
+    let mut interactions=Vec::new();
+    for t in &s.interactions{
+        let (i,h)=steps[&t.a];let (k,z)=steps[&t.b];let mut cases=Vec::new();
+        for (j,(a,b)) in [(-h,-z),(-h,z),(h,-z),(h,z)].into_iter().enumerate(){
+            let mut x=vec![0.0;n];x[i]=a;x[k]=b;
+            cases.push(model.solve(format!("interaction/{i}/{k}/{j}"),x,seed,Some(&base_values))?);
+        }
+        let av=variables.iter().find(|v|v.variable_id==t.a).ok_or("missing variable sensitivity")?;
+        let bv=variables.iter().find(|v|v.variable_id==t.b).ok_or("missing variable sensitivity")?;
+        let mut slopes=Vec::new();
+        for (j,m) in s.model.measurements.iter().enumerate(){
+            let mixed=(||{let a=measurement(&cases[0],j)?;let b=measurement(&cases[1],j)?;
+                let c=measurement(&cases[2],j)?;let d=measurement(&cases[3],j)?;
+                let v=(d-c-b+a)/(4.0*h*z);v.is_finite().then_some(v)})();
+            let residual=(||{let v=measurement(&cases[3],j)?-measurement(&av.cases[1],j)?-measurement(&bv.cases[1],j)?+base_values[j];
+                v.is_finite().then_some(v)})();
+            slopes.push(MixedSlope{measurement_id:m.id.clone(),mixed_mm_per_unit_product:mixed,positive_corner_additivity_residual_mm:residual});
+        }
+        interactions.push(InteractionReport{a:t.a.clone(),b:t.b.clone(),slopes,cases});
+    }
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local symmetric two-scale perturbation solves from one nominal seed; fixed-pose versus reseated derivative and selected mixed finite differences; contact graph paths are connectivity diagnostics, not a unique physical propagation path; unresolved evaluations omitted, no global sensitivity proof",
+        graph,baseline,variables,interactions})
+}

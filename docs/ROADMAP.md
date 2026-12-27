@@ -594,3 +594,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Joint analytic size and shape modes (development only)
 - Shared case bindings add primary analytic radius, torus minor radius, reviewed feature tilt and quadratic directional UV form field alongside translations. Exact analytic and rational surface first derivatives with occurrence units, material-side normal reconstructed from perturbed tangents; deterministic order size → form → tilt → translation. Local singularity/fold and invalid size errors recorded as unresolved cases, not scrap. Form fields are reviewed parameterized displacement modes, not full GD&T zone envelopes or watertight regenerated CAD. No compile/tests.
+
+### Parametric sensitivity and multi-path diagnostics (development only)
+- `--brep exchange.json --parametric-sensitivity scenario.json`: reviewed shared-variable central differences at h and h/2, one-sided slope consistency, sliding-window state changes, frozen-pose versus reseated response, selected mixed finite-difference interactions and positive-corner nonadditivity. All perturbations share a nominal seed with cold retry. Body contact graph cycle rank, shortest paths and alternative path indicators are connectivity diagnostics only; unresolved or inconsistent derivatives are not certified. No compile/tests.
