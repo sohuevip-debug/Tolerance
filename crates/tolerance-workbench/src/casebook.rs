@@ -131,3 +131,77 @@ pub fn calculate(project:&Project,id:&Path,acknowledged:bool)->Result<Completed,
     if result.is_err(){let _=fs::remove_file(&path);let _=fs::remove_dir(&dir);}
     result
 }
+
+/// Individual limits inventory; no shared process model or joint pass claim.
+#[derive(Clone,Copy,Debug,Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum ResultState{NoResult,Current,Unavailable}
+#[derive(Clone,Debug,Serialize)]
+pub struct Limits{
+    pub nominal_mm:f64,pub worst_interval_mm:[f64;2],pub acceptance_limits_mm:[f64;2],
+    pub worst_case_pass:bool,pub lower_margin_mm:f64,pub upper_margin_mm:f64,
+    pub interpretation:&'static str,
+}
+#[derive(Clone,Debug,Serialize)]
+pub struct Row{
+    pub directory:PathBuf,pub label:String,pub job:Job,pub document_key:String,
+    pub state:ResultState,pub reason:Option<String>,pub limits:Option<Limits>,pub stored_report:Option<Stamp>,
+}
+#[derive(Clone,Debug,Serialize)]
+pub struct Summary{
+    pub document_key:Option<String>,pub cases:Vec<Row>,
+    pub current_count:usize,pub no_result_count:usize,pub unavailable_count:usize,
+    pub individual_within_limits:usize,pub individual_outside_limits:usize,
+    pub limitations:&'static str,
+}
+fn limits(r:&Report)->Result<Limits,String>{
+    let v=&r.payload;
+    let f=|key:&str|v[key].as_f64().filter(|x|x.is_finite()).ok_or_else(||format!("missing finite {key}"));
+    let pair=|key:&str|->Result<[f64;2],String>{
+        let a=v[key].as_array().filter(|a|a.len()==2).ok_or_else(||format!("missing {key}"))?;
+        let lo=a[0].as_f64().filter(|x|x.is_finite()).ok_or("invalid lower bound")?;
+        let hi=a[1].as_f64().filter(|x|x.is_finite()).ok_or("invalid upper bound")?;
+        if lo>hi{return Err("reversed report interval".into())}Ok([lo,hi])
+    };
+    let (nominal,worst,accepted,interpretation)=match r.job{
+        Job::ApprovedAxial=>(f("nominal_mm")?,[f("worst_min_mm")?,f("worst_max_mm")?],pair("acceptance_limits_mm")?,"reviewed axial dimension chain"),
+        Job::ApprovedRadial=>(f("nominal_radial_clearance_mm")?,pair("worst_radial_interval_mm")?,pair("radial_limits_mm")?,"coaxial size-only radial clearance, not physical minimum clearance"),
+        _=>return Err("unsupported reviewed case metrics".into()),
+    };
+    let lower=worst[0]-accepted[0];let upper=accepted[1]-worst[1];
+    if worst[0]>worst[1]||!lower.is_finite()||!upper.is_finite(){return Err("invalid interval margin".into())}
+    let pass=v["worst_case_pass"].as_bool().ok_or("missing reported worst-case decision")?;
+    Ok(Limits{nominal_mm:nominal,worst_interval_mm:worst,acceptance_limits_mm:accepted,worst_case_pass:pass,
+        lower_margin_mm:lower,upper_margin_mm:upper,interpretation})
+}
+/// Recheck each case in its own input context. Never reinterpret an active
+/// report's input mapping as the archived mapping for another case.
+pub fn summarize(project:&Project)->Summary{
+    let mut out=Summary{document_key:project.document_key.clone(),cases:Vec::new(),
+        current_count:0,no_result_count:0,unavailable_count:0,individual_within_limits:0,individual_outside_limits:0,
+        limitations:"Independent reviewed axial or coaxial radial size results only; no joint pass probability, release approval, physical clearance or cross-case compatibility inferred."};
+    for c in &project.casebook.cases{
+        let (state,reason,metrics)=match activate(project,&c.directory){
+            Err(e)=>(ResultState::Unavailable,Some(e),None),
+            Ok(a)=>match (a.report,a.notice){
+                (Some(r),_)=>match limits(&r){
+                    Ok(m)=>(ResultState::Current,None,Some(m)),
+                    Err(e)=>(ResultState::Unavailable,Some(e),None),
+                },
+                (None,Some(e))=>(ResultState::Unavailable,Some(e),None),
+                (None,None)=>(ResultState::NoResult,None,None),
+            }
+        };
+        match state{
+            ResultState::Current=>out.current_count+=1,
+            ResultState::NoResult=>out.no_result_count+=1,
+            ResultState::Unavailable=>out.unavailable_count+=1,
+        }
+        if let Some(m)=&metrics{
+            if m.worst_case_pass{out.individual_within_limits+=1}else{out.individual_outside_limits+=1}
+        }
+        out.cases.push(Row{directory:c.directory.clone(),label:c.label.clone(),job:c.job,document_key:c.document_key.clone(),
+            state,reason,limits:metrics,stored_report:c.result.clone()});
+    }
+    out
+}
