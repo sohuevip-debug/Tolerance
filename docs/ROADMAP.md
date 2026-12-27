@@ -720,3 +720,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Same-case composite pattern handoff (development only)
 - `--parametric-joint-pattern cylinders.json request.json`: bind reviewed existing axis-position checks to common lower-zone groups; reuse identical case offsets, datum frame, axis segments and material size evidence. Require aligned internal exact finite cylinder bands, one bounded common planar pose within each group, preserve numerical fail estimates and unknown cases. Independent group poses are not a physical simultaneous fixture. Reuse existing pattern solver; no compile/tests.
+
+### Observed-case GD&T specification options (development only)
+- `--parametric-gdt-spec-options request.json`: compare reviewed complete candidate base-zone limit sets inside explicit per-check bounds on unchanged observed cases; reuse measured deviations, fixed size bonuses, datum frames and dimensional outcomes. Preserve immutable out-of-size failures and unknowns; report controlling valid-size case, paired recoveries/regressions, conservative finite pass bounds and minimum explicit weighted specification change among finite-policy-qualified options. Weights are preferences, not manufacturing costs; no composite pattern reoptimization, CAD/PMI release, process improvement claim or compile/tests.
