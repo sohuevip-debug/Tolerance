@@ -3,7 +3,7 @@
 //! infer whole-feature shape or size from contact witness motion.
 use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,BTreeSet};
-use tolerance_drafton_bridge::exchange::{Exchange,FaceKey,ValidatedScene,AnalyticSurface};
+use tolerance_drafton_bridge::exchange::{Exchange,FaceKey,ValidatedScene};
 use crate::{gdt,datum_321,datum_frame_transfer as transfer,parametric_propagation as prop,parametric_pose};
 type V=[f64;3];
 #[derive(Debug,Deserialize,Serialize)]
@@ -64,10 +64,15 @@ pub struct Request{
 #[derive(Debug,Serialize)]
 pub struct FrameTrace{
     pub datum_system_id:String,pub mode:&'static str,pub definition_evidence:String,
-    pub locator_observations_source:Option<String>,pub nominal:gdt::Frame,pub located:Option<gdt::Frame>,pub diagnostic:Option<String>,
+    pub locator_observations_source:Option<String>,pub nominal:gdt::Frame,pub located:Option<gdt::Frame>,pub diagnostic:Option<String>,\n    pub locator_diagnostics:Option<LocatorDiagnostics>,
 }
 #[derive(Debug,Serialize)]
-pub struct CheckTrace{pub check_id:String,pub feature:FaceKey,pub datum_system_id:String,pub result:Option<gdt::CheckResult>,pub status:&'static str}
+pub struct LocatorDiagnostics{
+    pub residuals_mm:[f64;6],pub normal_row_ranks:[usize;3],pub reference_length_mm:f64,
+    pub primary_minimum_altitude_mm:f64,pub secondary_projected_span_mm:f64,
+}
+#[derive(Debug,Serialize)]
+pub struct CheckTrace{pub check_id:String,pub feature:FaceKey,pub datum_system_id:String,pub result:Option<gdt::CheckResult>,pub status:&'static str,pub diagnostic:Option<String>}
 #[derive(Debug,Serialize)]
 pub struct CaseTrace{
     pub case_id:String,pub same_case_evidence:Option<String>,pub frames:Vec<FrameTrace>,
@@ -82,21 +87,24 @@ pub struct Report{
 }
 fn present(x:&str)->bool{!x.trim().is_empty()}
 fn bounded_point(p:&V)->bool{p.iter().all(|x|x.is_finite()&&x.abs()<=1e12)}
-fn build_frame(scene:&ValidatedScene,d:&DatumSystem,n:&gdt::Frame,c:&prop::CaseReport,o:Option<&Observations>,reviewer:&str)->Result<gdt::Frame,String>{
-    let clone_frame=|f:&gdt::Frame|gdt::Frame{origin_mm:f.origin_mm,x:f.x,y:f.y,z:f.z};
+fn build_frame(scene:&ValidatedScene,d:&DatumSystem,n:&gdt::Frame,c:&prop::CaseReport,o:Option<&Observations>,reviewer:&str)->Result<(gdt::Frame,Option<LocatorDiagnostics>),String>{
     match &d.mode{
-        DatumMode::NominalWorld=>Ok(clone_frame(n)),
+        DatumMode::NominalWorld=>Ok((n.clone(),None)),
         DatumMode::RigidOccurrence=>{
             let p=c.solution.as_ref().filter(|r|r.locally_satisfied).and_then(|r|r.parts.iter().find(|p|p.occurrence_key==d.datum.primary.face.occurrence_key))
                 .ok_or("datum occurrence has no resolved rigid pose")?;
-            transfer::rigid(n,&p.pose)
+            Ok((transfer::rigid(n,&p.pose)?,None))
         }
         DatumMode::Observed321{minimum_locator_span_mm,maximum_normal_angle_rad}=>{
             let l=o.and_then(|o|o.locators.iter().find(|l|l.datum_system_id==d.id)).ok_or("missing same-case 3-2-1 observations")?;
             let s=datum_321::Scenario{document_key:scene.document_key.clone(),reviewer:reviewer.to_owned(),observations_source:l.source.clone(),datum:d.datum.clone(),
                 primary_points_mm:l.primary_points_mm,secondary_points_mm:l.secondary_points_mm,tertiary_point_mm:l.tertiary_point_mm,
                 minimum_locator_span_mm:*minimum_locator_span_mm,maximum_normal_angle_rad:*maximum_normal_angle_rad};
-            Ok(datum_321::evaluate(scene,&s)?.located)
+            let r=datum_321::evaluate(scene,&s)?;
+            let diagnostic=LocatorDiagnostics{residuals_mm:r.locator_residuals_mm,normal_row_ranks:r.verified_normal_row_ranks,
+                reference_length_mm:r.normal_row_reference_length_mm,primary_minimum_altitude_mm:r.primary_minimum_altitude_mm,
+                secondary_projected_span_mm:r.secondary_projected_span_mm};
+            Ok((r.located,Some(diagnostic)))
         }
     }
 }
@@ -175,10 +183,11 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let s=&r.model;let scene=exchange.validate().map_err(|e|format!("{e:?}"))?;
     if !(1..=16).contains(&r.datum_systems.len())||!(1..=32).contains(&r.checks.len())||
         s.cases.is_empty()||s.cases.len()>128||r.observations.len()>s.cases.len(){return Err("invalid joint GD&T scenario inventory".into())}
-    let mut systems=BTreeMap::new();
+    let mut systems=BTreeMap::new();let mut nominal_frames=BTreeMap::new();
+    let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     for d in &r.datum_systems{
         if !present(&d.id)||!present(&d.evidence)||systems.insert(d.id.as_str(),d).is_some(){return Err("duplicate or undocumented datum system".into())}
-        gdt::nominal_frame(&scene,&d.datum)?;
+        nominal_frames.insert(d.id.as_str(),gdt::nominal_frame(&scene,&d.datum)?);
         if matches!(&d.mode,DatumMode::RigidOccurrence)&&!s.assembly.parts.iter().any(|p|p.occurrence_key==d.datum.primary.face.occurrence_key){
             return Err("rigid datum occurrence outside reviewed assembly".into())
         }
@@ -196,14 +205,20 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let mut ids=BTreeSet::new();
     for c in &r.checks{
         if !present(&c.id)||!ids.insert(c.id.as_str())||!present(&c.source)||!systems.contains_key(c.datum_system_id.as_str())||
-            !c.tolerance_mm.is_finite()||c.tolerance_mm<0.0||!scene.faces.iter().any(|f|f.key==c.feature){
+            !c.tolerance_mm.is_finite()||c.tolerance_mm<0.0||!faces.contains_key(&c.feature){
             return Err("invalid reviewed GD&T check".into())
         }
-        let feature=scene.faces.iter().find(|f|f.key==c.feature).ok_or("missing nominal feature")?;
-        let axis=matches!(&c.zone,Zone::AxisPosition{..}|Zone::AxisParallelism{..});
-        if (axis&&!matches!(&feature.surface,AnalyticSurface::Cylinder(_)))||(!axis&&!matches!(&feature.surface,AnalyticSurface::Plane(_))){
-            return Err("reviewed zone requires matching exact analytic feature".into())
-        }
+        let feature=faces.get(&c.feature).ok_or("missing nominal feature")?;
+        let frame=nominal_frames.get(c.datum_system_id.as_str()).ok_or("missing nominal frame")?;
+        let definition=match &c.zone{
+            Zone::FixedNormalForm{normal}=>gdt::NominalZone::FixedNormalForm(*normal),
+            Zone::ParallelSlab{datum_axis}=>gdt::NominalZone::ParallelSlab(*datum_axis),
+            Zone::PerpendicularSlab{datum_axis,zone_normal_axis}=>gdt::NominalZone::PerpendicularSlab(*datum_axis,*zone_normal_axis),
+            Zone::PlaneProfileFixed=>gdt::NominalZone::PlaneProfileFixed,
+            Zone::AxisParallelism{datum_axis}=>gdt::NominalZone::AxisParallelism(*datum_axis),
+            Zone::AxisPosition{..}=>gdt::NominalZone::AxisPosition,
+        };
+        gdt::validate_nominal_zone(feature,frame,definition)?;
         if let Zone::AxisPosition{material:Some(m)}=&c.zone{
             if !present(&m.source)||!m.lower_size_mm.is_finite()||!m.upper_size_mm.is_finite()||m.lower_size_mm<=0.0||m.upper_size_mm<m.lower_size_mm{
                 return Err("invalid reviewed material size limits".into())
@@ -219,29 +234,35 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         let o=by_case.get(c.id.as_str()).copied();let dimensional_pass=c.measurements.as_ref().map(|v|v.iter().all(|v|v.within_limits));
         let mut frames=Vec::new();
         for d in &r.datum_systems{
-            let nominal=gdt::nominal_frame(&scene,&d.datum)?;
-            let (located,diagnostic)=if dimensional_pass.is_none(){(None,Some("local manufacturing case unresolved".into()))}
-                else{match build_frame(&scene,d,&nominal,c,o,&s.assembly.reviewer){Ok(f)=>(Some(f),None),Err(e)=>(None,Some(e))}};
+            let nominal=nominal_frames.get(d.id.as_str()).ok_or("missing cached nominal frame")?.clone();
+            let (located,diagnostic,locator_diagnostics)=if dimensional_pass.is_none(){(None,Some("local manufacturing case unresolved".into()),None)}
+                else{match build_frame(&scene,d,&nominal,c,o,&s.assembly.reviewer){Ok((f,l))=>(Some(f),None,l),Err(e)=>(None,Some(e),None)}};
             let mode=match &d.mode{DatumMode::NominalWorld=>"nominal_world",DatumMode::RigidOccurrence=>"rigid_occurrence",DatumMode::Observed321{..}=>"observed_321"};
             let locator_observations_source=o.and_then(|o|o.locators.iter().find(|l|l.datum_system_id==d.id)).map(|l|l.source.clone());
-            frames.push(FrameTrace{datum_system_id:d.id.clone(),mode,definition_evidence:d.evidence.clone(),locator_observations_source,nominal,located,diagnostic});
+            frames.push(FrameTrace{datum_system_id:d.id.clone(),mode,definition_evidence:d.evidence.clone(),locator_observations_source,nominal,located,diagnostic,locator_diagnostics});
         }
         let mut checks=Vec::new();
         for (j,k) in r.checks.iter().enumerate(){
             let f=frames.iter().find(|f|f.datum_system_id==k.datum_system_id).ok_or("missing datum trace")?;
             let observation=o.and_then(|o|o.checks.iter().find(|x|x.check_id==k.id));
-            let result=if let (Some(v),Some(_))=(observation,&f.located){
-                let z=zone(k,v,f)?;
-                let check=gdt::Check{id:k.id.clone(),feature:k.feature.clone(),tolerance_mm:k.tolerance_mm,source:k.source.clone(),observations_source:v.source.clone(),confirmed:true,zone:z};
-                let d=systems[k.datum_system_id.as_str()];
-                let report=gdt::evaluate(&scene,&gdt::Scenario{document_key:scene.document_key.clone(),reviewer:s.assembly.reviewer.clone(),datum:d.datum.clone(),checks:vec![check]})?;
-                Some(report.results.into_iter().next().ok_or("missing zone result")?)
-            }else{None};
+            // A static definition was verified before propagation. A failure
+            // transferring or evaluating a particular supplied observation
+            // leaves that check unknown, not a fabricated failure or a lost
+            // report for all other cases.
+            let (result,diagnostic)=if let (Some(v),Some(_))=(observation,&f.located){
+                let feature=faces.get(&k.feature).ok_or("missing checked nominal feature")?;
+                let evaluated=zone(k,v,f).and_then(|z|{
+                    let check=gdt::Check{id:k.id.clone(),feature:k.feature.clone(),tolerance_mm:k.tolerance_mm,source:k.source.clone(),
+                        observations_source:v.source.clone(),confirmed:true,zone:z};
+                    gdt::evaluate_check(feature,&f.nominal,&check)
+                });
+                match evaluated{Ok(q)=>(Some(q),None),Err(e)=>(None,Some(e))}
+            }else{(None,None)};
             let status=if let Some(q)=&result{
                 let t=&mut targets[j];t.observed_max_deviation_mm=Some(t.observed_max_deviation_mm.map_or(q.deviation_mm,|x|x.max(q.deviation_mm)));
                 if q.observed_zone_pass{t.passed+=1;"observed_zone_pass"}else{t.failed+=1;"observed_zone_fail"}
-            }else{targets[j].unknown+=1;if f.located.is_none(){"datum_or_local_case_unresolved"}else{"observation_missing"}};
-            checks.push(CheckTrace{check_id:k.id.clone(),feature:k.feature.clone(),datum_system_id:k.datum_system_id.clone(),result,status});
+            }else{targets[j].unknown+=1;if f.located.is_none(){"datum_or_local_case_unresolved"}else if diagnostic.is_some(){"observed_zone_unresolved"}else{"observation_missing"}};
+            checks.push(CheckTrace{check_id:k.id.clone(),feature:k.feature.clone(),datum_system_id:k.datum_system_id.clone(),result,status,diagnostic});
         }
         let classification=if dimensional_pass==Some(false)||checks.iter().any(|c|c.result.as_ref().is_some_and(|q|!q.observed_zone_pass)){
             joint_fail+=1;"observed_joint_failure"
@@ -250,6 +271,6 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         }else{joint_unknown+=1;"joint_unknown"};
         cases.push(CaseTrace{case_id:c.id.clone(),same_case_evidence:o.map(|o|o.same_case_evidence.clone()),frames,checks,dimensional_pass,joint_classification:classification});
     }
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"One existing finite-dimensional propagation run, externally supplied explicit world observations matched to identical signed case offsets. Rigid or reviewed ordered 3-2-1 datum frames transfer observations to nominal coordinates; existing GD&T kernel evaluates sampled slabs, profile or axis segments. Missing observations or unresolved frames are unknown, not failures. No whole-feature deformation, datum simulator, standard-compliance or production-yield certificate.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"One existing finite-dimensional propagation run, externally supplied explicit world observations matched to identical signed case offsets. Rigid or reviewed ordered 3-2-1 datum frames transfer observations to nominal coordinates; existing GD&T kernel evaluates sampled slabs, profile or axis segments. Missing observations, unresolved frames or case-specific observation evaluation failures are unknown, not failures. Static invalid definitions are rejected before propagation. No whole-feature deformation, datum simulator, standard-compliance or production-yield certificate.",
         propagation,cases,targets,joint_pass,joint_fail,joint_unknown,ordered_datum_system_ids:r.datum_systems.iter().map(|d|d.id.clone()).collect()})
 }

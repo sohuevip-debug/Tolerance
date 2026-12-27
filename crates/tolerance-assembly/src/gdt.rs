@@ -4,7 +4,7 @@ use crate::relations::{dot,norm,sub};
 use crate::mobility::cross;
 use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,BTreeSet};
-use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
+use tolerance_drafton_bridge::exchange::{AnalyticSurface,ExactFace,FaceKey,ValidatedScene};
 type V=[f64;3];
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
@@ -16,7 +16,7 @@ pub struct Datum{
 pub struct DatumSpec{
     pub primary:Datum,pub secondary:Datum,pub tertiary:Datum,
 }
-#[derive(Debug,Serialize)]
+#[derive(Clone,Debug,Serialize)]
 pub struct Frame{
     pub origin_mm:V,pub x:V,pub y:V,pub z:V,
 }
@@ -129,6 +129,42 @@ pub fn nominal_frame(scene:&ValidatedScene,datum:&DatumSpec)->Result<Frame,Strin
     let x=unit(cross(y,z))?;
     Ok(Frame{origin_mm,x,y,z})
 }
+/// Static zone geometry, independent of any case observations.
+pub(crate) enum NominalZone{
+    FixedNormalForm(V),ParallelSlab(Axis),PerpendicularSlab(Axis,Axis),
+    PlaneProfileFixed,AxisParallelism(Axis),AxisPosition,
+}
+pub(crate) fn validate_nominal_zone(f:&ExactFace,frame:&Frame,z:NominalZone)->Result<(),String>{
+    match (&f.surface,z){
+        (AnalyticSurface::Plane(_),NominalZone::FixedNormalForm(n))=>{unit(n)?;},
+        (AnalyticSurface::Plane(p),NominalZone::ParallelSlab(a))=>{
+            if dot(p.normal,frame_axis(frame,a)).abs()<1.-1e-10{return Err("nominal plane is not parallel to datum plane".into())}
+        },
+        (AnalyticSurface::Plane(p),NominalZone::PerpendicularSlab(a,b))=>{
+            let a=frame_axis(frame,a);let n=frame_axis(frame,b);
+            if dot(a,n).abs()>1e-10||dot(p.normal,n).abs()<1.-1e-10{return Err("zone normal must be perpendicular to datum normal and parallel to nominal normal".into())}
+        },
+        (AnalyticSurface::Plane(_),NominalZone::PlaneProfileFixed)=>{},
+        (AnalyticSurface::Cylinder(p),NominalZone::AxisParallelism(a))=>{
+            if dot(p.axis_direction,frame_axis(frame,a)).abs()<1.-1e-10{return Err("nominal axis is not parallel to selected datum direction".into())}
+        },
+        (AnalyticSurface::Cylinder(_),NominalZone::AxisPosition)=>{},
+        _=>return Err("zone requires matching exact analytic feature".into()),
+    }
+    Ok(())
+}
+impl Zone{
+    fn nominal_definition(&self)->NominalZone{
+        match self{
+            Self::FixedNormalForm{normal,..}=>NominalZone::FixedNormalForm(*normal),
+            Self::ParallelSlab{datum_axis,..}=>NominalZone::ParallelSlab(*datum_axis),
+            Self::PerpendicularSlab{datum_axis,zone_normal_axis,..}=>NominalZone::PerpendicularSlab(*datum_axis,*zone_normal_axis),
+            Self::PlaneProfileFixed{..}=>NominalZone::PlaneProfileFixed,
+            Self::AxisParallelism{datum_axis,..}=>NominalZone::AxisParallelism(*datum_axis),
+            Self::AxisPosition{..}=>NominalZone::AxisPosition,
+        }
+    }
+}
 pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
     if s.document_key!=scene.document_key||s.reviewer.trim().is_empty()||s.checks.is_empty()||s.checks.len()>1000{
         return Err("stale or incomplete geometric zone scenario".into())
@@ -137,26 +173,29 @@ pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
     let faces:BTreeMap<_,_>=scene.faces.iter().map(|f|(&f.key,f)).collect();
     let mut seen=BTreeSet::new();let mut results=Vec::new();
     for c in &s.checks{
-        if !c.confirmed||c.id.trim().is_empty()||!seen.insert(&c.id)||c.source.trim().is_empty()||
-            c.observations_source.trim().is_empty()||!c.tolerance_mm.is_finite()||c.tolerance_mm<0.{
-            return Err("unconfirmed or invalid geometric zone check".into())
-        }
+        if !seen.insert(&c.id){return Err("duplicate geometric zone check ID".into())}
         let f=faces.get(&c.feature).ok_or("unknown target feature")?;
+        results.push(evaluate_check(f,&frame,c)?);
+    }
+    Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),datum:s.datum.clone(),frame,results,
+        status:"explicit_nominal_frame_and_observed_zones_not_full_standard_conformance_or_whole_feature_certification"})
+}
+pub(crate) fn evaluate_check(f:&ExactFace,frame:&Frame,c:&Check)->Result<CheckResult,String>{
+    if f.key!=c.feature||!c.confirmed||c.id.trim().is_empty()||c.source.trim().is_empty()||
+        c.observations_source.trim().is_empty()||!c.tolerance_mm.is_finite()||c.tolerance_mm<0.{
+        return Err("unconfirmed or invalid geometric zone check".into())
+    }
+    validate_nominal_zone(f,frame,c.zone.nominal_definition())?;
         let (kind,value,bonus,size)=match &c.zone{
             Zone::FixedNormalForm{normal,points_mm}=>{
-                if !matches!(&f.surface,AnalyticSurface::Plane(_)){return Err("form slab requires nominal plane".into())}
                 ("fixed_normal_sample_form_slab",slab(points_mm,unit(*normal)?)?,0.,None)
             }
             Zone::ParallelSlab{datum_axis,points_mm}=>{
-                let AnalyticSurface::Plane(p)=&f.surface else{return Err("parallel slab requires nominal plane".into())};
-                let n=frame_axis(&frame,*datum_axis);
-                if dot(p.normal,n).abs()<1.-1e-10{return Err("nominal plane is not parallel to datum plane".into())}
+                let n=frame_axis(frame,*datum_axis);
                 ("fixed_parallel_observation_slab",slab(points_mm,n)?,0.,None)
             }
             Zone::PerpendicularSlab{datum_axis,zone_normal_axis,points_mm}=>{
-                let AnalyticSurface::Plane(p)=&f.surface else{return Err("perpendicular slab requires nominal plane".into())};
-                let a=frame_axis(&frame,*datum_axis);let n=frame_axis(&frame,*zone_normal_axis);
-                if dot(a,n).abs()>1e-10||dot(p.normal,n).abs()<1.-1e-10{return Err("zone normal must be perpendicular to datum normal and parallel to nominal normal".into())}
+                let _=datum_axis;let n=frame_axis(frame,*zone_normal_axis);
                 ("fixed_perpendicular_observation_slab",slab(points_mm,n)?,0.,None)
             }
             Zone::PlaneProfileFixed{points_mm}=>{
@@ -173,9 +212,7 @@ pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
                 ("symmetric_fixed_nominal_plane_profile_samples",2.*max_error,0.,None)
             }
             Zone::AxisParallelism{datum_axis,observed_axis_endpoints_mm:p}=>{
-                let AnalyticSurface::Cylinder(q)=&f.surface else{return Err("axis parallelism requires nominal cylinder".into())};
-                let n=frame_axis(&frame,*datum_axis);
-                if dot(q.axis_direction,n).abs()<1.-1e-10{return Err("nominal axis is not parallel to selected datum direction".into())}
+                let n=frame_axis(frame,*datum_axis);
                 let delta=sub(p[1],p[0]);let span=norm(delta);
                 if p.iter().any(|v|!finite(*v))||!span.is_finite()||span<=1e-12{return Err("invalid observed axis segment".into())}
                 // Free radial centering of a diameter zone: the projected
@@ -199,14 +236,12 @@ pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
         };
         let effective=c.tolerance_mm+bonus;
         if !effective.is_finite()||!value.is_finite(){return Err("geometric zone arithmetic overflow".into())}
-        results.push(CheckResult{id:c.id.clone(),feature:c.feature.clone(),zone:kind,deviation_mm:value,
+        Ok(CheckResult{id:c.id.clone(),feature:c.feature.clone(),zone:kind,deviation_mm:value,
             base_tolerance_mm:c.tolerance_mm,bonus_mm:bonus,effective_tolerance_mm:effective,
             observed_zone_pass:value<=effective&&size!=Some(false),size_in_limits:size,
             source:c.source.clone(),observations_source:c.observations_source.clone(),
-            bonus_evidence:match &c.zone{Zone::AxisPosition{bonus,..}=>bonus.clone(),_=>None}});
-    }
-    Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),datum:s.datum.clone(),frame,results,
-        status:"explicit_nominal_frame_and_observed_zones_not_full_standard_conformance_or_whole_feature_certification"})
+            bonus_evidence:match &c.zone{Zone::AxisPosition{bonus,..}=>bonus.clone(),_=>None}})
+
 }
 #[cfg(test)]
 mod tests{
