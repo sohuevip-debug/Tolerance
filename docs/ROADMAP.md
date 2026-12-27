@@ -741,3 +741,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Route observation intake (development only)
 - `--parametric-gdt-observation-intake request.json`: accept separately supplied route batches into the blank planned template, exact signed offsets and case IDs, validate zone/observation shape and material size evidence independently of local solver resolution. Track missing checks/locators and acquisition sources; prepare evaluation input without adding fabricated observations. No physical verification, qualification or compile/tests.
+
+### Stamped observation intake handoff (development only)
+- Add the 63rd workbench job, per-case coverage and provenance, blank intake request export from planning, and prepared route evaluation export after intake. All handoffs check report input digests; no automatic evaluation or release. No compile/tests.

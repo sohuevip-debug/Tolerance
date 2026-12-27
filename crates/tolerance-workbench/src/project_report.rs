@@ -62,6 +62,13 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
             let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["datum_system_id"]),first(t,&["observed_pass"]),first(t,&["observed_failure_or_estimate"]),first(t,&["unknown"]));
         }
         out.push_str("\nIndependent shared planar pattern poses, not a simultaneous fixture certification. Numerical floating failure estimates are not counted as confirmed failures in the conservative pass bounds.\n");
+    }else if r.job==Job::ParametricGdtObservationIntake{
+        metrics(out,v,&["reviewer","complete_records","incomplete_records","unrepresented_records","requires_engineering_confirmation"]);
+        out.push_str("\n| Route | Case | Coverage status | Acquisition source |\n|---|---|---|---|\n");
+        for c in v["coverage"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} |",first(c,&["route_id"]),first(c,&["case_id"]),first(c,&["status"]),first(c,&["acquisition_source"]));
+        }
+        out.push_str("\nObservation field coverage only; not a measured or computed qualification result.\n");
     }else if r.job==Job::ParametricGdtProcessPlan{
         metrics(out,v,&["planner","requires_external_observations","requires_engineering_confirmation"]);
         out.push_str("\n| Planned option | In-domain records | Outside domain | Recurring cost per started unit |\n|---|---|---|---|\n");

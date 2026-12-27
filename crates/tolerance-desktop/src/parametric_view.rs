@@ -104,6 +104,15 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                 });
             }
         }
+        Job::ParametricGdtObservationIntake=>{
+            ui.heading("Route observation intake");
+            ui.label(format!("Fields present {} · incomplete {} · outside-domain/unrepresented {}",text(&report["complete_records"]),text(&report["incomplete_records"]),text(&report["unrepresented_records"])));
+            ui.small("Field coverage and same-case identity only; not solver results or inspection certification.");
+            ui.label(format!("Route {} · case {} · {}",text(&item["route_id"]),text(&item["case_id"]),text(&item["status"])));
+            ui.label(format!("Acquisition source: {}",text(&item["acquisition_source"])));
+            ui.label(format!("Missing zone checks: {}",text(&item["missing_check_ids"])));
+            ui.label(format!("Missing locator IDs: {}",text(&item["missing_locator_ids"])));
+        }
         Job::ParametricGdtProcessPlan=>{
             ui.heading(format!("Observation plan · {}",text(&item["id"])));
             ui.small("Generated offsets only; no manufactured geometry or observed pass result. Acquire external locator and zone observations before evaluation.");

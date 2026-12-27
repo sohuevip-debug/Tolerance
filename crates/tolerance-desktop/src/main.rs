@@ -461,7 +461,7 @@ impl Workbench{
                 });
             }
         }
-        let list=if r.job==Job::ParametricGdtSpecOptions{content["options"].as_array()}else{["targets","comparisons","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits","groups"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()))};
+        let list=if r.job==Job::ParametricGdtSpecOptions{content["options"].as_array()}else if r.job==Job::ParametricGdtObservationIntake{content["coverage"].as_array()}else{["targets","comparisons","selections","suggestions","datum_target_hypotheses","feature_hypotheses","proposed_contacts","review_queue","rows","decisions","candidates","edges","pairs","outputs","fit_bindings","mates","measurements","alternatives","evaluations","routes","designs","audits","groups"].into_iter().find_map(|k|content.get(k).and_then(Value::as_array).filter(|a|!a.is_empty()))};
         let item=if let Some(list)=list.filter(|l|!l.is_empty()){
             self.report_item=self.report_item.min(list.len()-1);
             ui.horizontal(|ui|{ui.label(format!("Record / {}",list.len()));ui.add(egui::DragValue::new(&mut self.report_item).range(0..=list.len()-1));});
@@ -516,7 +516,21 @@ impl Workbench{
                     }
                 }
             });
-            ui.small("Manifest is an acquisition checklist, not directly an observation input. Fill case-specific locator/zone observations and reviewer/comparability fields in the evaluation request.");
+            if ui.button("Export blank observation intake request").clicked(){
+                let template=serde_json::json!({"template":content["evaluation_template"],"reviewer":"","comparability_evidence":"","batches":[]});
+                match self.project.report_current().and_then(|ok|if ok{save_json("gdt-observation-intake.json",&template)}else{Err("report inputs changed; rerun planning".into())}){
+                    Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                }
+            }
+            ui.small("Manifest is an acquisition checklist, not directly an observation input. Complete route batches and reviewer/comparability fields in the intake request.");
+        }
+        if r.job==Job::ParametricGdtObservationIntake{
+            if ui.button("Export prepared route evaluation request").clicked(){
+                match self.project.report_current().and_then(|ok|if ok{save_json("gdt-process-evaluation.json",&content["evaluation_request"])}else{Err("report inputs changed; rerun observation intake".into())}){
+                    Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                }
+            }
+            ui.small("Export is for subsequent analysis only; missing observations remain unknown.");
         }
         if matches!(r.job,Job::ParametricReview|Job::ParametricScenarioEdit){
             let model=if r.job==Job::ParametricReview{&content["propagation_scenario"]}else{&content["scenario"]};
