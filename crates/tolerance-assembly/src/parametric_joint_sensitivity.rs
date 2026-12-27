@@ -1,7 +1,7 @@
 //! Multi-target projection of the existing two-scale nonlinear sensitivity run.
 //! Signed local linear screening only; no covariance or worst-case certificate.
 use serde::{Deserialize,Serialize};
-use tolerance_drafton_bridge::exchange::Exchange;
+use tolerance_drafton_bridge::exchange::{Exchange,FaceKey};
 use crate::parametric_sensitivity as sensitivity;
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,7 +18,7 @@ pub struct Column{
 }
 #[derive(Debug,Serialize)]
 pub struct Cell{
-    pub variable_id:String,pub unit:String,pub stable_slope_mm_per_unit:Option<f64>,
+    pub variable_id:String,pub unit:String,pub bound_faces:Vec<FaceKey>,pub stable_slope_mm_per_unit:Option<f64>,
     pub raw_fine_slope_mm_per_unit:Option<f64>,pub fixed_pose_mm_per_unit:Option<f64>,
     pub reseating_mm_per_unit:Option<f64>,
     pub linearized_deviation_mm:Option<[f64;2]>,pub stable_excursion_mm:Option<f64>,
@@ -74,7 +74,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             // Scale columns by reviewed signed offset span, not unitless
             // raw derivatives of unlike units. Fixed columns contribute zero.
             row.push(if fixed{0.0}else{slope.unwrap_or(0.0)*(v.upper-v.lower)*0.5});
-            cells.push(Cell{variable_id:v.id.clone(),unit:v.unit.clone(),stable_slope_mm_per_unit:slope,
+            cells.push(Cell{variable_id:v.id.clone(),unit:v.unit.clone(),bound_faces:s.bindings.iter().filter(|b|b.variable_id==v.id).map(|b|b.face.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),stable_slope_mm_per_unit:slope,
                 raw_fine_slope_mm_per_unit:q.and_then(|q|q.fine_mm_per_unit),
                 fixed_pose_mm_per_unit:q.and_then(|q|q.fixed_pose_mm_per_unit),
                 reseating_mm_per_unit:q.and_then(|q|q.reseating_component_mm_per_unit),

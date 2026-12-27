@@ -15,7 +15,7 @@ pub struct Parameter{
 }
 #[derive(Debug,Serialize)]
 pub struct Row{
-    pub contact_id:String,pub component:String,pub equality:bool,pub signed_quantity_mm:f64,
+    pub contact_id:String,pub a:FaceKey,pub b:FaceKey,pub component:String,pub equality:bool,pub signed_quantity_mm:f64,
     pub state:&'static str,pub derivative:Option<Vec<f64>>,pub derivative_status:&'static str,
 }
 #[derive(Debug,Serialize)]
@@ -30,12 +30,12 @@ pub struct Diagnostic{
     pub equality_rows_complete:bool,pub active_rows_complete:bool,
     pub free_parameters_minus_equality_rank:Option<usize>,pub contacts:Vec<ContactRank>,
 }
-struct Quantity{contact_id:String,component:String,equality:bool,value:f64}
+struct Quantity{contact_id:String,a:FaceKey,b:FaceKey,component:String,equality:bool,value:f64}
 fn quantities(s:&Scenario,prepared:&[PreparedMate<'_>],x:&[f64])->Result<Vec<Quantity>,String>{
     let p=poses(s,x)?;let mut out=Vec::new();
     for c in prepared{
         let (_,r)=eval(c,&p,s,x,&|_,_,sample|Ok(sample))?;let m=c.mate;
-        let mut push=|component:&str,equality:bool,value:f64|out.push(Quantity{contact_id:m.id.clone(),component:component.into(),equality,value});
+        let mut push=|component:&str,equality:bool,value:f64|out.push(Quantity{contact_id:m.id.clone(),a:m.a.face.clone(),b:m.b.face.clone(),component:component.into(),equality,value});
         match &m.kind{
             ContactKind::Bilateral{allowed_gap_mm:[lo,hi]} if lo==hi=>push("gap_equality",true,r.signed_gap_mm-*lo),
             ContactKind::Bilateral{allowed_gap_mm:[lo,hi]}=>{
@@ -119,7 +119,7 @@ pub fn analyze(exchange:&Exchange,r:&Request)->Result<Diagnostic,String>{
         let state=if v.equality{if v.value.abs()>s.residual_mm{"violated_equality"}else{"equality"}}
             else if v.value< -s.residual_mm{"violated_inequality"}else if v.value<=r.active_margin_mm{"near_active_inequality"}else{"slack_inequality"};
         let reliable=nominal.locally_satisfied&&valid[i];
-        rows.push(Row{contact_id:v.contact_id,component:v.component,equality:v.equality,signed_quantity_mm:v.value,state,
+        rows.push(Row{contact_id:v.contact_id,a:v.a,b:v.b,component:v.component,equality:v.equality,signed_quantity_mm:v.value,state,
             derivative:reliable.then(||fine[i].clone()),derivative_status:if !nominal.locally_satisfied{"nominal_unresolved"}else if reliable{"two_scale_consistent"}else{"unstable_or_unavailable"}});
     }
     let active=|v:&Row|v.equality||v.state!="slack_inequality";

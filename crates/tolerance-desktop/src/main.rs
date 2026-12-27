@@ -526,6 +526,15 @@ impl Workbench{
                 });
             }
         }
+        if r.job==Job::ParametricAllocationReview{
+            if let Some(v)=content["revised_scenario"].get("scenario").filter(|v|v.is_object()){
+                if ui.button("Export independently revised model (requires reanalysis)").clicked(){
+                    match self.project.report_current().and_then(|ok|if ok{save_json("revised-propagation-scenario.json",v)}else{Err("report inputs changed; rerun review".into())}){
+                        Ok(Some(p))=>self.status=format!("Exported {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e
+                    }
+                }
+            }
+        }
         if !self.editor_title.is_empty(){
             ui.separator();ui.heading("Review template");ui.label("Enter explicit sources, limits and confirmations. Saving does not approve an analysis.");
             if let Ok(mut value)=serde_json::from_str::<Value>(&self.editor){

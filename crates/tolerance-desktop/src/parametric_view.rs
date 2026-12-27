@@ -60,6 +60,59 @@ fn transitions(ui:&mut egui::Ui,id:&str,v:&Value){
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut show_geometry=false;
     match job{
+        Job::ParametricPoseDiagnostic=>{
+            ui.heading("Local constraint rank");
+            ui.label(format!("Locally satisfied: {} · residual: {} mm",text(&report["nominal_locally_satisfied"]),text(&report["nominal_max_residual_mm"])));
+            ui.label(format!("Reliable equality rank: {} · with active inequalities: {}",text(&report["reliable_equality_rank"]),text(&report["reliable_equality_and_active_inequality_rank"])));
+            ui.label(format!("Complete equality / active rows: {} / {}",text(&report["equality_rows_complete"]),text(&report["active_rows_complete"])));
+            ui.label(format!("Selected row: {} · {} · {}",text(&item["contact_id"]),text(&item["component"]),text(&item["state"])));
+            ui.label(format!("Signed quantity {} mm · derivative {}",text(&item["signed_quantity_mm"]),text(&item["derivative_status"])));
+            for w in [&item["a"],&item["b"]]{if let Some(f)=key(w){
+                if ui.small_button(format!("{} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+            }}
+            ui.collapsing("Contact row removal rank diagnostics",|ui|{
+                for c in report["contacts"].as_array().into_iter().flatten(){
+                    ui.label(format!("{} · reliable rows {} · rank loss {}",text(&c["contact_id"]),text(&c["reliable_active_rows"]),text(&c["rank_loss_if_rows_removed"])));
+                }
+            });
+            ui.collapsing("Active chart parameters",|ui|{
+                for c in report["parameters"].as_array().into_iter().flatten(){
+                    ui.label(format!("{} · {} · {} · bounds {}",text(&c["label"]),text(&c["value"]),text(&c["differencing"]),text(&c["bounds"])));
+                }
+            });
+            ui.small("Local parameter rank only. Zero rank loss is not authorization to remove a contact; active inequalities and bounds restrict motion.");
+        }
+        Job::ParametricJointSensitivity=>{
+            ui.heading(format!("Joint sensitivity · {}",text(&item["measurement_id"])));
+            ui.label(format!("Nominal {} mm · limits {} · margin {}",text(&item["nominal_mm"]),text(&item["limits_mm"]),text(&item["nominal_signed_margin_mm"])));
+            ui.label(format!("Complete local linearization: {} · projection: {}",text(&item["complete_stable_linearization"]),text(&item["local_linearized_range_mm"])));
+            ui.label(format!("Complete matrix rank: {}",text(&report["local_scaled_matrix_rank"])));
+            for c in item["cells"].as_array().into_iter().flatten(){
+                ui.group(|ui|{
+                    ui.label(format!("{} · {}",text(&c["variable_id"]),text(&c["screening_status"])));
+                    ui.label(format!("Slope {} mm/{} · projected change {} mm",text(&c["stable_slope_mm_per_unit"]),text(&c["unit"]),text(&c["linearized_deviation_mm"])));
+                    if let Some(f)=c["fraction_of_largest_stable_excursion"].as_f64().filter(|v|v.is_finite()){
+                        ui.add(egui::ProgressBar::new(f.clamp(0.0,1.0) as f32).text(format!("{:.1}% of largest stable local excursion",f*100.0)));
+                    }
+                    ui.horizontal_wrapped(|ui|{for w in c["bound_faces"].as_array().into_iter().flatten(){if let Some(f)=key(w){
+                        if ui.small_button(format!("{} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+                    }}});
+                });
+            }
+            ui.small("Two-scale stable local screening only. Unknown or low-excursion variables remain in the reviewed model; projection is not a nonlinear bound.");
+        }
+        Job::ParametricAllocationReview=>{
+            ui.heading("Engineering allocation review");
+            ui.label(format!("Reviewer {} · {}",text(&report["reviewer"]),text(&report["status"])));
+            for g in report["gates"].as_array().into_iter().flatten(){
+                let pass=g["satisfied"].as_bool()==Some(true);
+                ui.colored_label(if pass{Color32::LIGHT_GREEN}else{Color32::YELLOW},format!("{} · {} (observed {}, required {})",text(&g["name"]),if pass{"met"}else{"not met"},text(&g["observed"]),text(&g["required"])));
+            }
+            ui.label(format!("Selected process decision: {} · evidence {}",text(&item["variable_id"]),text(&item["evidence"])));
+            ui.label(format!("Cost: {} → {}",text(&report["comparison"]["before_cost_per_unit"]),text(&report["comparison"]["after_cost_per_unit"])));
+            ui.label(format!("New process evidence required: {}",text(&report["requires_new_process_evidence"])));
+            ui.colored_label(Color32::YELLOW,"Any revised domain requires a new analysis; paired results refer to the old domain. No drawing tolerance or PMI writeback.");
+        }
         Job::ParametricChainGraph=>{
             ui.heading("Reviewed multi-loop graph");
             ui.label(format!("Contact cycle rank: {} · unbound reviewed faces: {}",text(&report["total_contact_cycle_rank"]),text(&report["unbound_reviewed_face_count"])));

@@ -47,7 +47,23 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if r.job==Job::ParametricChainGraph{
+    if r.job==Job::ParametricPoseDiagnostic{
+        metrics(out,v,&["nominal_locally_satisfied","nominal_max_residual_mm","reliable_equality_rank","reliable_equality_and_active_inequality_rank","equality_rows_complete","active_rows_complete"]);
+        out.push_str("\nLocal chart rank, not a removable-contact or physical DOF certificate.\n");
+    }else if r.job==Job::ParametricJointSensitivity{
+        metrics(out,v,&["complete_stable_matrix","local_scaled_matrix_rank"]);
+        out.push_str("\n| Target | Nominal mm | Limits mm | Complete stable projection | Local projected interval mm |\n|---|---|---|---|---|\n");
+        for t in v["targets"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["measurement_id"]),first(t,&["nominal_mm"]),first(t,&["limits_mm"]),first(t,&["complete_stable_linearization"]),first(t,&["local_linearized_range_mm"]));
+        }
+        out.push_str("\nLocal projection is not a nonlinear tolerance bound.\n");
+    }else if r.job==Job::ParametricAllocationReview{
+        metrics(out,v,&["reviewer","status","requires_new_process_evidence","requires_reanalysis_before_engineering_release","cad_or_pmi_modified"]);
+        for g in v["gates"].as_array().into_iter().flatten(){
+            let _=writeln!(out,"- {}: {} (observed {}, required {})",first(g,&["name"]),first(g,&["satisfied"]),first(g,&["observed"]),first(g,&["required"]));
+        }
+        out.push_str("\nNo changed domain inherits the prior sample-policy result.\n");
+    }else if r.job==Job::ParametricChainGraph{
         metrics(out,v,&["total_contact_cycle_rank","unbound_reviewed_face_count"]);
         out.push_str("\n### Reviewed contact loops\n");
         for l in v["loops"].as_array().into_iter().flatten(){

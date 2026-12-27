@@ -675,3 +675,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Reviewed optimization-to-engineering handoff (development only)
 - `--parametric-allocation-review request.json` re-evaluates the original paired comparison, validates exact level IDs, scales, costs and per-variable evidence, then applies explicit sample-policy/cost/paired-change/regression gates. Failed gate yields no revision. An independently specified manufacturing domain edit (not auto-scaled) may pass through the existing revision API with expected-old checks. Retain old-domain comparison provenance, require fresh process evidence and reanalysis; no CAD/PMI writeback or manufacturing release. No compile/tests.
+
+### Local constraint, sensitivity and allocation review workbench (development only)
+- Three new jobs (49 total). Show contact row rank diagnostics and exact native face selection; per-target sensitivity candidates, reviewed bound face links and unknown status; explicit allocation review gates and current-report export of independent revised propagation scenario only if generated. Extend engineering summary with diagnostic/qualification limits. No compile/tests.
