@@ -42,3 +42,16 @@ All comparisons concern finite reviewed records or numerical hypotheses.
 Manufacturing process scaling, model-domain revision and drawing specification
 are distinct operations. No engineering authorization or production yield is
 asserted.
+
+## Upstream reviewed AI-assisted semantics
+
+A current reviewed no-PMI workflow report can hand off its exact reviewed
+`propagation_scenario` to propagation or dimensional sensitivity. This requires
+a manufacturing model, explicit reviewer, semantic model and training-data
+identity; incomplete or pose-only results cannot supply the dimensional model.
+The handoff preserves engineering witnesses, bindings, limits and cases as
+provided, and does not automatically infer new tolerance values. The trained
+semantic model is an additional stamped source input. Its exact bytes are
+archived and independently checked with the source request, source report and
+output evidence. This is a content-identity record, not model validation,
+accuracy certification or engineering release.
