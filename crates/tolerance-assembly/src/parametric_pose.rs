@@ -1,9 +1,9 @@
-//! Local finite SE(3) solution for reviewed parametric contact correspondences.
+//! Local finite SE(3) solution for reviewed parametric contact correspondences, including bounded UV sliding.
 //! Reuses the existing rigid transform and bounded nonlinear least-squares
 //! engine. No global feasibility, whole-solid separation or friction claim.
 use serde::{Deserialize,Serialize};
 use std::collections::{BTreeMap,BTreeSet};
-use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric::{self,Sample}};
+use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric::{self,Sample,WorldPatch},trim_domain::CellClass};
 use tolerance_core::bounded_lm;
 use crate::{finite_position::{self as pose,Pose},parametric_constraints::{self,ContactKind,Witness},
     parametric_contact::{sub,add,norm,dot},rigid_contact::Part};
@@ -16,6 +16,16 @@ pub struct Mate{
     pub max_tangential_mm:f64,pub max_opposition_rad:f64,
     /// Maximum distance for the reviewed local point correspondence.
     pub max_pair_distance_mm:f64,
+    /// Optional bounded sliding chart on each reviewed face.
+    pub a_sliding:Option<SlidingWindow>,pub b_sliding:Option<SlidingWindow>,
+}
+#[derive(Clone,Debug,Deserialize,Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlidingWindow{
+    pub u:[f64;2],pub v:[f64;2],
+    /// Independent engineering/native trim evidence that the ENTIRE window
+    /// lies on the physical face, not just on the underlying support.
+    pub evidence:String,
 }
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +41,9 @@ pub struct MateResult{
     pub id:String,pub a:FaceKey,pub b:FaceKey,
     pub a_occt_tshape_id:u64,pub b_occt_tshape_id:u64,
     pub a_uv:[f64;2],pub b_uv:[f64;2],
+    pub a_initial_uv:[f64;2],pub b_initial_uv:[f64;2],
+    pub a_sliding:Option<SlidingWindow>,pub b_sliding:Option<SlidingWindow>,
+    pub a_window_limit_reached:bool,pub b_window_limit_reached:bool,
     pub a_point_mm:V,pub b_point_mm:V,pub a_normal:V,pub b_normal:V,
     pub signed_gap_mm:f64,pub tangential_offset_mm:f64,pub opposition_error_rad:f64,pub pair_distance_mm:f64,
     pub geometry_error_sum_mm:f64,pub constraints_within_numeric_residual:bool,
@@ -41,7 +54,9 @@ pub struct Report{
     pub parts:Vec<PartPose>,pub mates:Vec<MateResult>,pub solver:bounded_lm::Report,
     pub locally_satisfied:bool,pub status:&'static str,
 }
-struct PreparedMate<'a>{mate:&'a Mate,ia:usize,ib:usize,a:Sample,b:Sample,error:f64}
+struct SlidingParam{start:usize,lo:[f64;2],hi:[f64;2],scale:[f64;2]}
+struct PreparedMate<'a>{mate:&'a Mate,ia:usize,ib:usize,a:Sample,b:Sample,pa:&'a WorldPatch,pb:&'a WorldPatch,
+    a_slide:Option<SlidingParam>,b_slide:Option<SlidingParam>,error:f64}
 fn finite(v:f64)->bool{v.is_finite()&&v.abs()<=1e12}
 fn valid_gap(kind:&ContactKind)->bool{
     match kind{
@@ -61,10 +76,46 @@ fn poses(s:&Scenario,x:&[f64])->Result<Vec<Pose>,String>{
     for v in &p{pose::validate(v)?}
     Ok(p)
 }
-fn eval(c:&PreparedMate<'_>,p:&[Pose],s:&Scenario)->Result<(Vec<f64>,MateResult),String>{
-    let a=pose::transform(c.a.point_mm,&p[c.ia]);let b=pose::transform(c.b.point_mm,&p[c.ib]);
-    let na=pose::rotate(c.a.normal,p[c.ia].rotation_vector_rad);
-    let nb=pose::rotate(c.b.normal,p[c.ib].rotation_vector_rad);
+fn prepare_sliding(p:&WorldPatch,w:&Witness,window:Option<&SlidingWindow>,initial:&mut Vec<f64>,lower:&mut Vec<f64>,upper:&mut Vec<f64>)->Result<Option<SlidingParam>,String>{
+    let Some(win)=window else{return Ok(None)};
+    let lo=[win.u[0],win.v[0]];let hi=[win.u[1],win.v[1]];
+    if win.evidence.trim().is_empty()||!(0..2).all(|j|finite(lo[j])&&finite(hi[j])&&lo[j]<=hi[j]&&lo[j]<=w.uv[j]&&w.uv[j]<=hi[j])||
+        lo==hi||lo[0]<p.patch.u[0]||hi[0]>p.patch.u[1]||lo[1]<p.patch.v[0]||hi[1]>p.patch.v[1]{
+        return Err("invalid sliding UV window or initial parameter".into())
+    }
+    // Only reviewer-certified interior windows. If partition evidence is
+    // available it must additionally classify the full window as interior.
+    if p.patch.trim_domain.as_ref().is_some_and(|d|d.classify_cell(win.u,win.v)!=CellClass::Inside){
+        return Err("sliding window crosses or approaches trim boundary".into())
+    }
+    let b=p.bounds();
+    if b.point.iter().any(|v|!v.is_finite()||*v<0.0){return Err("invalid sliding derivative bound".into())}
+    let scale:[f64;2]=std::array::from_fn(|j|((hi[j]-lo[j])*b.point[j]).clamp(1e-6,1e6));
+    if !scale.iter().all(|v|v.is_finite()){return Err("invalid sliding parameter scale".into())}
+    let start=initial.len();
+    if start+2>96{return Err("finite pose and sliding variable budget exceeded".into())}
+    for j in 0..2{
+        let width=hi[j]-lo[j];let active=width>0.0;
+        let q=if active{((w.uv[j]-lo[j])/width).clamp(0.0,1.0)*scale[j]}else{0.0};
+        initial.push(q);lower.push(0.0);upper.push(if active{scale[j]}else{0.0});
+    }
+    Ok(Some(SlidingParam{start,lo,hi,scale}))
+}
+fn current(patch:&WorldPatch,fixed:Sample,w:&Witness,sliding:Option<&SlidingParam>,x:&[f64])->Result<(Sample,[f64;2],bool),String>{
+    let Some(slide)=sliding else{return Ok((fixed,w.uv,false))};
+    let q=[x[slide.start]/slide.scale[0],x[slide.start+1]/slide.scale[1]];
+    if q.iter().any(|v|!v.is_finite()||*v<0.0||*v>1.0){return Err("sliding iterate outside parameter box".into())}
+    let uv=std::array::from_fn(|j|if q[j]==1.0{slide.hi[j]}else{slide.lo[j]+(slide.hi[j]-slide.lo[j])*q[j]});
+    let at_limit=(0..2).any(|j|slide.lo[j]<slide.hi[j]&&(q[j]<=1e-8||q[j]>=1.0-1e-8));
+    let sample=patch.sample(uv[0],uv[1]).map_err(|e|format!("invalid sliding evaluation: {e:?}"))?;
+    Ok((sample,uv,at_limit))
+}
+fn eval(c:&PreparedMate<'_>,p:&[Pose],s:&Scenario,x:&[f64])->Result<(Vec<f64>,MateResult),String>{
+    let (sa,ua,la)=current(c.pa,c.a,&c.mate.a,c.a_slide.as_ref(),x)?;
+    let (sb,ub,lb)=current(c.pb,c.b,&c.mate.b,c.b_slide.as_ref(),x)?;
+    let a=pose::transform(sa.point_mm,&p[c.ia]);let b=pose::transform(sb.point_mm,&p[c.ib]);
+    let na=pose::rotate(sa.normal,p[c.ia].rotation_vector_rad);
+    let nb=pose::rotate(sb.normal,p[c.ib].rotation_vector_rad);
     let d=sub(b,a);let gap=dot(na,d);let tangent=norm(sub(d,na.map(|x|gap*x)));
     let chord=norm(add(na,nb));let angle=2.0*(chord*0.5).clamp(0.0,1.0).asin();
     let dist=norm(d);
@@ -75,7 +126,9 @@ fn eval(c:&PreparedMate<'_>,p:&[Pose],s:&Scenario)->Result<(Vec<f64>,MateResult)
         (dist-m.max_pair_distance_mm).max(0.0)];
     let ok=residuals.iter().all(|x|x.is_finite()&&*x<=s.residual_mm);
     Ok((residuals,MateResult{id:m.id.clone(),a:m.a.face.clone(),b:m.b.face.clone(),
-        a_occt_tshape_id:m.a.occt_tshape_id,b_occt_tshape_id:m.b.occt_tshape_id,a_uv:m.a.uv,b_uv:m.b.uv,
+        a_occt_tshape_id:m.a.occt_tshape_id,b_occt_tshape_id:m.b.occt_tshape_id,a_uv:ua,b_uv:ub,
+        a_initial_uv:m.a.uv,b_initial_uv:m.b.uv,a_sliding:m.a_sliding.clone(),b_sliding:m.b_sliding.clone(),
+        a_window_limit_reached:la,b_window_limit_reached:lb,
         a_point_mm:a,b_point_mm:b,a_normal:na,b_normal:nb,signed_gap_mm:gap,tangential_offset_mm:tangent,opposition_error_rad:angle,
         pair_distance_mm:dist,geometry_error_sum_mm:c.error,constraints_within_numeric_residual:ok}))
 }
@@ -118,7 +171,9 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         let (pa,a)=parametric_constraints::sample(&patches,&m.a)?;
         let (pb,b)=parametric_constraints::sample(&patches,&m.b)?;
         graph[ia].push(ib);graph[ib].push(ia);
-        prepared.push(PreparedMate{mate:m,ia,ib,a,b,error:pa.geometric_error_mm+pb.geometric_error_mm});
+        let a_slide=prepare_sliding(pa,&m.a,m.a_sliding.as_ref(),&mut initial,&mut lower,&mut upper)?;
+        let b_slide=prepare_sliding(pb,&m.b,m.b_sliding.as_ref(),&mut initial,&mut lower,&mut upper)?;
+        prepared.push(PreparedMate{mate:m,ia,ib,a,b,pa,pb,a_slide,b_slide,error:pa.geometric_error_mm+pb.geometric_error_mm});
     }
     // Every modeled body component must have an explicit fixed reference.
     let mut reached=fixed.clone();let mut stack:Vec<_>=fixed.iter().copied().collect();
@@ -126,13 +181,13 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     if reached.len()!=s.parts.len(){return Err("unanchored parametric contact component".into())}
     let sol=bounded_lm::solve(&initial,&lower,&upper,s.residual_mm,s.max_iterations,|x|{
         let p=poses(s,x)?;let mut r=Vec::new();
-        for c in &prepared{r.extend(eval(c,&p,s)?.0)}
+        for c in &prepared{r.extend(eval(c,&p,s,x)?.0)}
         Ok(r)
     })?;
     let p=poses(s,&sol.parameters)?;let mut mates=Vec::new();
-    for c in &prepared{mates.push(eval(c,&p,s)?.1)}
+    for c in &prepared{mates.push(eval(c,&p,s,&sol.parameters)?.1)}
     let locally_satisfied=sol.converged&&mates.iter().all(|m|m.constraints_within_numeric_residual);
     Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),source:s.source.clone(),
         parts:s.parts.iter().zip(p).map(|(v,pose)|PartPose{occurrence_key:v.occurrence_key.clone(),pose}).collect(),mates,solver:sol,
-        locally_satisfied,status:if locally_satisfied{"local_finite_fixed_correspondences_satisfied_not_solid_contact"}else{"local_search_unverified_not_infeasibility_certificate"}})
+        locally_satisfied,status:if locally_satisfied{"local_finite_point_correspondences_satisfied_not_solid_contact"}else{"local_search_unverified_not_infeasibility_certificate"}})
 }

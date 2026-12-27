@@ -585,3 +585,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Finite parametric pose (development only)
 - `--brep exchange.json --parametric-pose scenario.json`: bounded SE(3) rigid pose for reviewed fixed UV correspondences, shared part transforms, opposite normal, tangential offset, distance and bilateral/unilateral gap residuals. Existing bounded LM and finite-position transform; every modeled connected component requires a fixed reference. Conditional local numerical satisfaction only, not global solve, solid intersection or contact sliding. Geometry reconstruction error reported separately. No compile/tests.
+
+### Bounded sliding UV contact (development only)
+- Optional `a_sliding`/`b_sliding` per finite parametric mate: reviewed interior U/V window with explicit native trim evidence. Existing bounded LM jointly updates body poses and per-contact UV coordinates, recomputes exact positions and normals every residual evaluation. Scaling from patch derivative bounds, total parameter budget, full-window trim classifier when available, final UV and limit-hit diagnostics. No automatic cross-face transition, global nearest-point projection, contact dynamics or full solid interference. No compile/tests.
