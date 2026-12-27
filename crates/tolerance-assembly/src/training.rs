@@ -1,7 +1,7 @@
 //! Deterministic supervised baseline for candidate ranking. No pretrained model.
 //! Explicit assembly-family holdout prevents obvious revision leakage; the
 //! caller must curate family identifiers and engineering labels.
-use crate::semantic::{FeatureBatch,LinearRanker,FEATURE_NAMES,FEATURE_SCHEMA};
+use crate::semantic::{self,FeatureBatch,LinearRanker,FEATURE_SCHEMA};
 use serde::{Deserialize,Serialize};
 use std::collections::BTreeSet;
 
@@ -45,26 +45,14 @@ fn load_rows<'a>(groups:&'a [LabeledAssembly],scale:f64,docs:&mut BTreeSet<&'a s
     for g in groups{
         let b=&g.batch;
         if g.family_id.trim().is_empty()||g.label_source.trim().is_empty()||b.document_key.trim().is_empty()||
-            !docs.insert(b.document_key.as_str())||b.feature_schema!=FEATURE_SCHEMA||
-            b.feature_names.iter().map(String::as_str).ne(FEATURE_NAMES)||
+            !docs.insert(b.document_key.as_str())||
             b.reference_length_mm!=scale||b.rows.is_empty()||b.rows.len()!=g.labels.len(){
             return Err("invalid labeled assembly metadata, schema, duplicate document or label count".into())
         }
+        semantic::validate_batch(b)?;
         families.insert(g.family_id.as_str());
-        let mut pairs=BTreeSet::new();
         for (r,&label) in b.rows.iter().zip(&g.labels){
             let v=r.values;
-            let kind_valid=match r.relation_kind.as_str(){
-                "finite_planar_contact"=>v[0]==1.&&v[1]==0.&&v[2]>0.&&v[3]==0.&&v[5]==0.,
-                "finite_cylindrical_fit_hole_then_shaft"=>v[0]==0.&&v[1]==1.&&v[2]==0.&&v[3]>0.,
-                _=>false,
-            };
-            let pair=if r.a<r.b{(&r.a,&r.b)}else{(&r.b,&r.a)};
-            if !kind_valid||r.a.occurrence_key.trim().is_empty()||r.b.occurrence_key.trim().is_empty()||
-                r.a.occurrence_key==r.b.occurrence_key||!pairs.insert(pair)||
-                v[4]<0.||v[6]<0.||v[7]!=1.||!v.iter().all(|x|x.is_finite()&&x.abs()<=1e12){
-                return Err("invalid or duplicate labeled relation feature".into())
-            }
             if rows.len()>=100_000{return Err("training row budget exceeded".into())}
             rows.push((v,label));
         }
@@ -121,7 +109,7 @@ pub fn train(data:&Dataset)->Result<TrainingReport,String>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::semantic::{FeatureRow,rank};
+    use crate::semantic::{FeatureRow,rank,FEATURE_NAMES};
     use tolerance_drafton_bridge::exchange::FaceKey;
     fn group(doc:&str,family:&str)->LabeledAssembly{
         let row=|id,values,kind:&str|FeatureRow{a:FaceKey{occurrence_key:"A".into(),geometry_id:1,topology_id:id},

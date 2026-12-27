@@ -4,7 +4,7 @@
 //! No output can create a confirmed mate or assign a tolerance.
 use crate::{contact::{self,ContactPolicy,TrimInput},fit::{self,FitPolicy,CylinderTrimInput}};
 use serde::{Deserialize,Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
 use tolerance_drafton_bridge::exchange::{FaceKey,ValidatedScene};
 pub const FEATURE_SCHEMA:&str="tolerance.relation_features.v1";
 pub const FEATURE_NAMES:[&str;8]=["planar","cylindrical","relative_overlap_area","relative_axial_overlap","relative_absolute_offset","relative_signed_radial_clearance","relative_combined_geometric_error","distinct_occurrences"];
@@ -42,6 +42,37 @@ pub struct RankReport{
     pub document_key:String,pub model_id:String,pub training_data_id:String,
     pub score_semantics:&'static str,pub candidates:Vec<RankedRelation>,
 }
+/// Shared schema gate for exported features, imported training rows and
+/// inference. A valid shape does not authenticate a caller-provided label.
+pub(crate) fn validate_row(row:&FeatureRow)->Result<(),String>{
+    let v=row.values;
+    let kind_valid=match row.relation_kind.as_str(){
+        "finite_planar_contact"=>v[0]==1.&&v[1]==0.&&v[2]>0.&&v[3]==0.&&v[5]==0.,
+        "finite_cylindrical_fit_hole_then_shaft"=>v[0]==0.&&v[1]==1.&&v[2]==0.&&v[3]>0.,
+        _=>false,
+    };
+    if !kind_valid||row.a.occurrence_key.trim().is_empty()||row.b.occurrence_key.trim().is_empty()||
+        row.a.occurrence_key==row.b.occurrence_key||v[4]<0.||v[6]<0.||v[7]!=1.||
+        !v.iter().all(|x|x.is_finite()&&x.abs()<=1e12){
+        return Err("invalid analytic relation feature".into())
+    }
+    Ok(())
+}
+pub(crate) fn validate_batch(batch:&FeatureBatch)->Result<(),String>{
+    if batch.document_key.trim().is_empty()||batch.feature_schema!=FEATURE_SCHEMA||
+        batch.feature_names.iter().map(String::as_str).ne(FEATURE_NAMES)||
+        !batch.reference_length_mm.is_finite()||batch.reference_length_mm<=0.||
+        !(batch.reference_length_mm*batch.reference_length_mm).is_finite()||batch.rows.len()>200_000{
+        return Err("invalid analytic feature batch metadata or budget".into())
+    }
+    let mut pairs=BTreeSet::new();
+    for row in &batch.rows{
+        validate_row(row)?;
+        let pair=((&row.a).min(&row.b),(&row.a).max(&row.b));
+        if !pairs.insert(pair){return Err("duplicate analytic relation feature pair".into())}
+    }
+    Ok(())
+}
 pub fn features(scene:&ValidatedScene,planes:&TrimInput,cylinders:&CylinderTrimInput,reference_length_mm:f64)->Result<FeatureBatch,String>{
     let p=contact::discover(scene,planes,ContactPolicy::default())?;
     features_with_contacts(scene,cylinders,reference_length_mm,&p)
@@ -71,10 +102,13 @@ pub(crate) fn features_with_relations(scene:&ValidatedScene,reference_length_mm:
     }
     if rows.iter().any(|r|r.values.iter().any(|v|!v.is_finite())){return Err("feature arithmetic overflow".into())}
     rows.sort_by(|a,b|a.relation_kind.cmp(&b.relation_kind).then(a.a.cmp(&b.a)).then(a.b.cmp(&b.b)));
-    Ok(FeatureBatch{document_key:scene.document_key.clone(),feature_schema:FEATURE_SCHEMA.into(),feature_names:FEATURE_NAMES.map(str::to_owned),reference_length_mm,rows})
+    let batch=FeatureBatch{document_key:scene.document_key.clone(),feature_schema:FEATURE_SCHEMA.into(),feature_names:FEATURE_NAMES.map(str::to_owned),reference_length_mm,rows};
+    validate_batch(&batch)?;
+    Ok(batch)
 }
 pub fn rank(batch:FeatureBatch,model:&LinearRanker)->Result<RankReport,String>{
-    if batch.feature_schema!=FEATURE_SCHEMA||batch.feature_names.iter().map(String::as_str).ne(FEATURE_NAMES)||model.feature_schema!=FEATURE_SCHEMA||model.reference_length_mm!=batch.reference_length_mm||
+    validate_batch(&batch)?;
+    if model.feature_schema!=FEATURE_SCHEMA||model.reference_length_mm!=batch.reference_length_mm||
         model.model_id.trim().is_empty()||model.training_data_id.trim().is_empty()||
         !model.weights.iter().all(|v|v.is_finite())||!model.intercept.is_finite()||!model.abstain_below_score.is_finite(){
         return Err("incompatible or invalid semantic model".into())
@@ -85,7 +119,7 @@ pub fn rank(batch:FeatureBatch,model:&LinearRanker)->Result<RankReport,String>{
         if !score.is_finite(){return Err("nonfinite semantic score".into())}
         candidates.push(RankedRelation{candidate:row,raw_score:score,abstained:score<model.abstain_below_score,requires_engineering_confirmation:true})
     }
-    candidates.sort_by(|a,b|b.raw_score.total_cmp(&a.raw_score));
+    candidates.sort_by(|a,b|b.raw_score.total_cmp(&a.raw_score).then(a.candidate.relation_kind.cmp(&b.candidate.relation_kind)).then(a.candidate.a.cmp(&b.candidate.a)).then(a.candidate.b.cmp(&b.candidate.b)));
     Ok(RankReport{document_key:batch.document_key,model_id:model.model_id.clone(),training_data_id:model.training_data_id.clone(),
         score_semantics:"uncalibrated_linear_relevance_not_probability_or_design_intent",candidates})
 }
