@@ -747,3 +747,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Common-vector bounded acceptance filter (development only)
 - Extend the existing outward interval search (not a second solver) to accept explicitly selected probe limits, material-aware axis zones, slabs, axis groups and ideal gauges on the same numerical vector. Preserve physical datum boundary filters; separately record acceptance-excluded and unresolved retained boxes. Empty selection keeps the previous envelope mode. No nonlinear solid/fixture proof, compile or tests.
+
+### Fixed-manufacturing-state common floating qualification (development only)
+- `--floating-case-qualification trim.json cylinders.json request.json`: reuse the compiled bounded first-order model, freeze the manufacturing columns in reviewed variable order, and search a shared adjustable configuration for selected dimensions, material-aware axis zones, gauges, slabs, patterns, cylindrical fields or explicitly node-only profile limits. Report witness / proven model-infeasible / unresolved / outside-domain separately, optional base feasibility diagnosis and normalized/decoded motion vectors. No manufactured solid, nonlinear seating or statistical yield claim. No compile/tests.
