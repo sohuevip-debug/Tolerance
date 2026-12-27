@@ -12,7 +12,11 @@ fn search(ui:&mut egui::Ui,v:&Value){
 }
 fn case(ui:&mut egui::Ui,t:&Value){
     ui.label(format!("{} · {}",text(&t["id"]),text(&t["status"])));
-    ui.label(format!("Signed manufacturing offsets: {}",text(&t["values"])));
+    if t["manufacturing_slice"].is_null(){
+        ui.label(format!("Signed manufacturing offsets: {}",text(&t["values"])));
+    }else{
+        ui.label(format!("Fixed anchor offsets: {} · free {} in {}",text(&t["values"]),text(&t["manufacturing_slice"]["variable_id"]),text(&t["manufacturing_slice"]["interval"])));
+    }
     if t["status"].as_str()==Some("outside_reviewed_model_domain"){ui.label(format!("Outside variables: {}",text(&t["outside_variable_ids"]))) ;return}
     ui.collapsing(format!("Selected search · {}",text(&t["selected_search_scope"])),|ui|search(ui,&t["selected_search"]));
     if !t["necessary_profile_search"].is_null(){
@@ -37,7 +41,7 @@ fn case(ui:&mut egui::Ui,t:&Value){
 }
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut highlight=false;
-    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
+    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
     ui.small("Fixed manufacturing offsets and shared adjustable columns in a reviewed first-order numerical model; no physical seating or manufacturing-yield certificate.");
     ui.label(format!("Witnessed {} · infeasible in model {} · unresolved {} · outside domain {}",text(&q["witnessed"]),text(&q["infeasible_in_model"]),text(&q["unresolved"]),text(&q["outside_domain"])));
@@ -127,6 +131,44 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
                 let label=["A only","B only","A+B"].get(i).copied().unwrap_or("Case");
                 ui.collapsing(format!("{} · {}",label,text(&t["status"])),|ui|case(ui,t));
             }
+        }
+    }else if job==Job::FloatingCaseCoalitions{
+        ui.heading("Reviewed manufacturing coalition");
+        ui.label(format!("Anchor {} · {} · all-active {}",text(&report["anchor_case_id"]),text(&report["anchor_status"]),text(&report["full_status"])));
+        ui.label(format!("Minimal loss masks {} · recovery masks {}",text(&report["minimal_infeasible_masks"]),text(&report["minimal_recovery_masks"])));
+        ui.label(format!("Full alternating existence contrast {}",text(&report["full_mixed_existence_contrast_bounds"])));
+        ui.small("Only the enumerated signed subset lattice. All proper subsets must establish opposite status; no continuous derivative or monotonicity claim.");
+        for (i,s) in report["steps"].as_array().into_iter().flatten().enumerate(){
+            ui.label(format!("Bit {}: {} · actual delta {} {} · {}",i,text(&s["variable_id"]),text(&s["actual_delta"]),text(&s["unit"]),text(&s["evidence"])));
+        }
+        ui.label(format!("Mask {} · active {} · {}",text(&item["mask"]),text(&item["active_variable_ids"]),text(&item["status"])));
+        ui.label(format!("Minimal loss {} · minimal recovery {} · unknown proper subsets {} · outside proper subsets {}",
+            text(&item["minimal_infeasible_on_reviewed_subset_lattice"]),text(&item["minimal_recovery_on_reviewed_subset_lattice"]),text(&item["unresolved_proper_subsets"]),text(&item["outside_proper_subsets"])));
+        if let Some(t)=q["cases"].as_array().and_then(|a|a.iter().find(|t|t["id"]==item["case_id"])){case(ui,t);}
+    }else if job==Job::FloatingTargetConflicts{
+        let d=&report["target_conflicts"];
+        ui.heading("Counterfactual target conflict");
+        ui.label(format!("Baseline {} · {}",text(&d["baseline_status"]),text(&d["status"])));
+        ui.label(format!("Retained {} · essential {} · not proven essential {} · removed {} · budget exhausted {}",
+            text(&d["retained_infeasible_target_indices"]),text(&d["witnessed_essential_target_indices"]),text(&d["not_proven_essential_target_indices"]),text(&d["removed_target_indices"]),text(&d["query_budget_exhausted"])));
+        for (i,t) in q["selected_targets"].as_array().into_iter().flatten().enumerate(){
+            ui.label(format!("Target #{} · {} · {}",i,text(&t["kind"]),text(&t["id"])));
+        }
+        ui.small("Order-dependent counterfactual conflict; not minimum cardinality, actual datum release or permission to remove tolerances.");
+        if !item["result"].is_null(){
+            ui.label(format!("Omit target #{} · candidate scope {} · {} · removal accepted {}",text(&item["removed_target_index"]),text(&item["retained_candidate_indices"]),text(&item["status"]),text(&item["accepted_removal"])));
+            case(ui,&item["result"]);
+        }
+    }else if job==Job::FloatingManufacturingProjection{
+        let d=&report["manufacturing_projection"];
+        ui.heading(format!("Conditional projection · {} ({})",text(&d["variable_id"]),text(&d["unit"])));
+        ui.label(format!("Anchor {} · {} · {}",text(&d["anchor_case_id"]),text(&d["anchor_status"]),text(&d["status"])));
+        ui.label(format!("Reviewed domain {} · possible outer intervals {}",text(&d["original_domain"]),text(&d["possible_outer_intervals"])));
+        ui.label(format!("Proven-empty intervals {} · witnessed points {}",text(&d["proven_empty_intervals"]),text(&d["witnessed_values"])));
+        ui.small("All other manufacturing offsets fixed. Non-excluded intervals are necessary outer bounds, never guaranteed allowable ranges.");
+        if !item["result"].is_null(){
+            ui.label(format!("Slice {} · {} · witnessed point {}",text(&item["interval"]),text(&item["status"]),text(&item["witnessed_variable_value"])));
+            case(ui,&item["result"]);
         }
     }else if job==Job::FloatingDatumDiagnostics{
         let d=&report["datum_diagnostics"];

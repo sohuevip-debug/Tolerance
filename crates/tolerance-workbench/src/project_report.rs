@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingDatumDiagnostics){
-        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingDatumDiagnostics){
+        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -93,6 +93,33 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 let _=writeln!(out,"| {} | {}: {} {} | {}: {} {} | {} | {} | {} |",first(t,&["id"]),first(&t["a"],&["variable_id"]),first(&t["a"],&["actual_delta"]),first(&t["a"],&["unit"]),first(&t["b"],&["variable_id"]),first(&t["b"],&["actual_delta"]),first(&t["b"],&["unit"]),first(t,&["statuses"]),first(t,&["interaction_bounds"]),first(t,&["interpretation"]));
             }
             out.push_str("\nFour-state discrete contrast; not derivative, covariance or manufacturing yield.\n");
+        }else if r.job==Job::FloatingCaseCoalitions{
+            metrics(out,v,&["anchor_status","full_status","full_mixed_existence_contrast_bounds","minimal_infeasible_masks","minimal_recovery_masks","requires_engineering_confirmation"]);
+            out.push_str("\n| Mask | Active variables | Numerical status | Minimal loss | Minimal recovery |\n|---|---|---|---|---|\n");
+            for t in v["states"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["mask"]),first(t,&["active_variable_ids"]),first(t,&["status"]),first(t,&["minimal_infeasible_on_reviewed_subset_lattice"]),first(t,&["minimal_recovery_on_reviewed_subset_lattice"]));
+            }
+            out.push_str("\nFinite signed perturbation combinations only; no continuous sensitivity or yield.\n");
+        }else if r.job==Job::FloatingTargetConflicts{
+            let d=&v["target_conflicts"];
+            metrics(out,d,&["case_id","baseline_status","status","retained_infeasible_target_indices","witnessed_essential_target_indices","not_proven_essential_target_indices","removed_target_indices","query_budget_exhausted","requires_engineering_confirmation"]);
+            out.push_str("\n| Target index | Kind | Reviewed ID |\n|---|---|---|\n");
+            for (i,t) in q["selected_targets"].as_array().into_iter().flatten().enumerate(){
+                let _=writeln!(out,"| {} | {} | {} |",i,first(t,&["kind"]),first(t,&["id"]));
+            }
+            out.push_str("\n| Omitted target | Candidate target indices | Numerical status | Accepted removal |\n|---|---|---|---|\n");
+            for t in d["attempts"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["removed_target_index"]),first(t,&["retained_candidate_indices"]),first(t,&["status"]),first(t,&["accepted_removal"]));
+            }
+            out.push_str("\nCounterfactual diagnosis only; no engineering release or tolerance removal.\n");
+        }else if r.job==Job::FloatingManufacturingProjection{
+            let d=&v["manufacturing_projection"];
+            metrics(out,d,&["anchor_case_id","anchor_status","variable_id","unit","original_domain","status","possible_outer_intervals","proven_empty_intervals","witnessed_values","requires_engineering_confirmation"]);
+            out.push_str("\n| Closed interval | Numerical status | Witnessed value |\n|---|---|---|\n");
+            for t in d["slices"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} |",first(t,&["interval"]),first(t,&["status"]),first(t,&["witnessed_variable_value"]));
+            }
+            out.push_str("\nNecessary outer projection conditional on other fixed offsets. Not a guaranteed allowable tolerance interval.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);

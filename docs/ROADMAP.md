@@ -792,3 +792,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Conditional manufacturing-domain projection (development only)
 - `--floating-manufacturing-projection trim.json cylinders.json request.json`: one reviewed fixed anchor, one selected manufacturing column, original unit and explicit strict partition of its entire domain (2–25 edges). Release only that manufacturing column within each closed bin while holding other offsets fixed; reuse selected acceptance, sufficient/necessary profile semantics and aggregate work guard. Return proven-empty bins, merged non-excluded necessary outer set and exact numerical witness points; never claim all values in a non-excluded interval are allowable. No auto allocation, distribution or tests.
+
+### Coalition, conflict and projection workbench (development only)
+- Three new jobs (71 total). Show subset mask/step provenance, conflict target indices/attempts and conditional projection bins/witness points with existing nominal-face identity and case evidence. Export corresponding engineering summary tables; no physical release, pose preview, optimization approval or tests.
