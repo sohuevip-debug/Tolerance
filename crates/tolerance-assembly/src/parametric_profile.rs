@@ -38,6 +38,7 @@ pub struct FaceReport {
     pub occt_tshape_id:u64,
     pub trim_evidence:String,
     pub form_evidence:String,
+    pub regularity_evidence:Option<String>,
     pub sampled_linear_mm:[f64;2],
     pub continuous_remainder_mm:f64,
     pub finite_rotation_remainder_mm:f64,
@@ -114,11 +115,12 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         }
         faces.push(FaceReport{id:c.id.clone(),face:c.face.clone(),occt_tshape_id:p.occt_tshape_id,
             trim_evidence:p.patch.trim_evidence.clone(),form_evidence:c.form_evidence.clone(),
+            regularity_evidence:match &p.patch.surface {parametric::Surface::Nurbs{data}=>Some(data.regularity_evidence.clone()),_=>None},
             sampled_linear_mm:[lo,hi],continuous_remainder_mm:continuous,finite_rotation_remainder_mm:finite,
             geometric_error_mm:error,envelope_mm:envelope,allowed_mm:c.allowed_mm,
             enclosed:envelope[0]>=c.allowed_mm[0]&&envelope[1]<=c.allowed_mm[1]});
     }
     Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),
-        basis:"Conditional nominal-normal displacement; exact rectangular trim assertion; box motion; uniform reviewed form bound; geometric error treated as additive normal offset; no datum fit, normal uncertainty, nearest-surface distance or certified floating-point rounding",
+        basis:"Conditional nominal-normal displacement; exact rectangular trim assertion; NURBS regularity and normal derivative certificate conditional; box motion; uniform reviewed form bound; geometric error treated as additive normal offset; no datum fit, normal uncertainty, nearest-surface distance or certified floating-point rounding",
         all_enclosed:faces.iter().all(|f|f.enclosed),faces})
 }

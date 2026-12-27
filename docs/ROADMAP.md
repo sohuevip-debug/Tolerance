@@ -556,3 +556,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 ### Complex parametric profile (development only)
 - Consumer: exact rectangular cone/sphere/ring-torus UV patches, original identity and rigid instance placement; continuous normal-displacement bounds and finite-rotation remainder via `--brep exchange.json --parametric-profile scenario.json`.
 - The patch trim evidence must originate in Drafton's native exact geometry; native export is not yet wired. No mesh substitution or arbitrary trimmed-domain claim. The scenario requires explicit reviewer, motion intervals and manufacturing form bounds. No build or tests run.
+
+### NURBS profile (development only)
+- Nonperiodic clamped C1 tensor-product rational surfaces with expanded knots, positive weights, bounded net and degree. Analytical rational first derivatives, transformed signed normals, conservative position derivative bound from the control hull; an explicit independently established uniform normal-derivative and regularity certificate is mandatory. Same conditional continuous profile enclosure; periodic, singular and arbitrary trim surfaces remain outside this scope.

@@ -23,6 +23,7 @@ pub enum Surface {
     Sphere { origin: [f64;3], axis: [f64;3], x: [f64;3], radius: f64 },
     /// Ring torus only; u and v radians.
     Torus { origin: [f64;3], axis: [f64;3], x: [f64;3], major: f64, minor: f64 },
+    Nurbs { data: crate::nurbs_patch::Nurbs },
 }
 #[derive(Clone, Debug)]
 pub struct WorldPatch {
@@ -53,6 +54,7 @@ impl Patch {
         let bad=GeometryError::InvalidGeometry;
         if ![self.u,self.v].iter().all(|r|r[0].is_finite()&&r[1].is_finite()&&r[1]>r[0]&&(r[1]-r[0]).is_finite()) ||
             !matches!(self.orientation,-1|1) || self.trim_evidence.trim().is_empty() {return Err(bad)}
+        if let Surface::Nurbs{data}=&self.surface {return data.validate(self.u,self.v)}
         if self.u[1]-self.u[0]>std::f64::consts::TAU+1e-10 {return Err(bad)}
         match &self.surface {
             Surface::Cone{origin,axis,x,radius,semi_angle}=>{
@@ -66,6 +68,7 @@ impl Patch {
                 if !valid_point(*origin)||!positive(*radius)||self.v[0]<=-std::f64::consts::FRAC_PI_2||
                     self.v[1]>=std::f64::consts::FRAC_PI_2 {return Err(bad)}
             }
+            Surface::Nurbs{..}=>return Err(bad),
             Surface::Torus{origin,axis,x,major,minor}=>{
                 frame(*axis,*x)?;
                 if !valid_point(*origin)||!positive(*minor)||!positive(*major)||major<=minor||
@@ -76,12 +79,18 @@ impl Patch {
     }
     fn local_sample(&self,u:f64,v:f64)->Result<([f64;3],[f64;3]),GeometryError>{
         if !u.is_finite()||!v.is_finite()||u<self.u[0]||u>self.u[1]||v<self.v[0]||v>self.v[1] {return Err(GeometryError::InvalidGeometry)}
+        if let Surface::Nurbs{data}=&self.surface {
+            let (p,n)=data.sample(u,v)?;
+            return Ok((p,mul(n,self.orientation as f64)))
+        }
         let (origin,axis,x)=match &self.surface {
             Surface::Cone{origin,axis,x,..}|Surface::Sphere{origin,axis,x,..}|Surface::Torus{origin,axis,x,..}=>(*origin,*axis,*x),
+            Surface::Nurbs{..}=>return Err(GeometryError::InvalidGeometry),
         };
         let (x,y,z)=frame(axis,x)?;
         let radial=add(mul(x,u.cos()),mul(y,u.sin()));
         let (p,n)=match &self.surface {
+            Surface::Nurbs{..}=>return Err(GeometryError::InvalidGeometry),
             Surface::Cone{radius,semi_angle,..}=>{
                 (add(mul(radial,radius+v*semi_angle.tan()),mul(z,v)),
                  add(mul(radial,semi_angle.cos()),mul(z,-semi_angle.sin())))
@@ -103,6 +112,7 @@ impl Patch {
                 point:[(radius+self.v[0]*semi_angle.tan()).max(radius+self.v[1]*semi_angle.tan()),1.0/semi_angle.cos()],
                 normal:[1.0,0.0]},
             Surface::Sphere{radius,..}=>Bounds{point:[*radius,*radius],normal:[1.0,1.0]},
+            Surface::Nurbs{data}=>Bounds{point:data.point_derivative_bound(),normal:data.normal_derivative_bound},
             Surface::Torus{major,minor,..}=>Bounds{point:[major+minor,*minor],normal:[1.0,1.0]},
         }
     }
