@@ -576,3 +576,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 ### Adaptive UV cells and common-motion grouped profiles (development only)
 - Optional quadtree refinement at ambiguous boundary cells or excessive local continuous-displacement remainder; bounded shared visit budget, union of per-cell conservative enclosures with finite rotation remainder.
 - Group profile CLI applies one reviewed relative motion box, pivot and signed zone across multiple reviewed faces; reports union, controlling lower/upper face, enclosure margin and per-member evidence. Not simultaneous extreme witness, independent fit, datum establishment or physical conformance verdict. No compile/tests.
+
+### Parametric free-surface near-contact discovery (development only)
+- `--brep exchange.json --parametric-contact request.json`: explicit or automatic cross-occurrence reviewed face pairing, conservative UV cell distance and normal-opposition bounds, adaptive pair subdivision and trim exterior pruning; bounded visits/results and explicit incomplete reports. Candidate center may lie outside true trim; no physical mate, nearest-point or interference claim. No compile/tests.

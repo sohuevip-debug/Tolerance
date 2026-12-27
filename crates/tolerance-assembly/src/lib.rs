@@ -258,3 +258,5 @@ pub mod profile_field;
 pub mod parametric_profile;
 
 pub mod group_profile;
+
+pub mod parametric_contact;
