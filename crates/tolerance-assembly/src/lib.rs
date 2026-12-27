@@ -318,3 +318,6 @@ pub mod parametric_review_round;
 pub mod parametric_workflow;
 
 pub mod parametric_replay;
+
+pub mod datum_frame_transfer;
+pub mod parametric_joint_gdt;

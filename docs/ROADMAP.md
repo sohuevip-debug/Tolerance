@@ -705,3 +705,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Revision-stamped cross-stage handoff (development only)
 - Workbench can generate a complete semantic review-round input from the original stamped semantic policy/model and blank feedback template. Extreme-to-replay input uses original stamped manufacturing model, exact variable order, controlling probe, all observed target values and original nominal start policy; explicit user-supplied numerical reproduction tolerance remains required. Input digests checked before and after reading; no auto-approval or solving. No compile/tests.
+
+### Case-linked GD&T and multi-datum frame transfer (development only)
+- `--parametric-joint-gdt request.json`: reuse existing finite propagation for explicit cases; associate separately evidenced world observations by exact case ID and signed variable vector. Transfer observations from fixed nominal, rigid occurrence or ordered 3-2-1 frames into nominal coordinates and reuse existing GD&T checks. Fixed specifications across cases; explicit material-condition size observations; joint dimensional/zone outcome and unknown handling. No inferred manufactured whole-feature geometry, datum simulator, or standard compliance. No compile/tests.
