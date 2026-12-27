@@ -72,7 +72,7 @@ pub struct Report{
     pub rows:Vec<Row>,pub probe_contact_ids:Vec<String>,pub bounded_linear:Option<be::Report>,
 }
 fn interval(r:[f64;2])->bool{r[0].is_finite()&&r[1].is_finite()&&r[0]<=r[1]}
-fn sample<'a>(patches:&'a [WorldPatch],w:&Witness)->Result<(&'a WorldPatch,Sample),String>{
+pub(crate) fn sample<'a>(patches:&'a [WorldPatch],w:&Witness)->Result<(&'a WorldPatch,Sample),String>{
     if w.evidence.trim().is_empty()||w.uv.iter().any(|x|!x.is_finite()){return Err("missing reviewed native witness evidence".into())}
     let p=patches.iter().find(|p|p.key==w.face&&p.occt_tshape_id==w.occt_tshape_id).ok_or("contact witness native identity mismatch")?;
     let [u,v]=w.uv;

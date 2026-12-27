@@ -582,3 +582,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Reviewed parametric point-contact constraints (development only)
 - `--brep exchange.json --parametric-constraints scenario.json`: reviewer-binded face UV and native ID witnesses, nominal distance/opposition checks, explicit fixed/free bodies, signed gap Jacobian with co-rotating normal. Bilateral band or unilateral lower gap constraint, idealized bilateral rank separated from active unilateral rank. Optional existing bounded linear envelope solver for explicit pose intervals and selected contact probes. No geometry-error propagation, sliding contact, finite rotation, physical mobility proof or native solid interference. No compile/tests.
+
+### Finite parametric pose (development only)
+- `--brep exchange.json --parametric-pose scenario.json`: bounded SE(3) rigid pose for reviewed fixed UV correspondences, shared part transforms, opposite normal, tangential offset, distance and bilateral/unilateral gap residuals. Existing bounded LM and finite-position transform; every modeled connected component requires a fixed reference. Conditional local numerical satisfaction only, not global solve, solid intersection or contact sliding. Geometry reconstruction error reported separately. No compile/tests.

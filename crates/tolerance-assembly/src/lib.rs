@@ -262,3 +262,5 @@ pub mod group_profile;
 pub mod parametric_contact;
 
 pub mod parametric_constraints;
+
+pub mod parametric_pose;
