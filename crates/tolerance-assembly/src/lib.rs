@@ -278,3 +278,5 @@ pub mod parametric_model_draft;
 pub mod parametric_model_review;
 
 pub mod parametric_allocation;
+
+pub mod parametric_allocation_advice;
