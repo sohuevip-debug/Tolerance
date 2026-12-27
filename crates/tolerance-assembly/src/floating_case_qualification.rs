@@ -55,7 +55,7 @@ pub struct ProfileBound{
 pub struct ManufacturingSlice{pub variable_id:String,pub interval:be::Interval}
 #[derive(Debug,Serialize)]
 pub struct CaseResult{
-    pub id:String,pub values:Vec<f64>,#[serde(skip_serializing_if="Option::is_none")]pub manufacturing_slice:Option<ManufacturingSlice>,#[serde(skip_serializing_if="Vec::is_empty")]pub manufacturing_box:Vec<ManufacturingSlice>,pub outside_variable_ids:Vec<String>,pub status:&'static str,
+    pub id:String,pub values:Vec<f64>,#[serde(skip_serializing_if="Option::is_none")]pub manufacturing_slice:Option<ManufacturingSlice>,#[serde(skip_serializing_if="Vec::is_empty")]pub manufacturing_box:Vec<ManufacturingSlice>,#[serde(skip_serializing_if="Option::is_none")]pub fixed_adjustable_box_certificate:Option<be::BoxCertificate>,pub outside_variable_ids:Vec<String>,pub status:&'static str,
     pub selected_search:Option<Search>,pub necessary_profile_search:Option<Search>,pub selected_search_scope:&'static str,
     pub base_search:Option<Search>,pub witness:Option<Witness>,
 }
@@ -190,12 +190,12 @@ fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool,ranges:Option<(&[us
     let mut cases=Vec::new();let(mut witnessed,mut infeasible,mut unresolved,mut outside)=(0,0,0,0);
     for (case_index,k) in r.cases.iter().enumerate(){
         let manufacturing_slice=ranges.filter(|(cols,_)|cols.len()==1).map(|(cols,rs)|ManufacturingSlice{variable_id:ids[cols[0]].clone(),interval:rs[case_index][0]});
-        let manufacturing_box=if let Some((cols,rs))=ranges.filter(|(cols,_)|cols.len()>1){
+        let manufacturing_box:Vec<ManufacturingSlice>=if let Some((cols,rs))=ranges.filter(|(cols,_)|cols.len()>1){
             cols.iter().zip(&rs[case_index]).map(|(&i,&interval)|ManufacturingSlice{variable_id:ids[i].clone(),interval}).collect()
         }else{Vec::new()};
         let outside_ids:Vec<_>=k.values.iter().zip(&s.variables).filter(|(x,v)|**x<v.lower||**x>v.upper).map(|(_,v)|v.id.clone()).collect();
         if !outside_ids.is_empty(){
-            outside+=1;cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),manufacturing_slice,manufacturing_box,outside_variable_ids:outside_ids,status:"outside_reviewed_model_domain",selected_search:None,necessary_profile_search:None,selected_search_scope:"not_evaluated",base_search:None,witness:None});continue
+            outside+=1;cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),manufacturing_slice,manufacturing_box,fixed_adjustable_box_certificate:None,outside_variable_ids:outside_ids,status:"outside_reviewed_model_domain",selected_search:None,necessary_profile_search:None,selected_search_scope:"not_evaluated",base_search:None,witness:None});continue
         }
         let mut domain=c.domain.to_vec();
         for (i,&x) in k.values.iter().enumerate(){domain[d+i]=be::Interval(x,x)}
@@ -206,6 +206,23 @@ fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool,ranges:Option<(&[us
         // a whole-field common configuration.
         let result=if sufficient_empty{None}else{Some(be::evaluate_with_acceptance(&domain,c.rows,&sufficient_probes,c.zones,c.slabs,c.groups,c.required,&a,r.policy)?)};
         let witness=result.as_ref().and_then(|r|r.first_witness.as_deref()).map(|x|decode(c,x)).transpose()?;
+        // Freeze all adjustable body/datum/pattern/gauge columns at this
+        // common numerical witness. Keep every manufacturing interval of
+        // the original box untouched. Apply the sufficient profile limits.
+        // A failed enclosure is inconclusive, not a robustness failure.
+        let fixed_adjustable_box_certificate=if !manufacturing_box.is_empty(){
+            if let Some(w)=&witness{
+                let mut frozen=domain.clone();
+                for (i,b) in frozen.iter_mut().enumerate(){
+                    if i<d||i>=d+ids.len(){
+                        let x=w.normalized_vector[i];
+                        if x<b.0||x>b.1{return Err("adjustable witness outside original model bounds".into())}
+                        *b=be::Interval(x,x);
+                    }
+                }
+                Some(be::certify_uncontracted_box(&frozen,c.rows,&sufficient_probes,c.zones,c.slabs,c.groups,c.required,&a)?)
+            }else{None}
+        }else{None};
         let necessary=if witness.is_none()&&profile_contracted{
             Some(be::evaluate_with_acceptance(&domain,c.rows,c.probes,c.zones,c.slabs,c.groups,c.required,&a,r.policy)?)
         }else{None};
@@ -218,7 +235,7 @@ fn evaluate_inner(c:&Context<'_>,r:&CaseSet,allow_empty:bool,ranges:Option<(&[us
             Some(Search::from(be::evaluate_with_boundaries(&domain,c.rows,c.probes,c.zones,c.slabs,c.groups,c.required,r.policy)?))
         }else{None};
         let scope=if sufficient_empty{"sufficient_profile_interval_empty"}else if profile_contracted{"sufficient_contracted_profile_limits"}else{"selected_exact_model_limits"};
-        cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),manufacturing_slice,manufacturing_box,outside_variable_ids:Vec::new(),status,selected_search:result.map(Search::from),
+        cases.push(CaseResult{id:k.id.clone(),values:k.values.clone(),manufacturing_slice,manufacturing_box,fixed_adjustable_box_certificate,outside_variable_ids:Vec::new(),status,selected_search:result.map(Search::from),
             necessary_profile_search:necessary.map(Search::from),selected_search_scope:scope,base_search,witness});
     }
     let n=cases.len() as f64;

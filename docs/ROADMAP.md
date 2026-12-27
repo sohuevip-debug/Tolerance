@@ -801,3 +801,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Joint manufacturing-domain projection (development only)
 - `--floating-joint-projection trim.json cylinders.json request.json`: 2–4 distinct reviewed axes, explicit full-domain partition edges, at most 24 Cartesian closed cells. Existing shared model runs with only selected manufacturing columns variable, other anchor values fixed. Report joint witness vectors, proven-empty cells and remaining necessary outer cells, with contradiction checks at overlapping boundaries. No independently recombined marginal values, physical seating, probability or tests.
+
+### Uncontracted fixed-adjustable robust box certificate (development only)
+- Extract shared bounded-model input validation and add an outward-interval enclosure of the original uncontracted box. Freeze all adjustable coordinates at an actual common numerical witness; keep manufacturing box intact, use existing mate/datum/acceptance checks and inward profile limits. Only full containment is sufficient for every point under that fixed configuration; failure to enclose remains unknown. Report row indices lacking enclosure and required/selected enclosure separately. No inferred physical robust seating, no new solver or tests.

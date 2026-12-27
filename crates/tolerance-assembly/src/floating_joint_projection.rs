@@ -28,7 +28,7 @@ pub struct Cell{
 pub struct Report{
     pub reviewer:String,pub source:String,pub basis:&'static str,pub anchor_case_id:String,pub anchor_status:&'static str,
     pub axes:Vec<Axis>,pub anchor_values:Vec<f64>,pub cells:Vec<Cell>,
-    pub possible_outer_cell_ids:Vec<String>,pub proven_empty_cell_ids:Vec<String>,pub witnessed_joint_vectors:Vec<Vec<f64>>,
+    pub possible_outer_cell_ids:Vec<String>,pub proven_empty_cell_ids:Vec<String>,pub fixed_adjustable_sufficient_cell_ids:Vec<String>,pub witnessed_joint_vectors:Vec<Vec<f64>>,
     pub status:&'static str,pub requires_engineering_confirmation:bool,
 }
 pub(crate) const GOOD:&str="common_configuration_witness_in_linear_model";
@@ -77,13 +77,17 @@ pub(crate) fn project(c:&qual::Context<'_>,q:&qual::CaseSet,baseline:&qual::Repo
         cases,targets:q.targets.clone(),diagnose_unqualified_cases:false,policy:q.policy};
     let evaluated=qual::evaluate_boxes(c,&request,&columns,&boxes)?;
     let offset=c.system.free_occurrences.len()*6;
-    let mut cells=Vec::new();let mut possible=Vec::new();let mut empty=Vec::new();let mut witnesses=Vec::new();
+    let mut cells=Vec::new();let mut possible=Vec::new();let mut empty=Vec::new();let mut witnesses=Vec::new();let mut sufficient=Vec::new();
     for (bounds,result) in boxes.into_iter().zip(evaluated.cases){
         let status=result.status;
         let point=result.witness.as_ref().map(|w|columns.iter().map(|&i|w.normalized_vector[offset+i]).collect::<Vec<_>>());
         if let Some(p)=&point{
             if status!=GOOD||!within(p,&bounds){return Err("inconsistent joint projection witness".into())}
             witnesses.push(p.clone());
+        }
+        if result.fixed_adjustable_box_certificate.as_ref().is_some_and(|c|c.fully_enclosed){
+            if status!=GOOD||point.is_none(){return Err("uncontracted box proof lacks witness".into())}
+            sufficient.push(result.id.clone());
         }
         if status==BAD{empty.push(result.id.clone());}else{possible.push(result.id.clone());}
         cells.push(Cell{id:result.id.clone(),intervals:bounds,status,joint_witness:point,result});
@@ -99,8 +103,8 @@ pub(crate) fn project(c:&qual::Context<'_>,q:&qual::CaseSet,baseline:&qual::Repo
     let status=if possible.is_empty(){"no_joint_vector_in_reviewed_domain_can_satisfy_model"}
         else if !witnesses.is_empty(){"joint_possible_outer_cells_with_witnesses"}else{"joint_possible_outer_cells_unresolved"};
     Ok(Report{reviewer:r.reviewer.clone(),source:r.source.clone(),
-        basis:"Cartesian closed cells of 2..4 reviewed manufacturing variables; all unlisted offsets fixed at anchor. Excluded cells contain no common first-order model configuration. Non-excluded cells are a necessary outer set, not guaranteed feasible regions. Witnesses are joint vectors, never independently combined marginal coordinates. No independence assumption, manufacturing distribution, physical assembly or release.",
+        basis:"Cartesian closed cells of 2..4 reviewed manufacturing variables; all unlisted offsets fixed at anchor. Excluded cells contain no common first-order model configuration. Non-excluded cells are a necessary outer set, not guaranteed feasible regions. Witnesses are joint vectors, never independently combined marginal coordinates. Fixed-adjustable sufficient cells have a single numerical adjustable configuration whose original uncontracted manufacturing box satisfies all selected model limits, with sufficient profile limits where requested. Lack of this proof is inconclusive. No independence assumption, manufacturing distribution, physical assembly or release.",
         anchor_case_id:anchor.id.clone(),anchor_status:base.status,anchor_values:anchor.values.clone(),
         axes:r.axes.iter().map(|a|Axis{variable_id:a.variable_id.clone(),unit:a.unit.clone(),partition_edges:a.partition_edges.clone(),evidence:a.evidence.clone()}).collect(),
-        cells,possible_outer_cell_ids:possible,proven_empty_cell_ids:empty,witnessed_joint_vectors:witnesses,status,requires_engineering_confirmation:true})
+        cells,possible_outer_cell_ids:possible,proven_empty_cell_ids:empty,fixed_adjustable_sufficient_cell_ids:sufficient,witnessed_joint_vectors:witnesses,status,requires_engineering_confirmation:true})
 }

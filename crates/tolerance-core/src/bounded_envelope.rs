@@ -357,7 +357,7 @@ pub fn evaluate_with_boundaries(bounds:&[Interval],rows:&[Constraint],probes:&[P
 /// Retained boxes enclose the selected feasible set; absence of a witness
 /// alone is unknown, and only elimination of every box proves infeasibility
 /// within the supplied numerical linear model.
-pub fn evaluate_with_acceptance(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],slabs:&[SlabZone],groups:&[AxisGroup],required_gauges:&[usize],acceptance:&Acceptance,p:Policy)->Result<Report,String>{
+fn validate_bounded_inputs(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],slabs:&[SlabZone],groups:&[AxisGroup],required_gauges:&[usize],acceptance:&Acceptance,p:Policy)->Result<(),String>{
     if required_gauges.len()>12||required_gauges.iter().any(|&i|zones.get(i).is_none_or(|z|z.gauge.is_none()||z.material.is_none()))||
         required_gauges.iter().collect::<std::collections::BTreeSet<_>>().len()!=required_gauges.len(){return Err("invalid required datum boundary indices".into())}
     let n=bounds.len();let m=rows.len();let k=probes.len();let z=zones.len();let f=slabs.len();
@@ -389,6 +389,34 @@ pub fn evaluate_with_acceptance(bounds:&[Interval],rows:&[Constraint],probes:&[P
         slabs.iter().any(|q|!q.width_limit_mm.is_finite()||q.width_limit_mm<0.||q.width_limit_mm>1e12||q.differences.is_empty()||q.differences.iter().any(|c|!c.nominal.is_finite()||c.nominal.abs()>1e12||!coefficients(&c.coefficients))){
         return Err("invalid bounded linear model".into())
     }
+    Ok(())
+}
+
+/// Sufficient enclosure of every point of the *original*, uncontracted box.
+/// False means proof not obtained, never that a feasible point is absent.
+#[derive(Debug,Serialize)]
+pub struct BoxCertificate{
+    pub noncontained_row_indices:Vec<usize>,pub required_boundaries_enclosed:bool,
+    pub selected_acceptance_enclosed:bool,pub fully_enclosed:bool,
+}
+pub fn certify_uncontracted_box(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],slabs:&[SlabZone],groups:&[AxisGroup],required_gauges:&[usize],acceptance:&Acceptance)->Result<BoxCertificate,String>{
+    let p=Policy{max_nodes:1,max_depth:1,contraction_passes:1,relative_box_width:1.0};
+    validate_bounded_inputs(bounds,rows,probes,zones,slabs,groups,required_gauges,acceptance,p)?;
+    let mut failed=Vec::new();
+    for (i,r) in rows.iter().enumerate(){
+        let v=projection(&r.coefficients,bounds,0.0);
+        if !v.valid(){return Err("uncontracted row projection overflow".into())}
+        if !r.allowed.contains(v){failed.push(i);}
+    }
+    let required=boundary_state(zones,required_gauges,bounds)?.1;
+    let selected=acceptance_state(acceptance,probes,zones,slabs,groups,bounds)?.1;
+    Ok(BoxCertificate{fully_enclosed:failed.is_empty()&&required&&selected,noncontained_row_indices:failed,
+        required_boundaries_enclosed:required,selected_acceptance_enclosed:selected})
+}
+
+pub fn evaluate_with_acceptance(bounds:&[Interval],rows:&[Constraint],probes:&[Probe],zones:&[AxisZone],slabs:&[SlabZone],groups:&[AxisGroup],required_gauges:&[usize],acceptance:&Acceptance,p:Policy)->Result<Report,String>{
+    validate_bounded_inputs(bounds,rows,probes,zones,slabs,groups,required_gauges,acceptance,p)?;
+    let n=bounds.len();
     let original_width:Vec<_>=bounds.iter().map(|x|x.width()).collect();
     let mut pending=vec![(bounds.to_vec(),0usize)];
     let mut report=Report{visited_nodes:0,discarded_infeasible_boxes:0,retained_boxes:0,fully_feasible_boxes:0,
