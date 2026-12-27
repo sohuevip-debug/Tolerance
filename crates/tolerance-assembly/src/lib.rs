@@ -302,3 +302,5 @@ pub mod parametric_scenario_edit;
 pub mod parametric_chain_graph;
 
 pub mod parametric_allocation_compare;
+
+pub mod parametric_joint_sensitivity;

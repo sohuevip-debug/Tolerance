@@ -37,7 +37,7 @@ pub struct Slope{
     pub coarse_mm_per_unit:Option<f64>,pub fine_mm_per_unit:Option<f64>,
     pub negative_side_mm_per_unit:Option<f64>,pub positive_side_mm_per_unit:Option<f64>,
     pub fixed_pose_mm_per_unit:Option<f64>,pub reseating_component_mm_per_unit:Option<f64>,
-    pub scale_and_side_consistent:Option<bool>,pub contact_window_state_changed:bool,
+    pub scale_and_side_consistent:Option<bool>,pub contact_window_state_changed:bool,pub contact_active_state_changed:bool,
 }
 #[derive(Debug,Serialize)]
 pub struct VariableReport{
@@ -105,6 +105,32 @@ fn changed(r:&CaseReport,base:&CaseReport)->bool{
         _=>true,
     }
 }
+// A change in a near-active inequality can change the local reseating branch
+// even when UV window flags remain unchanged. This is a diagnostic, not a
+// contact solver or a certified active-set classification.
+fn active_changed(r:&CaseReport,base:&CaseReport,s:&propagation::Scenario)->bool{
+    use crate::parametric_constraints::ContactKind;
+    let (Some(a),Some(b))=(&r.solution,&base.solution)else{return true};
+    if a.mates.len()!=s.assembly.mates.len()||b.mates.len()!=a.mates.len(){return true}
+    let t=s.assembly.residual_mm;
+    let state=|m:&crate::parametric_pose::Mate,v:&crate::parametric_pose::MateResult|{
+        let mut out=vec![];
+        match &m.kind{
+            ContactKind::Bilateral{allowed_gap_mm:[lo,hi]} if lo!=hi=>{
+                out.push(v.signed_gap_mm-*lo<=t);out.push(*hi-v.signed_gap_mm<=t);
+            }
+            ContactKind::Unilateral{minimum_gap_mm:lo}=>out.push(v.signed_gap_mm-*lo<=t),
+            _=>{}
+        }
+        if m.max_tangential_mm>0.0{out.push(m.max_tangential_mm-v.tangential_offset_mm<=t);}
+        if m.max_opposition_rad>0.0{
+            out.push(2.0*((m.max_opposition_rad*0.5).sin()-(v.opposition_error_rad*0.5).sin())*s.assembly.rotation_scale_mm<=t);
+        }
+        out.push(m.max_pair_distance_mm-v.pair_distance_mm<=t);out
+    };
+    a.mates.iter().zip(&b.mates).zip(&s.assembly.mates).any(|((x,y),m)|
+        x.id!=m.id||y.id!=m.id||state(m,x)!=state(m,y))
+}
 fn slope(a:Option<f64>,b:Option<f64>,h:f64)->Option<f64>{let v=(a?-b?)/h;v.is_finite().then_some(v)}
 fn direct(v:&Option<Vec<Value>>,i:usize)->Option<f64>{v.as_ref().and_then(|v|v.get(i)).map(|v|v.value_mm)}
 pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
@@ -147,6 +173,7 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
             cases.push(model.solve(format!("sensitivity/{i}/{k}"),x,seed,Some(&base_values))?);
         }
         let window_changed=cases.iter().any(|r|changed(r,&baseline));
+        let active_state_changed=cases.iter().any(|r|active_changed(r,&baseline,&s.model));
         let mut slopes=Vec::new();
         for (j,m) in s.model.measurements.iter().enumerate(){
             let coarse=slope(measurement(&cases[1],j),measurement(&cases[0],j),2.0*h);
@@ -155,10 +182,10 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
             let positive=slope(measurement(&cases[3],j),Some(base_values[j]),h*0.5);
             let fixed=slope(direct(&direct_values[3],j),direct(&direct_values[2],j),h);
             let close=|a:f64,b:f64|(a-b).abs()<=s.slope_absolute_tolerance+s.slope_relative_tolerance*a.abs().max(b.abs());
-            let consistent=coarse.zip(fine).zip(negative.zip(positive)).map(|((a,b),(c,d))|close(a,b)&&close(c,d)&&!window_changed);
+            let consistent=coarse.zip(fine).zip(negative.zip(positive)).map(|((a,b),(c,d))|close(a,b)&&close(c,d)&&!window_changed&&!active_state_changed);
             slopes.push(Slope{measurement_id:m.id.clone(),nominal_mm:base_values[j],coarse_mm_per_unit:coarse,fine_mm_per_unit:fine,
                 negative_side_mm_per_unit:negative,positive_side_mm_per_unit:positive,fixed_pose_mm_per_unit:fixed,
-                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b),scale_and_side_consistent:consistent,contact_window_state_changed:window_changed});
+                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b),scale_and_side_consistent:consistent,contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
         }
         variables.push(VariableReport{variable_id:t.variable_id.clone(),unit:s.model.variables[i].unit.clone(),step:h,
             paths:paths(&adj,&s.model,&t.variable_id),slopes,cases});

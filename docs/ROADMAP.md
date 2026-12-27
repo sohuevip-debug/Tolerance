@@ -669,3 +669,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Local finite-pose constraint rank diagnosis (development only)
 - `--parametric-pose-diagnostic request.json` differentiates signed geometric quantities at a locally satisfied nominal pose using two finite-difference scales inside the review bounds. Gap equality, zero-limit tangent/opposition vector equalities and near-active inequality margins are separate. Fixed chart parameters excluded; boundary flags retained; unreliable rows omitted from ranks. Per-contact row-removal rank loss is a local diagnostic only, not removable-mate proof or physical DOF. Reuse existing contact solver and rank routine. No compile/tests.
+
+### Multi-target local sensitivity matrix and screening (development only)
+- `--parametric-joint-sensitivity request.json` reuses the existing nonlinear sensitivity run. Additional near-active contact inequality state changes invalidate smooth local slopes. Report fixed/unknown/unstable variables separately, signed interval-weighted excursions, complete-only local linear box projections and scaled matrix rank, shared same/opposing-sign screening candidates. Never treat local projection as a nonlinear bound or automatically remove a variable. No new solver or compile/tests.
