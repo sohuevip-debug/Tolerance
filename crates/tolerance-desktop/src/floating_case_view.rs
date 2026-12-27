@@ -49,7 +49,9 @@ fn case(ui:&mut egui::Ui,t:&Value){
 }
 pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Option<FaceKey>)->bool{
     let mut highlight=false;
-    let q=if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
+    let q=if job==Job::FloatingJointAllocationRebuild{
+        if report["reanalysis"].is_null(){&report["original_review"]["analysis"]["case_qualification"]}else{&report["reanalysis"]["case_qualification"]}
+    }else if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
     ui.small("Fixed manufacturing offsets and shared adjustable columns in a reviewed first-order numerical model; no physical seating or manufacturing-yield certificate.");
     ui.label(format!("Witnessed {} · infeasible in model {} · unresolved {} · outside domain {}",text(&q["witnessed"]),text(&q["infeasible_in_model"]),text(&q["unresolved"]),text(&q["outside_domain"])));
@@ -227,6 +229,46 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             }
         }
         ui.colored_label(Color32::YELLOW,"Proposal only. Reanalysis mandatory; no CAD or PMI modification or engineering release.");
+    }else if job==Job::FloatingAdaptiveProjection{
+        let d=&report["adaptive_projection"];
+        ui.heading("Adaptive joint manufacturing projection");
+        ui.label(format!("Axis order {} · queries {} · exhausted {}",text(&d["axes"]),text(&d["queries_used"]),text(&d["query_budget_exhausted"])));
+        ui.label(format!("Leaves {} · sufficient {} · empty {} · unresolved {}",text(&d["leaf_ids"]),text(&d["sufficient_leaf_ids"]),text(&d["proven_empty_leaf_ids"]),text(&d["unresolved_leaf_ids"])));
+        if !item["result"].is_null(){
+            ui.label(format!("Node {} · parent {} · depth {} · children {} · {}",text(&item["id"]),text(&item["parent_id"]),text(&item["depth"]),text(&item["child_ids"]),text(&item["leaf_reason"])));
+            ui.label(format!("Intervals {} · split axis {} at {} · {}",text(&item["intervals"]),text(&item["split_axis"]),text(&item["split_value"]),text(&item["status"])));
+            case(ui,&item["result"]);
+        }
+        ui.small("The unresolved leaves remain in the outer domain. No volume probability or physical seating inference.");
+    }else if job==Job::FloatingBoxExpansion{
+        let d=&report["box_expansion"];
+        ui.heading("Reviewed tolerance-box expansion");
+        ui.label(format!("Seed {} · axes {} · {} · exhausted {}",text(&d["seed_id"]),text(&d["axes"]),text(&d["status"]),text(&d["query_budget_exhausted"])));
+        for f in d["faces"].as_array().into_iter().flatten(){
+            ui.label(format!("{} · attempts {} · accepted {} · {}",text(&f["face"]),text(&f["attempts"]),text(&f["accepted_attempts"]),text(&f["status"])));
+        }
+        let p=&d["candidate_draft"];
+        if !p.is_null(){ui.label(format!("Draft box {} · supporting query {} · new cost review required {}",text(&p["proposed_intervals"]),text(&p["supporting_query_index"]),text(&p["requires_new_cost_review"])));}
+        if !item["result"].is_null(){
+            ui.label(format!("Query {} · face {} · box {} · accepted {}",text(&item["query_index"]),text(&item["face"]),text(&item["intervals"]),text(&item["accepted"])));
+            case(ui,&item["result"]);
+        }
+        ui.small("Greedy, order-dependent candidate only. Failed enclosure is inconclusive; no maximality claim.");
+    }else if job==Job::FloatingJointAllocationRebuild{
+        ui.heading("Independent allocation-model reconstruction");
+        ui.label(format!("{} · reviewer {}",text(&report["status"]),text(&report["reviewer"])));
+        ui.label(format!("Original review: {}",text(&report["original_review"]["status"])));
+        let d=&report["reanalysis"]["joint_allocation"];
+        if !d.is_null(){
+            ui.label(format!("Fresh selected-option result {} · cost scope {}",text(&d["status"]),text(&d["comparable_cost_scope"])));
+            for o in d["options"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · {} · full box proof {}",text(&o["id"]),text(&o["screening_status"]),text(&o["fixed_adjustable_full_box_proof"])));
+                case(ui,&o["result"]);
+            }
+        }
+        let draft=&report["revised_model_draft"];
+        if !draft.is_null(){ui.label(format!("Draft revision {} → {} · fresh anchor {}",text(&draft["parent_revision_id"]),text(&draft["proposed_revision_id"]),text(&draft["revised_anchor"])));}
+        ui.colored_label(Color32::YELLOW,"Separate draft only; no changes to current geometry, PMI, or released model.");
     }else if job==Job::FloatingDatumDiagnostics{
         let d=&report["datum_diagnostics"];
         ui.heading(format!("Counterfactual datum stage · {} / {}",text(&item["frame_id"]),text(&item["priority"])));

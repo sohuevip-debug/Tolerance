@@ -64,9 +64,9 @@ pub fn load_geometry(files:&GeometryFiles)->Result<Geometry,String>{
 }
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
 #[serde(rename_all="snake_case")]
-pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile,ParametricKnowledge,ParametricDatumTargets,ParametricContribution,ParametricTargets,ParametricScenarioEdit,ParametricChainGraph,ParametricAllocationCompare,ParametricPoseDiagnostic,ParametricJointSensitivity,ParametricAllocationReview,ParametricExtremes,ParametricTradeoffs,ParametricProcessUncertainty,ParametricReviewPacket,ParametricReviewRound,ParametricWorkflow,ParametricReplay,ParametricJointGdt,ParametricJointGdtPolicy,ParametricJointPattern,ParametricGdtSpecOptions,ParametricGdtProcessPlan,ParametricGdtProcessOptions,ParametricGdtObservationIntake,FloatingCaseQualification,FloatingCaseProcessOptions,FloatingCaseSensitivity,FloatingDatumDiagnostics,FloatingCaseInteractions,FloatingCaseCoalitions,FloatingTargetConflicts,FloatingManufacturingProjection,FloatingJointProjection,FloatingJointAllocation,FloatingJointAllocationReview}
+pub enum Job{AutoModel,ConstraintAudit,FloatingEnvelope,Gdt,PatternPosition,RigidContact,RigidQuality,OptimizeRigid,Inspect,Contacts,Fits,Discover,DraftAxial,ApprovedAxial,DraftRadial,ApprovedRadial,DraftSpatial,Shared,OptimizeShared,JointFit,OptimizeJointFit,ParametricContact,ParametricFeatures,ParametricRank,ParametricFeedback,ParametricAutoModel,ParametricReview,ParametricConstraints,ParametricPose,ParametricPropagation,ParametricSensitivity,ParametricQuality,ParametricRisk,ParametricAllocation,ParametricRouteAllocation,ParametricContinuousAllocation,ParametricAllocationAdvice,ParametricProfile,GroupProfile,ParametricKnowledge,ParametricDatumTargets,ParametricContribution,ParametricTargets,ParametricScenarioEdit,ParametricChainGraph,ParametricAllocationCompare,ParametricPoseDiagnostic,ParametricJointSensitivity,ParametricAllocationReview,ParametricExtremes,ParametricTradeoffs,ParametricProcessUncertainty,ParametricReviewPacket,ParametricReviewRound,ParametricWorkflow,ParametricReplay,ParametricJointGdt,ParametricJointGdtPolicy,ParametricJointPattern,ParametricGdtSpecOptions,ParametricGdtProcessPlan,ParametricGdtProcessOptions,ParametricGdtObservationIntake,FloatingCaseQualification,FloatingCaseProcessOptions,FloatingCaseSensitivity,FloatingDatumDiagnostics,FloatingCaseInteractions,FloatingCaseCoalitions,FloatingTargetConflicts,FloatingManufacturingProjection,FloatingJointProjection,FloatingJointAllocation,FloatingJointAllocationReview,FloatingAdaptiveProjection,FloatingBoxExpansion,FloatingJointAllocationRebuild}
 impl Job{
-    pub const ALL:[Self;74]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile,Self::ParametricKnowledge,Self::ParametricDatumTargets,Self::ParametricContribution,Self::ParametricTargets,Self::ParametricScenarioEdit,Self::ParametricChainGraph,Self::ParametricAllocationCompare,Self::ParametricPoseDiagnostic,Self::ParametricJointSensitivity,Self::ParametricAllocationReview,Self::ParametricExtremes,Self::ParametricTradeoffs,Self::ParametricProcessUncertainty,Self::ParametricReviewPacket,Self::ParametricReviewRound,Self::ParametricWorkflow,Self::ParametricReplay,Self::ParametricJointGdt,Self::ParametricJointGdtPolicy,Self::ParametricJointPattern,Self::ParametricGdtSpecOptions,Self::ParametricGdtProcessPlan,Self::ParametricGdtProcessOptions,Self::ParametricGdtObservationIntake,Self::FloatingCaseQualification,Self::FloatingCaseProcessOptions,Self::FloatingCaseSensitivity,Self::FloatingDatumDiagnostics,Self::FloatingCaseInteractions,Self::FloatingCaseCoalitions,Self::FloatingTargetConflicts,Self::FloatingManufacturingProjection,Self::FloatingJointProjection,Self::FloatingJointAllocation,Self::FloatingJointAllocationReview];
+    pub const ALL:[Self;77]=[Self::AutoModel,Self::ConstraintAudit,Self::FloatingEnvelope,Self::Gdt,Self::PatternPosition,Self::RigidContact,Self::RigidQuality,Self::OptimizeRigid,Self::Inspect,Self::Contacts,Self::Fits,Self::Discover,Self::DraftAxial,Self::ApprovedAxial,Self::DraftRadial,Self::ApprovedRadial,Self::DraftSpatial,Self::Shared,Self::OptimizeShared,Self::JointFit,Self::OptimizeJointFit,Self::ParametricContact,Self::ParametricFeatures,Self::ParametricRank,Self::ParametricFeedback,Self::ParametricAutoModel,Self::ParametricReview,Self::ParametricConstraints,Self::ParametricPose,Self::ParametricPropagation,Self::ParametricSensitivity,Self::ParametricQuality,Self::ParametricRisk,Self::ParametricAllocation,Self::ParametricRouteAllocation,Self::ParametricContinuousAllocation,Self::ParametricAllocationAdvice,Self::ParametricProfile,Self::GroupProfile,Self::ParametricKnowledge,Self::ParametricDatumTargets,Self::ParametricContribution,Self::ParametricTargets,Self::ParametricScenarioEdit,Self::ParametricChainGraph,Self::ParametricAllocationCompare,Self::ParametricPoseDiagnostic,Self::ParametricJointSensitivity,Self::ParametricAllocationReview,Self::ParametricExtremes,Self::ParametricTradeoffs,Self::ParametricProcessUncertainty,Self::ParametricReviewPacket,Self::ParametricReviewRound,Self::ParametricWorkflow,Self::ParametricReplay,Self::ParametricJointGdt,Self::ParametricJointGdtPolicy,Self::ParametricJointPattern,Self::ParametricGdtSpecOptions,Self::ParametricGdtProcessPlan,Self::ParametricGdtProcessOptions,Self::ParametricGdtObservationIntake,Self::FloatingCaseQualification,Self::FloatingCaseProcessOptions,Self::FloatingCaseSensitivity,Self::FloatingDatumDiagnostics,Self::FloatingCaseInteractions,Self::FloatingCaseCoalitions,Self::FloatingTargetConflicts,Self::FloatingManufacturingProjection,Self::FloatingJointProjection,Self::FloatingJointAllocation,Self::FloatingJointAllocationReview,Self::FloatingAdaptiveProjection,Self::FloatingBoxExpansion,Self::FloatingJointAllocationRebuild];
     pub fn label(self)->&'static str{match self{
         Self::ParametricKnowledge=>"Parametric standard / process knowledge",
         Self::ParametricDatumTargets=>"Parametric 3-2-1 datum-target drafts",
@@ -102,6 +102,9 @@ impl Job{
         Self::FloatingJointProjection=>"Joint manufacturing-domain projection",
         Self::FloatingJointAllocation=>"Conditional joint tolerance allocation",
         Self::FloatingJointAllocationReview=>"Joint allocation engineering review",
+        Self::FloatingAdaptiveProjection=>"Adaptive joint manufacturing projection",
+        Self::FloatingBoxExpansion=>"Reviewed tolerance-box expansion",
+        Self::FloatingJointAllocationRebuild=>"Independent reviewed allocation rebuild",
         Self::FloatingDatumDiagnostics=>"Counterfactual datum stage diagnostics",
         Self::ParametricContact=>"B-Rep parametric contact candidates",
         Self::ParametricFeatures=>"B-Rep AI semantic feature extraction",
@@ -161,6 +164,9 @@ impl Job{
         Self::FloatingJointProjection=>&["Reviewed joint manufacturing projection request"],
         Self::FloatingJointAllocation=>&["Reviewed joint allocation request"],
         Self::FloatingJointAllocationReview=>&["Explicit joint allocation engineering review request"],
+        Self::FloatingAdaptiveProjection=>&["Reviewed adaptive projection request"],
+        Self::FloatingBoxExpansion=>&["Reviewed tolerance expansion request"],
+        Self::FloatingJointAllocationRebuild=>&["Independent reanalysis request"],
         Self::FloatingDatumDiagnostics=>&["Reviewed counterfactual datum diagnostic request"],
         Self::ParametricContact=>&["Contact search request"],
         Self::ParametricFeatures=>&["Semantic feature request"],
@@ -233,6 +239,9 @@ impl Job{
         Self::FloatingJointProjection=>("--floating-joint-projection",true,true),
         Self::FloatingJointAllocation=>("--floating-joint-allocation",true,true),
         Self::FloatingJointAllocationReview=>("--floating-joint-allocation-review",true,true),
+        Self::FloatingAdaptiveProjection=>("--floating-adaptive-projection",true,true),
+        Self::FloatingBoxExpansion=>("--floating-box-expansion",true,true),
+        Self::FloatingJointAllocationRebuild=>("--floating-joint-allocation-rebuild",true,true),
         Self::FloatingDatumDiagnostics=>("--floating-datum-diagnostics",true,true),
         Self::ParametricContact=>("--parametric-contact",false,false),
         Self::ParametricFeatures=>("--parametric-semantic-features",false,false),
@@ -524,6 +533,26 @@ pub fn prepare_joint_allocation_review(project:&Project,report:&Report,index:usi
         "reviewer":"","source":"","acknowledge_conditional_not_release":false,
         "requested_revision":{"parent_revision_id":"","proposed_revision_id":"","source":"","changes":changes}});
     Ok(serde_json::json!({"allocation_request":input,"review":review}))
+}
+/// The draft intentionally carries no accepted fresh anchor or reviewer;
+/// users must enter reviewed coordinates explicitly before independent replay.
+pub fn prepare_joint_allocation_rebuild(project:&Project,report:&Report)->Result<Value,String>{
+    if report.job!=Job::FloatingJointAllocationReview{return Err("source must be joint allocation engineering review".into())}
+    let input=stamped_job_input(project,report,0)?;
+    let proposal=report.payload.get("proposal").filter(|v|v.is_object()).ok_or("review produced no current change proposal")?;
+    if proposal["document_key"].as_str()!=Some(report.document_key.as_str())||
+        proposal["revision"]["proposed_revision_id"]!=input["review"]["requested_revision"]["proposed_revision_id"]{
+        return Err("stamped proposal identity mismatch".into())
+    }
+    let revision=proposal["revision"]["proposed_revision_id"].as_str().ok_or("missing proposed revision ID")?;
+    let order=&input["allocation_request"]["qualification"]["variable_order"];
+    if !order.is_array(){return Err("missing original review variable order".into())}
+    // No inferred manufacturing values. A user must explicitly supply all
+    // coordinates in the same order, preserving unselected anchor values.
+    let rebuilt=serde_json::json!({"reviewer":"","source":"","expected_document_key":report.document_key,
+        "expected_proposed_revision_id":revision,"variable_order":order,
+        "revised_anchor":{"id":"","values":[]},"acknowledge_not_release":false});
+    Ok(serde_json::json!({"review_request":input,"reanalysis":rebuilt}))
 }
 /// A template is not an approved feedback label. Carry precisely the
 /// semantic policy and model identity from the source packet.

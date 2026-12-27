@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingDatumDiagnostics){
-        let q=if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingDatumDiagnostics){
+        let q=if r.job==Job::FloatingJointAllocationRebuild{if v["reanalysis"].is_null(){&v["original_review"]["analysis"]["case_qualification"]}else{&v["reanalysis"]["case_qualification"]}}else if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -157,6 +157,29 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
                 }
             }
             out.push_str("\nVersioned proposal only. Reanalysis mandatory; no automatic model/drawing modification or engineering release.\n");
+        }else if r.job==Job::FloatingAdaptiveProjection{
+            let d=&v["adaptive_projection"];
+            metrics(out,d,&["axes","queries_used","query_budget_exhausted","leaf_ids","possible_outer_leaf_ids","sufficient_leaf_ids","proven_empty_leaf_ids","unresolved_leaf_ids"]);
+            out.push_str("\n| Node | Parent | Depth | Intervals | Status | Leaf reason |\n|---|---|---|---|---|---|\n");
+            for t in d["nodes"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["parent_id"]),first(t,&["depth"]),first(t,&["intervals"]),first(t,&["status"]),first(t,&["leaf_reason"]));
+            }
+            out.push_str("\nUnresolved leaves remain in outer possibilities; not manufacturing yield.\n");
+        }else if r.job==Job::FloatingBoxExpansion{
+            let d=&v["box_expansion"];
+            metrics(out,d,&["seed_id","axes","status","query_budget_exhausted"]);
+            metrics(out,&d["candidate_draft"],&["proposed_intervals","supporting_query_index","process_envelope_source","requires_new_cost_review"]);
+            out.push_str("\n| Query | Face | Intervals | Accepted |\n|---|---|---|---|\n");
+            for t in d["attempts"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} |",first(t,&["query_index"]),first(t,&["face"]),first(t,&["intervals"]),first(t,&["accepted"]));
+            }
+            out.push_str("\nGreedy order-dependent candidate, not global optimum. New cost review is mandatory.\n");
+        }else if r.job==Job::FloatingJointAllocationRebuild{
+            metrics(out,v,&["status","reviewer","requires_engineering_confirmation","engineering_release_authorized","cad_or_pmi_modified"]);
+            metrics(out,&v["original_review"],&["status","selected_option_id"]);
+            metrics(out,&v["reanalysis"]["joint_allocation"],&["status","pareto_option_ids","unresolved_option_ids"]);
+            metrics(out,&v["revised_model_draft"],&["parent_revision_id","proposed_revision_id","selected_option_id","revised_anchor"]);
+            out.push_str("\nFresh single-option reconstruction is not a new global Pareto comparison or release. Original scenario unchanged.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);

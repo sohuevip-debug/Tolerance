@@ -825,3 +825,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Independent revised allocation-model reconstruction (development only)
 - `--floating-joint-allocation-rebuild trim.json cylinders.json request.json`: re-run original allocation review, require valid versioned proposal and explicit fresh anchor in revised bounds (all unselected offsets unchanged). Create typed independent scenario with only reviewed manufacturing bounds narrowed, recompile same B-Rep and selected target scope and independently evaluate the selected option with preserved route/cost evidence. Emit separate model draft only after fresh sufficient whole-box proof and gates. Preserve original, no CAD/PMI edits, no global Pareto claim from single-option replay, no release or tests.
+
+### Adaptive, expansion and independent reconstruction workbench (development only)
+- Add 75th–77th jobs. Show adaptive parent/child records and unresolved leaves, continuous expansion attempts and candidate draft with cost review warning, original review and independently recalculated rebuilt model evidence. Prepare incomplete rebuild request only from stamped successful review; no inferred anchor. Export candidate/rebuilt draft only from current report. No automatic scenario replacement or tests.
