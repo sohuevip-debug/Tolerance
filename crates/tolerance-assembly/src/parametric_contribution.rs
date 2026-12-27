@@ -30,9 +30,21 @@ pub struct FaceIndicator{
     pub dominant_signed_share:Option<f64>,
 }
 #[derive(Debug,Serialize)]
+pub struct PairTerm{
+    pub a_variable_id:String,pub b_variable_id:String,pub signed_cross_term_mm2:f64,
+}
+#[derive(Debug,Serialize)]
+pub struct CovarianceBreakdown{
+    pub diagonal_variance_mm2:f64,pub positive_cross_sum_mm2:f64,pub negative_cross_sum_mm2:f64,
+    pub reconstructed_variance_mm2:f64,pub reconstruction_minus_attributed_variance_mm2:f64,
+    pub nonzero_cross_pair_count:usize,pub omitted_cross_pair_count:usize,
+    pub largest_absolute_cross_terms:Vec<PairTerm>,
+}
+#[derive(Debug,Serialize)]
 pub struct TargetContribution{
     pub measurement_id:String,pub linearized_variance_mm2:Option<f64>,pub linearized_sigma_mm:Option<f64>,
     pub contributions:Vec<VariableContribution>,pub face_indicators:Vec<FaceIndicator>,
+    pub covariance_breakdown:Option<CovarianceBreakdown>,
     pub status:&'static str,
 }
 #[derive(Debug,Serialize)]
@@ -42,6 +54,32 @@ pub struct Report{
     pub outside_fraction:f64,pub covariance_in_box:Option<Vec<Vec<f64>>>,
     pub local_linearization_evidence:String,pub sensitivity:sensitivity::Report,
     pub targets:Vec<TargetContribution>,
+}
+// Same beta and covariance used by signed_attribution. This is an audit
+// of the diagonal and pair terms, not an independent variance model.
+fn breakdown(beta:&[f64],cov:&[Vec<f64>],ids:&[String],variance:f64)->Result<CovarianceBreakdown,String>{
+    let mut diagonal=0.0;let mut positive=0.0;let mut negative=0.0;
+    let mut pairs=Vec::new();
+    for i in 0..beta.len(){
+        diagonal+=beta[i]*(cov[i][i]*beta[i]);
+        for j in i+1..beta.len(){
+            let term=2.0*(beta[i]*(cov[i][j]*beta[j]));
+            if !term.is_finite(){return Err("covariance pair term overflow".into())}
+            if term==0.0{continue}
+            if term>0.0{positive+=term;}else{negative+=term;}
+            pairs.push(PairTerm{a_variable_id:ids[i].clone(),b_variable_id:ids[j].clone(),signed_cross_term_mm2:term});
+        }
+    }
+    let reconstructed=diagonal+positive+negative;let difference=reconstructed-variance;
+    if [diagonal,positive,negative,reconstructed,difference].iter().any(|x|!x.is_finite()){
+        return Err("covariance decomposition overflow".into());
+    }
+    pairs.sort_by(|a,b|b.signed_cross_term_mm2.abs().total_cmp(&a.signed_cross_term_mm2.abs())
+        .then(a.a_variable_id.cmp(&b.a_variable_id)).then(a.b_variable_id.cmp(&b.b_variable_id)));
+    let count=pairs.len();pairs.truncate(16);
+    Ok(CovarianceBreakdown{diagonal_variance_mm2:diagonal,positive_cross_sum_mm2:positive,negative_cross_sum_mm2:negative,
+        reconstructed_variance_mm2:reconstructed,reconstruction_minus_attributed_variance_mm2:difference,
+        nonzero_cross_pair_count:count,omitted_cross_pair_count:count-pairs.len(),largest_absolute_cross_terms:pairs})
 }
 pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let s=&r.sensitivity.model;let n=s.variables.len();let m=s.measurements.len();
@@ -73,15 +111,18 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         for v in &s.variables{
             let slope=sr.variables.iter().find(|t|t.variable_id==v.id)
                 .and_then(|t|t.slopes.iter().find(|x|x.measurement_id==q.id));
-            let usable=slope.filter(|x|x.scale_and_side_consistent==Some(true)&&!x.contact_window_state_changed)
+            let fixed=v.lower==0.0&&v.upper==0.0;
+            let usable=slope.filter(|x|x.scale_and_side_consistent==Some(true)&&!x.contact_window_state_changed&&!x.contact_active_state_changed)
                 .and_then(|x|x.fine_mm_per_unit).filter(|x|x.is_finite());
-            if usable.is_none(){all_slopes=false;}
-            // Placeholder never enters covariance attribution if any slope is missing.
-            beta.push(usable.unwrap_or(0.0));
+            if !fixed&&usable.is_none(){all_slopes=false;}
+            // Fixed coordinates have no variation in any in-box record.
+            // Zero effective coefficient is bookkeeping, not a measured derivative.
+            // Other missing slopes still suppress covariance attribution.
+            beta.push(if fixed{0.0}else{usable.unwrap_or(0.0)});
             let associated_faces=links.get(v.id.as_str()).into_iter().flatten().map(|(f,id)|LinkedFace{face:f.clone(),occt_tshape_id:*id}).collect();
-            vc.push(VariableContribution{variable_id:v.id.clone(),unit:v.unit.clone(),slope_mm_per_unit:usable,
+            vc.push(VariableContribution{variable_id:v.id.clone(),unit:v.unit.clone(),slope_mm_per_unit:if fixed{None}else{usable},
                 signed_variance_mm2:None,signed_share:None,associated_faces,
-                slope_status:if usable.is_some(){"consistent_local_slope"}else if slope.is_some(){"unresolved_or_inconsistent_local_slope"}else{"not_perturbed"}});
+                slope_status:if fixed{"fixed_zero_interval_no_derivative_required"}else if usable.is_some(){"consistent_local_slope"}else if slope.is_some(){"unresolved_or_inconsistent_local_slope"}else{"not_perturbed"}});
         }
         let attr=if all_slopes&&covariance_usable{
             Some(process_records::signed_attribution(&beta,matrix.as_ref().ok_or("missing covariance")?)?)
@@ -103,14 +144,17 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             }
         }}
         let var=attr.as_ref().map(|a|a.linearized_variance);
+        let covariance_breakdown=if let Some(variance)=var{
+            Some(breakdown(&beta,matrix.as_ref().ok_or("missing covariance for decomposition")?,&ids,variance)?)
+        }else{None};
         let status=if !all_slopes{"incomplete_or_unstable_slopes_no_attribution"}
             else if !covariance_usable{"inadequate_in_box_process_covariance"}
             else if attr.as_ref().is_some_and(|a|a.signed_shares.is_none()){"variance_near_zero_signed_shares_undefined"}
             else{"conditional_first_order_signed_contributions"};
         targets.push(TargetContribution{measurement_id:q.id.clone(),linearized_variance_mm2:var,linearized_sigma_mm:var.map(f64::sqrt),
-            contributions:vc,face_indicators:indicators.into_values().collect(),status});
+            contributions:vc,face_indicators:indicators.into_values().collect(),covariance_breakdown,status});
     }
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Re-solved consistent two-scale derivatives, covariance of aligned in-domain process records, local beta_i*(Sigma beta)_i signed variance allocation. Compensating correlations may yield negative shares or shares above one; missing variable slopes suppress attribution. Face values are maximum linked-variable shares, not additive face contributions, displacement fields or nonlinear variance certification.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Re-solved consistent two-scale derivatives, covariance of aligned in-domain process records, local beta_i*(Sigma beta)_i signed variance allocation. Compensating correlations may yield negative shares or shares above one; missing nonfixed variable slopes suppress attribution; fixed zero intervals need no physical derivative. Diagonal and signed pair terms expose covariance amplification or cancellation, not causal contributions. Face values are maximum linked-variable shares, not additive face contributions, displacement fields or nonlinear variance certification.",
         process:metadata,variable_order:ids,in_box_records:count,outside_records:outside,outside_fraction,covariance_in_box:matrix,
         local_linearization_evidence:r.local_linearization_evidence.clone(),sensitivity:sr,targets})
 }
