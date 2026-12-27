@@ -7,19 +7,25 @@ use tolerance_assembly::{parametric_propagation as prop,parametric_joint_gdt as 
     parametric_joint_gdt_policy as groups,parametric_joint_pattern as pattern,
     parametric_gdt_spec_options as specs,parametric_gdt_process_plan as plan,
     parametric_gdt_observation_intake as intake,parametric_gdt_process_options as routes,
-    parametric_joint_sensitivity as sensitivity,parametric_contribution as contribution};
+    parametric_joint_sensitivity as sensitivity,parametric_contribution as contribution,
+    parametric_allocation as allocation,parametric_continuous_allocation as continuous,
+    parametric_allocation_compare as compare,parametric_allocation_review as allocation_review};
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup}
+pub enum Stage{Joint,CommonDatum,Pattern,Specification,RouteSpecification,IndividualProcess,PatternProcess,Intake,Evaluate,PropagationSensitivity,JointSensitivity,RouteSensitivity,SensitivityContribution,SensitivityFollowup,SensitivityAllocation,SensitivityContinuousAllocation,ContributionAllocation,ContributionContinuousAllocation,AllocationAdvice,AllocationCompare,ContinuousCompare,AllocationReview}
 impl Stage{
-    pub const ALL:[Self;14]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup];
+    pub const ALL:[Self;22]=[Self::Joint,Self::CommonDatum,Self::Pattern,Self::Specification,Self::RouteSpecification,Self::IndividualProcess,Self::PatternProcess,Self::Intake,Self::Evaluate,Self::PropagationSensitivity,Self::JointSensitivity,Self::RouteSensitivity,Self::SensitivityContribution,Self::SensitivityFollowup,Self::SensitivityAllocation,Self::SensitivityContinuousAllocation,Self::ContributionAllocation,Self::ContributionContinuousAllocation,Self::AllocationAdvice,Self::AllocationCompare,Self::ContinuousCompare,Self::AllocationReview];
     pub fn source(self)->Job{match self{
         Self::Joint|Self::PropagationSensitivity=>Job::ParametricPropagation,
         Self::CommonDatum|Self::Pattern|Self::Specification|Self::IndividualProcess|Self::JointSensitivity=>Job::ParametricJointGdt,
         Self::PatternProcess=>Job::ParametricJointPattern,
         Self::RouteSpecification|Self::RouteSensitivity=>Job::ParametricGdtProcessOptions,
-        Self::SensitivityContribution|Self::SensitivityFollowup=>Job::ParametricJointSensitivity,
+        Self::SensitivityContribution|Self::SensitivityFollowup|Self::SensitivityAllocation|Self::SensitivityContinuousAllocation=>Job::ParametricJointSensitivity,
+        Self::ContributionAllocation|Self::ContributionContinuousAllocation=>Job::ParametricContribution,
+        Self::AllocationAdvice|Self::AllocationCompare=>Job::ParametricAllocation,
+        Self::ContinuousCompare=>Job::ParametricContinuousAllocation,
+        Self::AllocationReview=>Job::ParametricAllocationCompare,
         Self::Intake=>Job::ParametricGdtProcessPlan,Self::Evaluate=>Job::ParametricGdtObservationIntake,
     }}
     pub fn destination(self)->Job{match self{
@@ -30,6 +36,11 @@ impl Stage{
         Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity=>Job::ParametricJointSensitivity,
         Self::SensitivityContribution=>Job::ParametricContribution,
         Self::SensitivityFollowup=>Job::ParametricPropagation,
+        Self::SensitivityAllocation|Self::ContributionAllocation=>Job::ParametricAllocation,
+        Self::SensitivityContinuousAllocation|Self::ContributionContinuousAllocation=>Job::ParametricContinuousAllocation,
+        Self::AllocationAdvice=>Job::ParametricAllocationAdvice,
+        Self::AllocationCompare|Self::ContinuousCompare=>Job::ParametricAllocationCompare,
+        Self::AllocationReview=>Job::ParametricAllocationReview,
     }}
     pub fn label(self)->&'static str{match self{
         Self::Joint=>"Define reviewed GD&T and same-case observations",Self::CommonDatum=>"Common datum qualification policy",
@@ -39,6 +50,11 @@ impl Stage{
         Self::PropagationSensitivity|Self::JointSensitivity|Self::RouteSensitivity=>"Screen dimensional sensitivity (reviewed probe steps)",
         Self::SensitivityContribution=>"Compare dimensional contribution with external process records",
         Self::SensitivityFollowup=>"Re-solve explicitly reviewed dimensional offset cases (new propagation attachment)",
+        Self::SensitivityAllocation|Self::ContributionAllocation=>"Allocate costed dimensional process levels",
+        Self::SensitivityContinuousAllocation|Self::ContributionContinuousAllocation=>"Allocate processes within reviewed continuous cost curves",
+        Self::AllocationAdvice=>"Explain baseline and recommended-context changes",
+        Self::AllocationCompare|Self::ContinuousCompare=>"Compare selected evaluated process option against baseline",
+        Self::AllocationReview=>"Review paired allocation and independent engineering bounds",
     }}
 }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
@@ -108,6 +124,17 @@ pub fn prepare(project:&Project,stage:Stage)->Result<Handoff,String>{
         Stage::PropagationSensitivity=>sensitivity_fields(source_request(r)?)?,
         Stage::JointSensitivity=>{let source=source_request(r)?;let _:joint::Request=parse(&source)?;sensitivity_fields(source["model"].clone())?},
         Stage::RouteSensitivity=>sensitivity_fields(route_model(&source_request(r)?)?)?,
+        Stage::SensitivityAllocation|Stage::SensitivityContinuousAllocation=>{
+            let source=source_request(r)?;let _:sensitivity::Request=parse(&source)?;
+            super::allocation_handoff::fields(source["sensitivity"]["model"].clone(),None,stage==Stage::SensitivityContinuousAllocation)?
+        }
+        Stage::ContributionAllocation|Stage::ContributionContinuousAllocation=>{
+            let source=source_request(r)?;let _:contribution::Request=parse(&source)?;
+            super::allocation_handoff::fields(source["sensitivity"]["model"].clone(),Some(source["process"].clone()),stage==Stage::ContributionContinuousAllocation)?
+        }
+        Stage::AllocationAdvice=>(source_request(r)?,json!({})),
+        Stage::AllocationCompare|Stage::ContinuousCompare=>super::allocation_handoff::comparison_fields(source_request(r)?,r,stage==Stage::ContinuousCompare)?,
+        Stage::AllocationReview=>super::allocation_handoff::review_fields(source_request(r)?)?,
         Stage::SensitivityFollowup=>{
             let source=source_request(r)?;let a:sensitivity::Request=parse(&source)?;
             let variables:Vec<_>=a.sensitivity.model.variables.iter().map(|_|Value::Null).collect();
@@ -190,7 +217,8 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
             }
         }
         model["cases"]=cases;model["continuation"]=json!(false);model
-    }else{Value::Object(request)};
+    }else if matches!(draft.stage,Stage::AllocationCompare|Stage::ContinuousCompare){super::allocation_handoff::compile_comparison(Value::Object(request))?}
+    else{Value::Object(request)};
     // Only schema validation here; the original CLI remains the numerical and
     // engineering validation authority, including case and face identities.
     match draft.stage{
@@ -204,6 +232,10 @@ pub fn compile(project:&Project,draft:&Handoff)->Result<Value,String>{
         Stage::PropagationSensitivity|Stage::JointSensitivity|Stage::RouteSensitivity=>{let _:sensitivity::Request=parse(&request)?;}
         Stage::SensitivityContribution=>{let _:contribution::Request=parse(&request)?;}
         Stage::SensitivityFollowup=>{let _:prop::Scenario=parse(&request)?;}
+        Stage::SensitivityAllocation|Stage::ContributionAllocation|Stage::AllocationAdvice=>{let _:allocation::Request=parse(&request)?;}
+        Stage::SensitivityContinuousAllocation|Stage::ContributionContinuousAllocation=>{let _:continuous::Request=parse(&request)?;}
+        Stage::AllocationCompare|Stage::ContinuousCompare=>{let _:compare::Request=parse(&request)?;}
+        Stage::AllocationReview=>{let _:allocation_review::Request=parse(&request)?;}
     }
     Ok(request)
 }

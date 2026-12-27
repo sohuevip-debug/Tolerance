@@ -35,7 +35,7 @@ pub struct PolicyDiagnostic{
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
-    pub basis:&'static str,pub allocation:allocation::Report,
+    pub document_key:String,pub basis:&'static str,pub allocation:allocation::Report,
     pub baseline_diagnostic:PolicyDiagnostic,
     pub recommended_vs_baseline:Option<Contrast>,
     pub changes:Vec<Change>,
@@ -97,6 +97,6 @@ pub fn evaluate(exchange:&Exchange,r:&allocation::Request)->Result<Report,String
                 isolated_from_baseline:x,conditional_at_recommended_context:y});
         }
     }
-    Ok(Report{basis:"Discrete evaluated alternatives using common process records; per-variable baseline and recommended-context contrasts; no additive attribution, causal claim, continuous extrapolation or certified yield. No recommendation if no catalog option meets policy.",
+    Ok(Report{document_key:result.document_key.clone(),basis:"Discrete evaluated alternatives using common process records; per-variable baseline and recommended-context contrasts; no additive attribution, causal claim, continuous extrapolation or certified yield. No recommendation if no catalog option meets policy.",
         allocation:result,baseline_diagnostic,recommended_vs_baseline,changes,highest_joint_conservative_pass_index,highest_joint_pass_diagnostic})
 }
