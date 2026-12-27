@@ -684,3 +684,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Multi-policy allocation trade-offs (development only)
 - `--parametric-tradeoffs request.json` evaluates one existing finite-catalog or continuous allocation run, then generates multidimensional non-dominated cost/joint pass/individual target pass/unknown frontier and explicit engineering epsilon-constraint selections. Report cheapest and highest conservative pass candidates, baseline and closest nonqualifying diagnostics. Continuous frontier covers only evaluated points under the original search policy; no invented costs, process data, or approved tolerance. No compile/tests.
+
+### Scenario-wise process uncertainty (development only)
+- `--parametric-process-uncertainty request.json` evaluates multiple separately evidenced process models through the existing quality kernel on the identical reviewed assembly and limits. Retains scenario-specific covariance and diagnostics, joint and per-target pass-bound envelope/controller IDs, maximum unknown fraction, all-model sample-policy qualification. Enforce combined nonlinear/record budget. No pooled probability, automatic correlation fitting, CAD change or production yield certificate. No compile/tests.
