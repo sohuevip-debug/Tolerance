@@ -39,7 +39,7 @@ impl CaseBook{
     pub fn validate(&self)->Result<(),String>{
         if self.cases.len()>MAX_CASES{return Err("case book exceeds budget".into())}
         let mut ids=BTreeSet::new();
-        for c in &self.cases{c.validate()?;if !ids.insert(&c.directory){return Err("duplicate reviewed case directory".into())}}
+        for c in &self.cases{c.validate()?;if !ids.insert(c.directory.clone()){return Err("duplicate reviewed case directory".into())}}
         if self.active.as_ref().is_some_and(|p|!ids.contains(p)){return Err("active case missing".into())}
         Ok(())
     }
@@ -79,7 +79,7 @@ fn configured(project:&Project,c:&Case)->Result<Project,String>{
         return Err("case belongs to another model revision".into())
     }
     if stamp(&c.source.path)?!=c.source||stamp(&project.cli)?!=c.executable{return Err("case source manifest or CLI changed".into())}
-    let mut p=project.clone();p.jobs.insert(c.job,c.paths());
+    let mut p=Project{geometry:project.geometry.clone(),document_key:project.document_key.clone(),geometry_stamps:project.geometry_stamps.clone(),cli:project.cli.clone(),..Project::default()};p.jobs.insert(c.job,c.paths());
     if p.input_stamps(c.job)?!=c.inputs{return Err("case input bytes changed; create a new review".into())}
     Ok(p)
 }

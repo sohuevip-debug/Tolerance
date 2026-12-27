@@ -134,7 +134,7 @@ impl Workbench{
                 self.case_summary=Some(v);self.show_case_summary=true;self.show_report=true;self.show_native=false;self.page=Page::Report;
                 self.status="Reviewed case summary refreshed; counts are independent, not joint yield.".into();
             }
-            Ok(Finished::CaseExport(p))=>self.status=format!("Exported refreshed case inventory {}",p.display()),
+            Ok(Finished::CaseExport(p))=>self.status=format!("Exported refreshed engineering evidence {}",p.display()),
             Ok(Finished::Overview(v))=>{self.overview=Some(v);self.status="Evidence inventory refreshed; current means source stamps matched, not engineering approval.".into();}
             Ok(Finished::Guided(reports))=>{
                 let count=reports.len();for r in reports{self.project.record_report(r);}
@@ -632,9 +632,8 @@ impl Workbench{
         if ui.button("Export current engineering evidence bundle").clicked(){self.export_engineering_bundle();}
         if ui.button("Export multi-stage engineering summary").clicked(){
             if let Some(path)=rfd::FileDialog::new().add_filter("Markdown",&["md"]).set_file_name("engineering-summary.md").save_file(){
-                match wb::project_report::write_markdown(&path,&self.project){
-                    Ok(())=>self.status=format!("Exported {}",path.display()),Err(e)=>self.status=e,
-                }
+                let project=self.project.clone();let ctx=ui.ctx().clone();
+                self.start(&ctx,move||{wb::project_report::write_markdown(&path,&project)?;Ok(Finished::CaseExport(path))});
             }
         }
         if !self.project.report_history.is_empty(){

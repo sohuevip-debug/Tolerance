@@ -370,6 +370,33 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
     let _=writeln!(out,"- CLI executable: {} · `{}`",cell(&r.executable.path.display().to_string()),r.executable.sha256);
     Ok(())
 }
+fn render_cases(out:&mut String,summary:&crate::casebook::Summary){
+    use crate::casebook::ResultState;
+    out.push_str("\n## Independent reviewed target cases\n\n");
+    let _=writeln!(out,"Current: {} · No result: {} · Unavailable: {}  ",summary.current_count,summary.no_result_count,summary.unavailable_count);
+    let _=writeln!(out,"Individual checks within / outside limits: {} / {}\n",summary.individual_within_limits,summary.individual_outside_limits);
+    let _=writeln!(out,"{}\n",cell(summary.limitations));
+    out.push_str("| Target | Revision | Evidence state | Nominal mm | Worst interval mm | Acceptance limits mm | Lower / upper margin mm | Individual decision |\n|---|---|---|---:|---|---|---|---|\n");
+    for c in &summary.cases{
+        let state=match c.state{ResultState::Current=>"source stamps matched",ResultState::NoResult=>"no result",ResultState::Unavailable=>"unavailable"};
+        let (nominal,worst,limits,margin,decision)=match &c.limits{
+            Some(m)=>(format!("{:+.6}",m.nominal_mm),
+                format!("[{:+.6}, {:+.6}]",m.worst_interval_mm[0],m.worst_interval_mm[1]),
+                format!("[{:+.6}, {:+.6}]",m.acceptance_limits_mm[0],m.acceptance_limits_mm[1]),
+                format!("{:+.6} / {:+.6}",m.lower_margin_mm,m.upper_margin_mm),
+                if m.worst_case_pass{"within individual limits"}else{"outside individual limits"}),
+            None=>("—".into(),"—".into(),"—".into(),"—".into(),"not established"),
+        };
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} | {} |",cell(&c.label),cell(&c.document_key),state,nominal,worst,limits,margin,decision);
+    }
+    out.push_str("\n### Case provenance\n\n");
+    for c in &summary.cases{
+        let _=writeln!(out,"- {} · {}",cell(&c.label),cell(c.job.label()));
+        if let Some(s)=&c.stored_report{let _=writeln!(out,"  - Stored result reference (not a freshness claim): {} · SHA-256 `{}`",cell(&s.path.display().to_string()),cell(&s.sha256));}
+        if let Some(e)=&c.reason{let _=writeln!(out,"  - Unavailable reason: {}",cell(e));}
+        if let Some(m)=&c.limits{let _=writeln!(out,"  - Scope: {}",cell(m.interpretation));}
+    }
+}
 pub fn markdown(project:&Project)->Result<String,String>{
     let key=project.document_key.as_deref().ok_or("project has no bound geometry revision")?;
     let mut reports=Vec::new();let mut omitted=0usize;
@@ -377,12 +404,14 @@ pub fn markdown(project:&Project)->Result<String,String>{
         if project.report_is_current(r).unwrap_or(false){reports.push(r)}else{omitted+=1}
     }
     let native=if project.native_check_current().unwrap_or(false){project.native_check.as_ref()}else{None};
-    if reports.is_empty()&&native.is_none(){return Err("no current reports to summarize".into())}
+    let cases=if project.casebook.cases.is_empty(){None}else{Some(crate::casebook::summarize(project))};
+    if reports.is_empty()&&native.is_none()&&cases.is_none(){return Err("no current reports or reviewed cases to summarize".into())}
     let mut out=String::from("# Tolerance engineering analysis\n\n");
     let _=writeln!(out,"**Project:** {}  \n**Geometry revision:** {}  \n**Current analysis stages:** {}  \n**Stale stages omitted:** {}",
         cell(&project.title),cell(key),reports.len(),omitted);
     out.push_str("\nThis summary is not an engineering approval. Results from different reviewed input scenarios are listed independently; no cross-stage compatibility is inferred from sharing a revision. Unknown local solver records are not production defects. See the complete JSON evidence for limitations and details.\n");
     for r in reports{render(&mut out,r)?;}
+    if let Some(summary)=cases{render_cases(&mut out,&summary);}
     if let Some(c)=native{
         out.push_str("\n## Native interference evidence\n");
         let _=writeln!(out,"- Scope: {}\n- Status: {}\n- Above-threshold pairs: {}\n- Eligible pair coverage complete: {}",
