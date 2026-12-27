@@ -819,3 +819,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Adaptive manufacturing-domain partition (development only)
 - `--floating-adaptive-projection trim.json cylinders.json request.json`: reviewed 2–4 variable axes, max 63 queries, bounded depth and relative width. Split unresolved cells on largest relative coordinate width; preserve actual parent/child records, closed full-domain cover and unresolved leaves on budget/depth/numeric limit. Existing uncontracted fixed-adjustable proof and infeasibility exclusion only; check contradictions across witness and excluded cells. No probability from volumes or inferred physical robustness. No tests.
+
+### Continuous conditional tolerance-box expansion (development only)
+- `--floating-box-expansion trim.json cylinders.json request.json`: reviewed seed containing supplied process envelope within original model domain, 2–4 axes and explicit face order, max 33 queries. Greedy outward trial then midpoint refinement, accept only fresh uncontracted fixed-adjustable proof. Unknown shrinks trial bracket, never establishes maximality. Return candidate bound draft with supporting query, process provenance and mandatory new comparable cost review. No carried-forward cost, global optimization, automatic approval or tests.
