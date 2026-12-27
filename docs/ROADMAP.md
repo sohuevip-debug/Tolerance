@@ -708,3 +708,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Case-linked GD&T and multi-datum frame transfer (development only)
 - `--parametric-joint-gdt request.json`: reuse existing finite propagation for explicit cases; associate separately evidenced world observations by exact case ID and signed variable vector. Transfer observations from fixed nominal, rigid occurrence or ordered 3-2-1 frames into nominal coordinates and reuse existing GD&T checks. Fixed specifications across cases; explicit material-condition size observations; joint dimensional/zone outcome and unknown handling. No inferred manufactured whole-feature geometry, datum simulator, or standard compliance. No compile/tests.
+
+### Common-frame finite case qualification (development only)
+- `--parametric-joint-gdt-policy request.json`: reuse joint analysis, explicit common-datum groups and optional dimensional limits, finite case pass bounds, unknown coverage policy, observed pair co-failures, material size/bonus and controlling zone margin audit. No new geometry or simultaneous datum mobility solver; counts are not yield or standards compliance. No compile/tests.
