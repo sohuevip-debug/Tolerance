@@ -253,7 +253,22 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.label(format!("Reviewer: {} · model {}",text(&report["review"]["reviewer"]),text(&report["review"]["model_id"])));
             ui.label(format!("Additional reviewed targets: {}",text(&report["added_measurement_ids"])));
             ui.label(format!("Partial candidate search: {}",text(&report["review"]["candidate_search_incomplete"])));
-            ui.label(format!("Structural cycle rank: {}",text(&report["structural_graph"]["total_contact_cycle_rank"])));
+            if report.get("requested_stage").is_some(){
+                ui.label(format!("Requested stage: {} · executed: {}",text(&report["requested_stage"]),text(&report["executed_stage"])));
+                if !report["analysis_blocked_reason"].is_null(){
+                    ui.colored_label(Color32::YELLOW,"Numerical analysis blocked. Resolve reviewed scalar conflicts before running this workflow.");
+                }
+            }
+            let audit=report.get("structural_graph").filter(|v|v.is_object()).unwrap_or(&report["review"]["structural_audit"]);
+            if audit.is_object(){
+                ui.label(format!("Structural cycle rank: {} · exact scalar conflicts: {}",text(&audit["total_contact_cycle_rank"]),text(&audit["exact_scalar_limit_conflict_count"])));
+                if report["review"]["requires_scalar_conflict_resolution_before_use"]==true{
+                    ui.colored_label(Color32::YELLOW,"Reviewed model has unresolved scalar conflicts; exported scenarios are correction snapshots.");
+                }
+            }else{ui.small("No manufacturing structural graph in this report.");}
+            if report["review"]["scope_coverage_gaps_reported"]==true{
+                ui.label(format!("Incomplete scope: unselected occurrences {} · unselected ranked pairs {} · pairs without retained candidates {}",text(&report["review"]["unselected_occurrences"]),text(&report["review"]["unselected_ranked_pairs"]),text(&report["review"]["pairs_without_retained_candidates"])));
+            }
             ui.label(format!("Explicit case unresolved: {} · process unknown: {} + {}",text(&report["explicit_cases"]["unresolved_cases"]),text(&report["process_quality"]["out_of_box"]),text(&report["process_quality"]["unresolved_in_box"])));
             ui.small("Explicit engineering input and a selected numerical stage only; no automatic manufacturing release.");
         }
@@ -261,7 +276,26 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.heading(format!("Manufacturing case replay · {}",text(&item["measurement_id"])));
             ui.label(format!("Nominal: {} mm · case: {} mm",text(&item["nominal"]["geometry"]["value_mm"]),text(&item["case"]["geometry"]["value_mm"])));
             ui.label(format!("Deviation {} mm · within limits {}",text(&item["deviation_mm"]),text(&item["case_within_limits"])));
-            ui.label(format!("Expected {} mm · difference {} mm · reproduced {}",text(&item["expected_mm"]),text(&item["reproduction_difference_mm"]),text(&item["expectation_met"])));
+            ui.label(format!("Engineering limits: {} mm · source: {}",text(&item["limits_mm"]),text(&item["measurement_source"])));
+            ui.label(format!("Expected {} mm · allowed reproduction difference {} mm · actual difference {} mm",text(&item["expected_mm"]),text(&item["allowed_difference_mm"]),text(&item["reproduction_difference_mm"])));
+            ui.label(format!("Reproduction: {} · reproduced {}",text(&item["expectation_status"]),text(&item["expectation_met"])));
+            if report.get("expected_count").is_some(){
+                ui.label(format!("Expectations: {} · matched {} · mismatch {} · unresolved {}",text(&report["expected_count"]),text(&report["reproduced_count"]),text(&report["mismatch_count"]),text(&report["unresolved_expected_count"])));
+                ui.collapsing("Reviewed case inputs",|ui|{
+                    ui.label(format!("Source: {} · warm start requested {} · used {} · cold retry {}",text(&report["engineering_source"]),text(&report["nominal_warm_start_requested"]),text(&report["case"]["warm_started"]),text(&report["case"]["cold_retried"])));
+                    if let (Some(vars),Some(values))=(report["reviewed_variables"].as_array(),report["case"]["values"].as_array()){
+                        for (v,x) in vars.iter().zip(values){
+                            ui.label(format!("{}: {} {} · reviewed bounds {} · {}",text(&v["id"]),text(x),text(&v["unit"]),text(&v["reviewed_bounds"]),text(&v["source"])));
+                        }
+                    }
+                });
+            }
+            ui.small("Matching a previous calculation is independent of satisfying the engineering limits.");
+            for w in [&item["a"],&item["b"]]{
+                if let Some(f)=key(&w["face"]){
+                    if ui.small_button(format!("Nominal witness {} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}
+                }
+            }
             ui.label(text(&report["status"]));
             ui.small("Exact perturbed witness points are overlaid separately from the rigidly moved mesh. No local manufactured surface mesh or collision proof.");
         }
@@ -492,6 +526,33 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
             ui.label(format!("Evidence: {}",text(&item["evidence"])));
             ui.colored_label(Color32::YELLOW,"No solve performed on revised model; previous solver results are invalid.");
             ui.label(format!("Process review required: {}",text(&report["process_review_required_for_variables"])));
+            let revision=&report["structural_revision"];
+            if revision.is_object(){
+                ui.label(format!("Conflict findings added {} · removed {} · retained {}",
+                    revision["added_finding_keys"].as_array().map_or(0,Vec::len),
+                    revision["removed_finding_keys"].as_array().map_or(0,Vec::len),
+                    revision["retained_finding_keys"].as_array().map_or(0,Vec::len)));
+                if revision["requires_conflict_resolution_before_use"]==true{
+                    ui.colored_label(Color32::YELLOW,"Revised scenario still contains structural conflicts.");
+                }
+                ui.collapsing("Conflict changes",|ui|{
+                    for (label,k) in [("Added","added_finding_keys"),("Removed","removed_finding_keys"),("Retained","retained_finding_keys")]{
+                        for f in revision[k].as_array().into_iter().flatten(){
+                            ui.label(format!("{label}: {} · measurements {} · contacts {}",text(&f["kind"]),text(&f["measurement_ids"]),text(&f["contact_ids"])));
+                        }
+                    }
+                });
+                for impact in revision["impacts"].as_array().into_iter().flatten().filter(|v|v["edit_category"]==item["category"]&&v["object_id"]==item["object_id"]){
+                    ui.collapsing("Related model objects",|ui|{
+                        ui.label(format!("Targets before {} · after {}",text(&impact["before_related_target_ids"]),text(&impact["after_related_target_ids"])));
+                        ui.label(format!("Variables {} · contacts {}",text(&impact["affected_variable_ids"]),text(&impact["affected_contact_ids"])));
+                        for face in impact["affected_faces"].as_array().into_iter().flatten(){
+                            if let Some(f)=key(face){if ui.small_button(format!("Nominal face {} #{}",f.occurrence_key,f.topology_id)).clicked(){*selected=Some(f);show_geometry=true;}}
+                        }
+                    });
+                }
+                ui.small("Structural reachability is not a numerical sensitivity or feasibility result.");
+            }
         }
         Job::ParametricKnowledge=>{
             ui.heading("Reviewed knowledge suggestion");

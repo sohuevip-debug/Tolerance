@@ -1475,6 +1475,14 @@ impl Workbench{
             ui.small("Export is for subsequent analysis only; missing observations remain unknown.");
         }
         if matches!(r.job,Job::ParametricReview|Job::ParametricScenarioEdit){
+            if r.job==Job::ParametricReview{
+                if content["requires_scalar_conflict_resolution_before_use"]==true{
+                    ui.colored_label(egui::Color32::YELLOW,"Review contains scalar conflicts. Resolve before numerical use.");
+                }
+                if content["scope_coverage_gaps_reported"]==true{
+                    ui.label(format!("Review scope gaps: {} unselected pairs; omitted occurrences: {}",content["unselected_ranked_pairs"],content["unselected_occurrences"]));
+                }
+            }
             let model=if r.job==Job::ParametricReview{&content["propagation_scenario"]}else{&content["scenario"]};
             if model.is_object(){
                 ui.collapsing("Prepare explicit numerical revision",|ui|{
@@ -1588,7 +1596,9 @@ impl Workbench{
             }
         }
         if r.job==Job::ParametricWorkflow{
-            for (label,k) in [("Export reviewed pose scenario","pose_scenario"),("Export reviewed propagation scenario","propagation_scenario")]{
+            let correction=content["review"]["requires_scalar_conflict_resolution_before_use"]==true;
+            let labels=if correction{["Export pose correction snapshot","Export propagation correction snapshot"]}else{["Export reviewed pose scenario","Export reviewed propagation scenario"]};
+            for (label,k) in [(labels[0],"pose_scenario"),(labels[1],"propagation_scenario")]{
                 if let Some(v)=content["review"].get(k).filter(|v|v.is_object()){
                     if ui.button(label).clicked(){
                         match self.project.report_current().and_then(|ok|if ok{save_json(&format!("{k}.json"),v)}else{Err("report inputs changed; rerun workflow".into())}){
