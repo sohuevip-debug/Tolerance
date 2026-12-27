@@ -29,7 +29,7 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),JointPolicy(shared_review::PolicyDraft),JointPolicyAttachment(joint_review::Attachment),JointProcess(joint_review::ProcessDraft),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),SharedDraft(shared_review::Draft),SharedAttachment(shared_review::Attachment),SharedPolicy(shared_review::PolicyDraft),SharedPolicyAttachment(shared_review::Attachment),SpatialReview(joint_review::SpatialDraft),SpatialAttachment(joint_review::Attachment),JointReview(joint_review::JointDraft),JointAttachment(joint_review::Attachment),JointPolicy(shared_review::PolicyDraft),JointPolicyAttachment(joint_review::Attachment),JointProcess(joint_review::ProcessDraft),GdtHandoff(wb::gdt_handoff::Completed),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
@@ -179,6 +179,13 @@ impl Workbench{
             Ok(Finished::CaseSummary(v))=>{
                 self.case_summary=Some(v);self.show_case_summary=true;self.show_report=true;self.show_native=false;self.page=Page::Report;
                 self.status="Reviewed case summary refreshed; counts are independent, not joint yield.".into();
+            }
+            Ok(Finished::GdtHandoff(c))=>{
+                self.project.casebook.active=None;
+                self.project.jobs.insert(c.job,vec![c.request_path]);
+                self.job=c.job;self.family=c.job.family();
+                self.project.record_report(c.report);self.finish_report();
+                self.status=format!("{} completed; handoff archive: {}. Calculation only, not engineering release.",c.job.label(),c.directory.display());
             }
             Ok(Finished::CaseExport(p))=>self.status=format!("Exported refreshed engineering evidence {}",p.display()),
             Ok(Finished::Overview(v))=>{self.overview=Some(v);self.status="Evidence inventory refreshed; current means source stamps matched, not engineering approval.".into();}
@@ -386,6 +393,42 @@ impl Workbench{
     fn prepare_joint_policy(&mut self,ui:&mut egui::Ui){
         let p=self.project.clone();let ctx=ui.ctx().clone();self.shared_policy=None;self.policy_confirmed=false;
         self.start(&ctx,move||joint_review::prepare_policy(&p).map(Finished::JointPolicy));
+    }
+    fn gdt_handoff_controls(&mut self,ui:&mut egui::Ui){
+        use wb::gdt_handoff::{self,Stage};
+        let stages:Vec<_>=gdt_handoff::available(&self.project).collect();
+        if stages.is_empty(){return}
+        let mut export:Option<Stage>=None;let mut acquire=false;let mut calculate=false;
+        ui.collapsing("Observed GD&T workflow",|ui|{
+            ui.small("Reuse current source reports and exact request bytes. Geometry, cases and specifications stay locked except for the explicitly editable fields.");
+            ui.menu_button("Export next reviewed handoff",|ui|{
+                for stage in &stages{
+                    if ui.button(stage.label()).clicked(){export=Some(*stage);ui.close();}
+                }
+            });
+            if stages.contains(&Stage::Intake)&&ui.button("Export external acquisition instructions").clicked(){acquire=true;}
+            ui.small("Complete only the editable JSON fields. Missing observations stay unknown; new process records require independent external evidence.");
+            if ui.button("Run completed handoff (confirm reviewed inputs)").clicked(){calculate=true;}
+            ui.small("Running evaluates the supplied evidence only. It does not approve PMI, specifications, manufacturing routes or production yield.");
+        });
+        if let Some(stage)=export{
+            if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("gdt-reviewed-handoff.json").save_file(){
+                let p=self.project.clone();let ctx=ui.ctx().clone();
+                self.start(&ctx,move||{let draft=gdt_handoff::prepare(&p,stage)?;wb::write_json(&path,&draft)?;Ok(Finished::CaseExport(path))});
+            }
+        }else if acquire{
+            if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("gdt-acquisition-instructions.json").save_file(){
+                let p=self.project.clone();let ctx=ui.ctx().clone();
+                self.start(&ctx,move||{let packet=gdt_handoff::acquisition_packet(&p)?;wb::write_json(&path,&packet)?;Ok(Finished::CaseExport(path))});
+            }
+        }else if calculate{
+            if let Some(path)=pick_json(){
+                if let Some(parent)=rfd::FileDialog::new().set_title("Select evidence archive parent directory").pick_folder(){
+                    let p=self.project.clone();let ctx=ui.ctx().clone();
+                    self.start(&ctx,move||gdt_handoff::calculate(&p,&path,&parent).map(Finished::GdtHandoff));
+                }
+            }
+        }
     }
     fn joint_process_controls(&mut self,ui:&mut egui::Ui){
         let available=self.project.report.iter().chain(self.project.report_history.iter()).any(|r|r.job==Job::JointFit);
@@ -844,7 +887,7 @@ impl Workbench{
                 if self.project.report.as_ref().is_some_and(|r|matches!(r.job,Job::AutoModel|Job::DraftAxial|Job::DraftRadial))&&ui.button("Review candidate targets").clicked(){self.page=Page::Target;self.show_report=false;self.show_native=false;}
                 if self.report_current&&self.project.report.as_ref().is_some_and(|r|r.job==Job::Shared)&&ui.button("Prepare shared allocation policy").clicked(){self.prepare_shared_policy(ui);}
                 if self.report_current&&self.project.report.as_ref().is_some_and(|r|r.job==Job::JointFit)&&ui.button("Prepare joint allocation policy").clicked(){self.prepare_joint_policy(ui);}
-                self.joint_process_controls(ui);
+                self.joint_process_controls(ui);self.gdt_handoff_controls(ui);
                 self.case_controls(ui);
                 if !self.project.casebook.cases.is_empty()&&ui.button("Independent target summary").clicked(){self.refresh_case_summary(ui);}
                 self.route_evidence(ui);

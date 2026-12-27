@@ -147,3 +147,71 @@ pub fn read(path:&Path)->Result<(Handoff,Stamp),String>{
     if stamp(path)?!=before{return Err("handoff changed while reading".into())}
     Ok((draft,before))
 }
+
+#[derive(Debug)]
+pub struct Completed{pub job:Job,pub request_path:std::path::PathBuf,pub directory:std::path::PathBuf,pub report:Report}
+/// Explicitly invoked by the operator. Archives the exact completed handoff,
+/// canonical solver request and calculation evidence without replacing any
+/// prior request. No decision, specification or manufacturing route is released.
+pub fn calculate(project:&Project,path:&Path,parent:&Path)->Result<Completed,String>{
+    let (draft,external)=read(path)?;
+    let request=compile(project,&draft)?;
+    let directory=parent.join(format!("gdt-handoff-{}",super::nonce()));
+    std::fs::create_dir(&directory).map_err(|e|format!("create handoff archive: {e}"))?;
+    let request_path=directory.join("request.json");
+    super::write_json(&directory.join("reviewed-handoff.json"),&draft)?;
+    super::write_json(&request_path,&request)?;
+    let request_stamp=stamp(&request_path)?;
+    let archive_stamp=stamp(&directory.join("reviewed-handoff.json"))?;
+    let job=draft.stage.destination();
+    let mut next=project.clone();
+    next.jobs.insert(job,vec![request_path.clone()]);
+    next.casebook.active=None;
+    let report=super::run(&next,job)?;
+    if stamp(path)?!=external||compile(project,&draft)?!=request||report.inputs.get(3)!=Some(&request_stamp)||
+        read_json::<Value>(&request_path,MAX_JSON)?!=request||stamp(&directory.join("reviewed-handoff.json"))?!=archive_stamp{
+        return Err("reviewed handoff or source inputs changed during calculation; result not attached".into())
+    }
+    let audit=json!({"schema_version":1,"stage":draft.stage,"source":draft.source,
+        "external_handoff_input":external,"archived_handoff":archive_stamp,
+        "request":request_stamp,"output_report_sha256":report_hash(&report)?,
+        "decision_status":"calculation_only_not_engineering_release"});
+    super::write_json(&directory.join("report.json"),&report)?;
+    super::write_json(&directory.join("provenance.json"),&audit)?;
+    if !next.report_is_current(&report)?{return Err("calculation inputs changed before attachment".into())}
+    Ok(Completed{job,request_path,directory,report})
+}
+/// Export acquisition instructions, not fabricated observations. The receiving
+/// metrology/simulation adapter must provide its own evidence and observations.
+pub fn acquisition_packet(project:&Project)->Result<Value,String>{
+    let r=current(project,Job::ParametricGdtProcessPlan)?;
+    let template=required_payload(r,"evaluation_template")?;
+    let routes=template["routes"].as_array().ok_or("missing planned routes")?;
+    let records=r.payload["observation_requests"].as_array().ok_or("missing acquisition requests")?;
+    let order=r.payload["variable_order"].as_array().ok_or("missing solver variable order")?;
+    let analysis=&template["analysis"];
+    let joint=match analysis["kind"].as_str(){Some("individual")=>&analysis["request"],Some("pattern")=>&analysis["request"]["analysis"],_=>return Err("unsupported acquisition analysis".into())};
+    let variables=joint["model"]["variables"].as_array().ok_or("missing variable definitions and units")?;
+    if variables.len()!=order.len()||variables.iter().zip(order).any(|(v,id)|v.get("id")!=Some(id)){return Err("acquisition variable order mismatch".into())}
+    let mut by_case=BTreeMap::new();
+    for record in records{
+        let id=record["case_id"].as_str().ok_or("missing planned case identity")?;
+        if by_case.insert(id,record).is_some(){return Err("duplicate acquisition case".into())}
+    }
+    let mut packets=Vec::new();
+    for route in routes{
+        let id=route["id"].as_str().ok_or("missing planned route identity")?;
+        let ids=route["case_ids"].as_array().ok_or("missing route membership")?;
+        let mut cases=Vec::new();
+        for case in ids{
+            let case_id=case.as_str().ok_or("invalid planned case identity")?;
+            cases.push(by_case.remove(case_id).ok_or("missing or repeated route acquisition case")?);
+        }
+        packets.push(json!({"route_id":id,"acquisition_source_required":true,"cases":cases}));
+    }
+    if !by_case.is_empty()||!project.report_is_current(r)?{return Err("unassigned planned cases or stale plan".into())}
+    Ok(json!({"schema_version":1,"document_key":r.document_key,"plan_report_sha256":report_hash(r)?,
+        "variable_order":order,"variable_definitions":variables,"observation_length_unit":"mm","routes":packets,
+        "scope":"acquisition_instructions_only_no_measurements_or_predictions",
+        "return_contract":"Complete the source-locked intake handoff editable.batches using exact route and case IDs, signed variable vectors and external evidence."}))
+}
