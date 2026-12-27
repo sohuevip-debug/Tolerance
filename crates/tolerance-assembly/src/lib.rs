@@ -280,3 +280,5 @@ pub mod parametric_model_review;
 pub mod parametric_allocation;
 
 pub mod parametric_allocation_advice;
+
+pub mod parametric_risk;

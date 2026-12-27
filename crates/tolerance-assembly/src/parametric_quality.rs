@@ -60,6 +60,10 @@ pub struct Report{
     pub gaussian_model_wilson_95:Option<[f64;2]>,
     pub simulated_model_wilson_95:Option<[f64;2]>,
     pub measurements:Vec<MeasurementQuality>,
+    /// Diagonal = failures of this measurement; off-diagonal = co-failures.
+    pub resolved_failure_cooccurrence:Vec<Vec<usize>>,
+    /// Index k counts resolved records failing exactly k measurements.
+    pub resolved_failure_count_histogram:Vec<usize>,
     pub resolved_input_covariance:Option<Vec<Vec<f64>>>,
     pub resolved_measurement_covariance_mm2:Option<Vec<Vec<f64>>>,
     pub traces:Vec<ProcessTrace>,pub omitted_trace_records:usize,
@@ -84,6 +88,8 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let mut moments:Vec<Moments>=(0..m).map(|_|Moments::default()).collect();
     let mut associations:Vec<Vec<Association>>=(0..m).map(|_|(0..n).map(|_|Association::default()).collect()).collect();
     let mut outputs=vec![Vec::<f64>::new();m];let mut per_fail=vec![0usize;m];
+    let mut below=vec![0usize;m];let mut above=vec![0usize;m];let mut exclusive=vec![0usize;m];
+    let mut cofailure=vec![vec![0usize;m];m];let mut failure_histogram=vec![0usize;m+1];
     let mut cv_in=Covariance::new(n)?;let mut cv_out=Covariance::new(m)?;
     let mut outside=0usize;let mut unresolved=0usize;let mut pass=0usize;let mut fail=0usize;
     let mut cold_retries=0usize;let mut index=0usize;let mut traces=Vec::new();let mut omitted=0usize;
@@ -100,15 +106,23 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
             unresolved+=1;trace(ProcessTrace{record_index:i,values:x.to_vec(),classification:"unresolved_local_model",
                 failed_measurements:vec![],diagnostic:r.diagnostic.clone().or_else(||Some(r.status.into()))});return Ok(())
         };
-        if v.len()!=m{return Err("unexpected process measurement count".into())}
+        if v.len()!=m||v.iter().zip(&s.model.measurements).any(|(x,y)|x.id!=y.id){return Err("unexpected process measurement identity".into())}
         let y:Vec<_>=v.iter().map(|v|v.value_mm).collect();
         cv_in.add(x)?;cv_out.add(&y)?;
-        let mut failed=Vec::new();
+        let mut failed=Vec::new();let mut failed_indices=Vec::new();
         for (j,v) in v.iter().enumerate(){
             moments[j].add(v.value_mm)?;outputs[j].push(v.value_mm);
             for (k,val) in x.iter().enumerate(){associations[j][k].add(*val,v.value_mm)?}
-            if !v.within_limits{per_fail[j]+=1;failed.push(v.id.clone());}
+            if !v.within_limits{
+                per_fail[j]+=1;failed.push(v.id.clone());failed_indices.push(j);
+                if v.value_mm<s.model.measurements[j].limits_mm[0]{below[j]+=1;}
+                else if v.value_mm>s.model.measurements[j].limits_mm[1]{above[j]+=1;}
+                else{return Err("inconsistent measurement limit classification".into())}
+            }
         }
+        failure_histogram[failed_indices.len()]+=1;
+        if failed_indices.len()==1{exclusive[failed_indices[0]]+=1;}
+        for &i in &failed_indices{for &j in &failed_indices{cofailure[i][j]+=1;}}
         if failed.is_empty(){pass+=1}else{
             fail+=1;trace(ProcessTrace{record_index:i,values:x.to_vec(),classification:"locally_resolved_measurement_out_of_limits",
                 failed_measurements:failed,diagnostic:None});
@@ -118,7 +132,8 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let resolved=pass+fail;let unknown=outside+unresolved;
     if index!=meta.records||resolved+unknown!=index{return Err("process record accounting mismatch".into())}
     let measurements=s.model.measurements.iter().enumerate().map(|(i,q)|MeasurementQuality{
-        id:q.id.clone(),limits_mm:q.limits_mm,locally_resolved_records:resolved,observed_out_of_limits:per_fail[i],
+        id:q.id.clone(),limits_mm:q.limits_mm,locally_resolved_records:resolved,observed_out_of_limits:per_fail[i],observed_below_limit:below[i],
+        observed_above_limit:above[i],exclusive_failure_records:exclusive[i],
         conditional_pass_fraction:(resolved>0).then(||(resolved-per_fail[i]) as f64/resolved as f64),
         observed_mean_mm:moments[i].mean(),observed_sample_sigma_mm:moments[i].sigma(),observed_range_mm:moments[i].range(),
         observed_p05_p50_p95_mm:quantiles(&mut outputs[i]),pearson_by_variable:associations[i].iter().map(|a|a.pearson()).collect(),
@@ -131,6 +146,6 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         in_box:index-outside,out_of_box:outside,locally_resolved:resolved,unresolved_in_box:unresolved,
         accepted:pass,rejected:fail,cold_retries,resolved_only_pass_fraction:(resolved>0).then(||pass as f64/resolved as f64),
         all_records_pass_fraction_bounds:[pass as f64/index as f64,(pass+unknown) as f64/index as f64],
-        gaussian_model_wilson_95,simulated_model_wilson_95,measurements,resolved_input_covariance:cv_in.sample_matrix(),
+        gaussian_model_wilson_95,simulated_model_wilson_95,measurements,resolved_failure_cooccurrence:cofailure,resolved_failure_count_histogram:failure_histogram,resolved_input_covariance:cv_in.sample_matrix(),
         resolved_measurement_covariance_mm2:cv_out.sample_matrix(),traces,omitted_trace_records:omitted})
 }
