@@ -27,11 +27,11 @@ impl Page{
     fn label(self)->&'static str{match self{Self::Model=>"Open model",Self::Target=>"Analysis target",Self::Analyze=>"Automatic analysis",Self::Optimize=>"Tolerance optimization",Self::Report=>"Engineering report"}}
 }
 enum Finished{
-    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
+    Geometry(Geometry,bool,bool),Imported(GeometryFiles,Geometry,wb::NativeOrigin),Report(Report),Guided(Vec<Report>),Overview(wb::guided::Overview),CandidateReview(ReviewSession),CandidateAttachment(Case),CaseActivated(casebook::Activation),CaseCalculated(casebook::Completed),CaseSummary(casebook::Summary),CaseExport(PathBuf),Selection(wb::SelectedDraft),Native(wb::NativeCheck),
 }
 struct Workbench{
     project:Project,path:Option<PathBuf>,geometry:Option<Geometry>,preview:Option<Preview>,shaded:Option<shaded::Shaded>,show_shaded:bool,pose_shaded:Option<shaded::Shaded>,show_pose:bool,pose_error:Option<String>,replay_nominal:bool,
-    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,overview:Option<wb::guided::Overview>,candidate_review:Option<ReviewSession>,worker:Option<Receiver<Result<Finished,String>>>,
+    selected:Option<FaceKey>,job:Job,page:Page,goal:Goal,phase:Phase,expert:bool,family:Family,acknowledged:bool,overview:Option<wb::guided::Overview>,candidate_review:Option<ReviewSession>,case_summary:Option<casebook::Summary>,show_case_summary:bool,worker:Option<Receiver<Result<Finished,String>>>,
     status:String,report_current:bool,revision:String,view:View,zoom:f32,face_filter:String,
     report_item:usize,editor:String,editor_title:String,show_report:bool,
     start_face:Option<FaceKey>,end_face:Option<FaceKey>,reverse_dimension:bool,target_source:String,dimension:Option<wb::SelectedDraft>,
@@ -39,7 +39,7 @@ struct Workbench{
     show_native:bool,native_current:bool,native_scope:wb::NativeScope,native_threshold:String,native_budget:u64,native_index:usize,native_only_findings:bool,native_pair:Option<[String;2]>,
 }
 impl Default for Workbench{fn default()->Self{Self{project:Project::default(),path:None,geometry:None,preview:None,shaded:None,show_shaded:true,pose_shaded:None,show_pose:false,pose_error:None,replay_nominal:false,selected:None,
-    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
+    job:Job::Inspect,page:Page::Model,goal:Goal::Unified,phase:Phase::Draft,expert:false,family:Family::Geometry,acknowledged:false,overview:None,candidate_review:None,case_summary:None,show_case_summary:false,worker:None,status:"Open a project or attach Drafton exchange files.".into(),report_current:false,
     revision:String::new(),view:View::Iso,zoom:1.,face_filter:String::new(),report_item:0,editor:String::new(),editor_title:String::new(),show_report:false,start_face:None,end_face:None,reverse_dimension:false,target_source:String::new(),dimension:None,
     report_section:0,network_state:network::State::default(),show_native:false,native_current:false,native_scope:wb::NativeScope::Nominal,native_threshold:String::new(),native_budget:1000,native_index:0,native_only_findings:true,native_pair:None}}}
 fn pick_json()->Option<PathBuf>{rfd::FileDialog::new().add_filter("JSON",&["json"]).pick_file()}
@@ -74,7 +74,7 @@ fn face_keys(value:&Value,out:&mut Vec<FaceKey>,budget:&mut usize){
 }
 impl Workbench{
     fn clear_geometry(&mut self){self.geometry=None;self.preview=None;self.shaded=None;self.selected=None;self.start_face=None;self.end_face=None;self.dimension=None;self.project.document_key=None;self.project.casebook.active=None;self.project.geometry_stamps.clear();self.project.native_origin=None;self.invalidate_report()}
-    fn invalidate_report(&mut self){self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
+    fn invalidate_report(&mut self){self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;self.acknowledged=false;self.overview=None;self.native_current=false;self.native_pair=None;self.show_native=false;self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.project.invalidate();self.report_current=false;self.editor.clear();self.editor_title.clear();}
     fn refresh_pose_preview(&mut self){
         self.pose_shaded=None;self.show_pose=false;self.pose_error=None;self.replay_nominal=false;
         if !self.report_current{return}
@@ -92,7 +92,7 @@ impl Workbench{
         self.worker=Some(rx);self.status="Working in background…".into();
     }
     fn load(&mut self,ctx:&egui::Context){
-        self.candidate_review=None;
+        self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;
         let p=self.project.clone();self.acknowledged=false;self.overview=None;self.report_current=false;self.native_current=false;self.native_pair=None;
         self.start(ctx,move||{let g=wb::load_geometry(&p.geometry)?;let current=p.report_current().unwrap_or(false);let native=p.native_check_current().unwrap_or(false);Ok(Finished::Geometry(g,current,native))});
     }
@@ -130,6 +130,11 @@ impl Workbench{
                     self.status="Case calculation archived independently. Review results and save the project.".into();
                 }else{self.status="Case no longer exists in project; report file retained.".into();}
             }
+            Ok(Finished::CaseSummary(v))=>{
+                self.case_summary=Some(v);self.show_case_summary=true;self.show_report=true;self.show_native=false;self.page=Page::Report;
+                self.status="Reviewed case summary refreshed; counts are independent, not joint yield.".into();
+            }
+            Ok(Finished::CaseExport(p))=>self.status=format!("Exported refreshed case inventory {}",p.display()),
             Ok(Finished::Overview(v))=>{self.overview=Some(v);self.status="Evidence inventory refreshed; current means source stamps matched, not engineering approval.".into();}
             Ok(Finished::Guided(reports))=>{
                 let count=reports.len();for r in reports{self.project.record_report(r);}
@@ -157,7 +162,7 @@ impl Workbench{
         if let Some(r)=report{self.project.record_report(r);self.finish_report();}
     }
     fn finish_report(&mut self){
-        self.candidate_review=None;
+        self.case_summary=None;self.show_case_summary=false;self.candidate_review=None;
         self.overview=None;
         if self.project.native_check.as_ref().is_some_and(|c|c.scope!=wb::NativeScope::Nominal){self.native_current=false;self.native_pair=None;}
         self.show_native=false;self.report_current=self.project.report.is_some();self.refresh_pose_preview();
@@ -262,6 +267,64 @@ impl Workbench{
                 }
             }
             ui.small("Unified request defaults are editable search bounds, not tolerance requirements.");
+        }
+    }
+    fn refresh_case_summary(&mut self,ui:&mut egui::Ui){
+        let p=self.project.clone();let ctx=ui.ctx().clone();
+        self.case_summary=None;
+        self.start(&ctx,move||Ok(Finished::CaseSummary(casebook::summarize(&p))));
+    }
+    fn case_summary_ui(&mut self,ui:&mut egui::Ui){
+        ui.heading("Independent reviewed target results");
+        ui.horizontal_wrapped(|ui|{
+            if ui.button("Refresh evidence").clicked(){self.refresh_case_summary(ui);}
+            if ui.button("Export refreshed JSON").clicked(){
+                if let Some(path)=rfd::FileDialog::new().add_filter("JSON",&["json"]).set_file_name("reviewed-case-summary.json").save_file(){
+                    let p=self.project.clone();let ctx=ui.ctx().clone();
+                    self.start(&ctx,move||{
+                        wb::write_json(&path,&casebook::summarize(&p))?;
+                        Ok(Finished::CaseExport(path))
+                    });
+                }
+            }
+            if ui.button("Current analysis report").clicked(){self.show_case_summary=false;}
+        });
+        let Some(summary)=&self.case_summary else{ui.label("Refresh the independent case inventory.");return};
+        ui.small("Snapshot verified at refresh. External edits require another refresh.");
+        ui.label(format!("Current: {} · No result: {} · Unavailable: {}",summary.current_count,summary.no_result_count,summary.unavailable_count));
+        ui.label(format!("Individual worst-case checks: {} within limits · {} outside limits",summary.individual_within_limits,summary.individual_outside_limits));
+        ui.small(summary.limitations);
+        let mut open=None;
+        egui::ScrollArea::both().show(ui,|ui|{
+            egui::Grid::new("case_result_table").striped(true).show(ui,|ui|{
+                for h in ["Target","State","Nominal mm","Worst interval mm","Limits mm","Lower / upper margin mm","Evidence"]{ui.strong(h);}
+                ui.end_row();
+                for row in &summary.cases{
+                    ui.vertical(|ui|{ui.label(&row.label);ui.small(row.job.label());});
+                    match &row.limits{
+                        Some(m)=>{
+                            ui.colored_label(if m.worst_case_pass{Color32::LIGHT_BLUE}else{Color32::YELLOW},if m.worst_case_pass{"Within individual limits"}else{"Outside individual limits"});
+                            ui.label(format!("{:+.6}",m.nominal_mm));
+                            ui.label(format!("[{:+.6}, {:+.6}]",m.worst_interval_mm[0],m.worst_interval_mm[1]));
+                            ui.label(format!("[{:+.6}, {:+.6}]",m.acceptance_limits_mm[0],m.acceptance_limits_mm[1]));
+                            ui.label(format!("{:+.6} / {:+.6}",m.lower_margin_mm,m.upper_margin_mm));
+                            if ui.small_button("Open result").on_hover_text(m.interpretation).clicked(){open=Some(row.directory.clone());}
+                        }
+                        None=>{
+                            ui.vertical(|ui|{
+                                ui.label(match row.state{casebook::ResultState::NoResult=>"No result",casebook::ResultState::Unavailable=>"Unavailable",casebook::ResultState::Current=>"No metrics"});
+                                if let Some(reason)=&row.reason{ui.small(reason);}
+                            });
+                            for _ in 0..5{ui.label("—");}
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(id)=open{
+            let p=self.project.clone();let ctx=ui.ctx().clone();
+            self.start(&ctx,move||casebook::activate(&p,&id).map(Finished::CaseActivated));
         }
     }
     fn case_controls(&mut self,ui:&mut egui::Ui){
@@ -521,8 +584,9 @@ impl Workbench{
                 ui.small("Review source, limitations and approval state in the report view.");
                 if self.project.report.as_ref().is_some_and(|r|matches!(r.job,Job::AutoModel|Job::DraftAxial|Job::DraftRadial))&&ui.button("Review candidate targets").clicked(){self.page=Page::Target;self.show_report=false;self.show_native=false;}
                 self.case_controls(ui);
+                if !self.project.casebook.cases.is_empty()&&ui.button("Independent target summary").clicked(){self.refresh_case_summary(ui);}
                 self.route_evidence(ui);
-                if ui.button("Show report").clicked(){self.show_report=true;self.show_native=false;}
+                if ui.button("Show report").clicked(){self.show_report=true;self.show_native=false;self.show_case_summary=false;}
             }
         }
         ui.separator();
@@ -1033,7 +1097,7 @@ impl eframe::App for Workbench{
             });
             ui.separator();
             if self.show_native{ui.add_enabled_ui(!busy,|ui|self.native_ui(ui));}
-            else if self.show_report{ui.add_enabled_ui(!busy,|ui|self.report_ui(ui));}
+            else if self.show_report{ui.add_enabled_ui(!busy,|ui|{if self.show_case_summary{self.case_summary_ui(ui)}else{self.report_ui(ui)}});}
             else if self.show_pose&&self.report_current&&self.pose_shaded.is_some(){
                 if self.project.report.as_ref().is_some_and(|r|r.job==Job::RigidQuality){
                     ui.small("Representative measured sample: rigid occurrence motion only; local manufactured face offsets are not applied to display triangles.");
