@@ -41,9 +41,28 @@ pub struct Request{pub comparison:compare::Request,pub review:Review}
 #[derive(Debug,Serialize)]
 pub struct Gate{pub name:&'static str,pub satisfied:bool,pub observed:String,pub required:String}
 #[derive(Debug,Serialize)]
+pub struct TargetReviewEvidence{
+    pub measurement_id:String,pub conservative_pass_change_bounds:[f64;2],
+    pub observed_recoveries:usize,pub observed_regressions:usize,
+    pub lower_to_upper_violations:usize,pub upper_to_lower_violations:usize,
+    pub after_pass_lower_bound:f64,pub after_required_pass_fraction:f64,
+    pub worst_paired_margin_before_mm:Option<f64>,pub worst_paired_margin_after_mm:Option<f64>,
+    pub has_observed_regression:bool,pub conservative_non_degradation_established:bool,
+}
+#[derive(Debug,Serialize)]
+pub struct ReviewAdvisories{
+    pub targets:Vec<TargetReviewEvidence>,
+    pub records_with_fewer_simultaneous_violations:usize,
+    pub records_with_more_simultaneous_violations:usize,
+    pub records_with_unchanged_violation_count:usize,
+    pub violation_count_change_unknown:usize,
+    pub requires_target_tradeoff_review:bool,
+}
+#[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub reviewer:String,pub source:String,pub status:&'static str,pub basis:&'static str,
     pub gates:Vec<Gate>,pub decisions:Vec<Decision>,pub comparison:compare::Report,
+    pub advisories:ReviewAdvisories,
     pub revised_scenario:Option<revision::Report>,pub requires_new_process_evidence:bool,
     pub requires_reanalysis_before_engineering_release:bool,pub cad_or_pmi_modified:bool,
 }
@@ -98,6 +117,29 @@ pub fn evaluate(exchange:&Exchange,r:Request)->Result<Report,String>{
         Gate{name:"observed_joint_regression_limit",satisfied:regressions<=maximum_observed_joint_regressions,
             observed:regressions.to_string(),required:format!("at most {maximum_observed_joint_regressions}")},
     ];
+    // Global pass fraction can improve while an individual target suffers.
+    // Surface those tradeoffs without silently substituting new policy gates.
+    let targets:Vec<_>=comparison.targets.iter().map(|t|{
+        let sides=&t.limit_side_transition_counts;
+        TargetReviewEvidence{measurement_id:t.measurement_id.clone(),
+            conservative_pass_change_bounds:t.pass.paired_pass_fraction_change_bounds,
+            observed_recoveries:t.pass.observed_recoveries,observed_regressions:t.pass.observed_regressions,
+            lower_to_upper_violations:sides[0][2],upper_to_lower_violations:sides[2][0],
+            after_pass_lower_bound:t.pass.after_pass_fraction_bounds[0],after_required_pass_fraction:t.required_pass_fraction,
+            worst_paired_margin_before_mm:t.worst_paired_before_margin_mm,worst_paired_margin_after_mm:t.worst_paired_after_margin_mm,
+            has_observed_regression:t.pass.observed_regressions>0,
+            conservative_non_degradation_established:t.pass.paired_pass_fraction_change_bounds[0]>=0.0}
+    }).collect();
+    let m=targets.len();let hist=&comparison.paired_violation_count_change_histogram;
+    if hist.len()!=2*m+1{return Err("invalid paired violation histogram shape".into())}
+    let fewer=hist[..m].iter().sum::<usize>();let more=hist[m+1..].iter().sum::<usize>();
+    let requires_target_tradeoff_review=more>0||comparison.paired_violation_count_unknown>0||
+        targets.iter().any(|t|t.has_observed_regression||!t.conservative_non_degradation_established||
+            t.lower_to_upper_violations>0||t.upper_to_lower_violations>0||
+            t.worst_paired_margin_before_mm.zip(t.worst_paired_margin_after_mm).is_some_and(|(a,b)|b<a));
+    let advisories=ReviewAdvisories{targets,records_with_fewer_simultaneous_violations:fewer,
+        records_with_more_simultaneous_violations:more,records_with_unchanged_violation_count:hist[m],
+        violation_count_change_unknown:comparison.paired_violation_count_unknown,requires_target_tradeoff_review};
     let passed=gates.iter().all(|g|g.satisfied);
     let revised_scenario=if passed{
         if let (Some(rev),Some(model))=(requested_revision,model_snapshot){
@@ -113,6 +155,6 @@ pub fn evaluate(exchange:&Exchange,r:Request)->Result<Report,String>{
         "reviewed_domain_revision_prepared_new_analysis_required"
     }else{"sample_policy_process_allocation_reviewed_no_domain_revision"};
     Ok(Report{document_key:exchange.document_key.clone(),reviewer,source,status,
-        basis:"Fresh paired record evaluation against explicit review gates. Accepted offset scale is a process hypothesis, not a drawing tolerance. Optional independent domain changes are applied by existing revision validation only; comparison outcomes refer to the original domain. No manufacturing release or CAD/PMI modification.",
-        gates,decisions,comparison,revised_scenario,requires_new_process_evidence:true,requires_reanalysis_before_engineering_release:true,cad_or_pmi_modified:false})
+        basis:"Fresh paired record evaluation against explicit review gates. Accepted offset scale is a process hypothesis, not a drawing tolerance. Optional independent domain changes are applied by existing revision validation only; comparison outcomes refer to the original domain. Target trade-off advisories are separate from the explicit review gates and do not authorize changes. No manufacturing release or CAD/PMI modification.",
+        gates,decisions,comparison,advisories,revised_scenario,requires_new_process_evidence:true,requires_reanalysis_before_engineering_release:true,cad_or_pmi_modified:false})
 }
