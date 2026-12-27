@@ -117,3 +117,17 @@ pub fn overview(project:&Project,goal:Goal)->Overview{
     }
     Overview{goal,document_key:project.document_key.clone(),rows}
 }
+
+/// Only known source/template pairs are routable. Arbitrary report JSON must
+/// not be guessed into a solver request by filename or semantic similarity.
+pub fn template_destination(source:Job,template:&str)->Option<(Job,usize)>{
+    use Job::*;
+    match (source,template){
+        (FloatingJointAllocation,"joint-allocation-review.json")=>Some((FloatingJointAllocationReview,0)),
+        (FloatingJointAllocationReview,"joint-allocation-rebuild.json")=>Some((FloatingJointAllocationRebuild,0)),
+        (FloatingObservedCover,"observed-route-options.json")=>Some((FloatingObservedRouteOptions,0)),
+        (ParametricReviewPacket,"semantic-review-round.json")=>Some((ParametricReviewRound,0)),
+        (ParametricExtremes,"controlling-case-replay.json")=>Some((ParametricReplay,0)),
+        _=>None,
+    }
+}

@@ -849,3 +849,10 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Observed-route tradeoff workbench (development only)
 - Add 80th job and prepare incomplete cost comparison from stamped current observed cover assessment. All cost amounts, thresholds, evidence and acknowledgement unset; no fabricated defaults. Display eligible Pareto, route cost, finite numerical fraction and unknown gates with engineering summary and nominal target links. No tests or automatic route selection.
+
+### Goal-oriented workbench and engineering handoff (development only)
+- Keep 80 CLI jobs and their existing engines. Default desktop ribbon: Open model, Analysis target, Automatic analysis, Tolerance optimization, Engineering report. Nine expert families are opt-in; no flat 80-task list.
+- Six goals (unified discovery, axial, radial, spatial, parametric, floating) select bounded discovery, draft, reviewed calculation or optimization routes. Require the original job inputs; never substitute an unreviewed draft for an approved scenario. Unified discovery does not auto-approve or calculate an unspecified target. No route executes all jobs.
+- Reuse the existing stamped CLI service; verify input and executable identity across each stage and at route completion. Acknowledgement authorizes calculation, not engineering approval.
+- Maintain existing report history, precise face links and export. Explicit route evidence refresh distinguishes retained current, stale, unreadable and absent reports; current means input provenance, not manufacturing compliance. History is bounded.
+- Known reviewed-template source/destination pairs can save and attach a draft to the appropriate expert task; user retains explicit execution and review. Other JSON templates stay manual. No invented PMI, measurements, limits, manufacturing observations, or Drafton geometry engine changes. No build, testing or accuracy claims.

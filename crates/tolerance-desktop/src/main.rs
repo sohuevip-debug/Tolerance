@@ -792,6 +792,7 @@ impl Workbench{
             }
             if let Some(e)=&self.pose_error{ui.small(e);}
         }
+        let mut handoff=None;
         if !self.editor_title.is_empty(){
             ui.separator();ui.heading("Review template");ui.label("Enter explicit sources, limits and confirmations. Saving does not approve an analysis.");
             if let Ok(mut value)=serde_json::from_str::<Value>(&self.editor){
@@ -802,12 +803,35 @@ impl Workbench{
                 match serde_json::from_str::<Value>(&self.editor).map_err(|e|e.to_string()).and_then(|v|save_json(&self.editor_title,&v)){
                     Ok(Some(p))=>self.status=format!("Saved {}",p.display()),Ok(None)=>{},Err(e)=>self.status=e}
             }
+            if let Some((job,index))=wb::guided::template_destination(r.job,&self.editor_title){
+                if ui.button(format!("Save and attach to {}",job.label())).clicked(){
+                    let result=self.project.report_current().and_then(|current|{
+                        if !current{return Err("Source report changed; recreate the template".into())}
+                        let value=serde_json::from_str::<Value>(&self.editor).map_err(|e|e.to_string())?;
+                        save_json(&self.editor_title,&value)
+                    });
+                    match result{
+                        Ok(Some(path))=>handoff=Some((job,index,path)),
+                        Ok(None)=>{},Err(e)=>self.status=e,
+                    }
+                }
+                ui.small("Attachment only; inspect all required inputs before running the destination task.");
+            }
         }
         ui.separator();ui.heading("Record JSON");
         let raw=serde_json::to_string_pretty(item).unwrap_or_default();
         let text:String=raw.chars().take(50_000).collect();
         if text.len()<raw.len(){ui.label("Display capped; export contains complete report.");}
         egui::ScrollArea::vertical().show(ui,|ui|{ui.monospace(text);});
+        if let Some((job,index,path))=handoff{
+            if let Some(slot)=self.project.args_mut(job).get_mut(index){
+                *slot=path;
+                self.invalidate_report();
+                self.job=job;self.family=job.family();self.expert=true;self.page=Page::Analyze;
+                self.show_report=false;self.acknowledged=false;
+                self.status=format!("Attached draft request for {}. Review remaining inputs and run explicitly.",job.label());
+            }
+        }
     }
 }
 impl eframe::App for Workbench{
