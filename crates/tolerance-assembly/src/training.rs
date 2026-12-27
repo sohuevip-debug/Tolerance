@@ -39,6 +39,9 @@ pub struct TrainingReport {
     pub training_families:usize,
     pub held_out_families:usize,
     pub held_out:Metrics,
+    pub held_out_by_relation:BTreeMap<String,Metrics>,
+    pub held_out_by_family:BTreeMap<String,Metrics>,
+    pub relation_label_coverage:Vec<RelationCoverage>,
     #[serde(skip_serializing_if="Option::is_none")]
     pub reviewed_data:Option<Vec<ReviewedAudit>>,
     pub status:&'static str,
@@ -68,6 +71,31 @@ fn load_rows<'a>(groups:&'a [LabeledAssembly],scale:f64,docs:&mut BTreeSet<&'a s
 }
 fn sigmoid(x:f64)->f64{if x>=0.{1./(1.+(-x).exp())}else{let e=x.exp();e/(1.+e)}}
 fn ratio(n:usize,d:usize)->Option<f64>{(d>0).then(||n as f64/d as f64)}
+#[derive(Default)]
+struct Counts{tp:usize,fp:usize,tn:usize,fn_:usize}
+impl Counts{
+    fn add(&mut self,predicted:bool,actual:bool){
+        match(predicted,actual){(true,true)=>self.tp+=1,(true,false)=>self.fp+=1,(false,false)=>self.tn+=1,(false,true)=>self.fn_+=1}
+    }
+    fn metrics(self)->Metrics{
+        let Self{tp,fp,tn,fn_}=self;
+        Metrics{true_positive:tp,false_positive:fp,true_negative:tn,false_negative:fn_,
+            precision:ratio(tp,tp+fp),recall:ratio(tp,tp+fn_),f1:ratio(2*tp,2*tp+fp+fn_)}
+    }
+}
+#[derive(Debug,Serialize)]
+pub struct RelationCoverage{
+    pub relation_kind:String,pub training_positive:usize,pub training_negative:usize,
+    pub held_out_positive:usize,pub held_out_negative:usize,pub both_training_classes_present:bool,
+    pub both_held_out_classes_present:bool,
+}
+fn label_counts(groups:&[LabeledAssembly],kind:&str)->[usize;2]{
+    let mut n=[0;2];
+    for group in groups{for (row,&label) in group.batch.rows.iter().zip(&group.labels){
+        if row.relation_kind==kind{n[if label{1}else{0}]+=1;}
+    }}
+    n
+}
 pub fn train(data:&Dataset)->Result<TrainingReport,String>{
     if data.dataset_id.trim().is_empty()||data.model_id.trim().is_empty()||
         !data.reference_length_mm.is_finite()||data.reference_length_mm<=0.||
@@ -100,14 +128,27 @@ pub fn train(data:&Dataset)->Result<TrainingReport,String>{
     let model=LinearRanker{feature_schema:FEATURE_SCHEMA.into(),model_id:data.model_id.clone(),
         training_data_id:data.dataset_id.clone(),reference_length_mm:data.reference_length_mm,
         weights:w,intercept:b,abstain_below_score:0.};
-    let (mut tp,mut fp,mut tn,mut fn_)=(0,0,0,0);
-    for (v,y) in &test{
-        let z=b+v.iter().zip(w).map(|(x,q)|x*q).sum::<f64>();
-        match(z>=0.,*y){(true,true)=>tp+=1,(true,false)=>fp+=1,(false,false)=>tn+=1,(false,true)=>fn_+=1}
+    let mut all=Counts::default();
+    let mut by_relation=BTreeMap::<String,Counts>::new();
+    let mut by_family=BTreeMap::<String,Counts>::new();
+    for group in &data.test{
+        for (row,&y) in group.batch.rows.iter().zip(&group.labels){
+            let z=b+row.values.iter().zip(w).map(|(x,q)|x*q).sum::<f64>();
+            if !z.is_finite(){return Err("held-out ranking arithmetic overflow".into())}
+            let predicted=z>=model.abstain_below_score;
+            all.add(predicted,y);
+            by_relation.entry(row.relation_kind.clone()).or_default().add(predicted,y);
+            by_family.entry(group.family_id.clone()).or_default().add(predicted,y);
+        }
     }
+    let relation_label_coverage=["finite_planar_contact","finite_cylindrical_fit_hole_then_shaft"].into_iter().map(|kind|{
+        let [tn,tp]=label_counts(&data.train,kind);let [hn,hp]=label_counts(&data.test,kind);
+        RelationCoverage{relation_kind:kind.into(),training_positive:tp,training_negative:tn,
+            held_out_positive:hp,held_out_negative:hn,both_training_classes_present:tp>0&&tn>0,both_held_out_classes_present:hp>0&&hn>0}
+    }).collect();
     Ok(TrainingReport{model,training_rows:train.len(),held_out_rows:test.len(),training_families:tf.len(),held_out_families:hf.len(),
-        held_out:Metrics{true_positive:tp,false_positive:fp,true_negative:tn,false_negative:fn_,
-            precision:ratio(tp,tp+fp),recall:ratio(tp,tp+fn_),f1:ratio(2*tp,2*tp+fp+fn_)},
+        held_out:all.metrics(),held_out_by_relation:by_relation.into_iter().map(|(k,v)|(k,v.metrics())).collect(),
+        held_out_by_family:by_family.into_iter().map(|(k,v)|(k,v.metrics())).collect(),relation_label_coverage,
         reviewed_data:None,status:"supervised_baseline_uncalibrated_candidate_ranking_not_geometry_recall"})
 }
 /// Optional strict input to the existing semantic training command. Unlike
