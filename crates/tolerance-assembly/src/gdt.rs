@@ -111,9 +111,22 @@ pub fn nominal_frame(scene:&ValidatedScene,datum:&DatumSpec)->Result<Frame,Strin
     if dot(x,z).abs()>1e-10||dot(y_hint,x).abs()>1e-10||dot(y_hint,z).abs()>1e-10{return Err("nominal datum planes must be mutually orthogonal".into())}
     let y=unit(cross(z,x))?;
     if dot(y,y_hint)<1.-1e-10{return Err("datum signs must yield a right-handed frame".into())}
-    let x=unit(cross(y,z))?;
-    let origin_mm=std::array::from_fn(|j|dot(px,x)*x[j]+dot(py,y)*y[j]+dot(pz,z)*z[j]);
+    // Intersect the original support planes, not the orthogonalized
+    // orientation axes. Work relative to the primary anchor to avoid
+    // unnecessary world-coordinate cancellation on large assemblies.
+    let cx=cross(y_hint,z);let cy=cross(z,x);
+    let determinant=dot(x,cx);
+    if !determinant.is_finite()||determinant.abs()<1e-10{return Err("singular nominal datum intersection".into())}
+    let dx=dot(x,sub(px,pz));let dy=dot(y_hint,sub(py,pz));
+    let origin_mm=std::array::from_fn(|j|pz[j]+(dx*cx[j]+dy*cy[j])/determinant);
     if !finite(origin_mm){return Err("datum origin overflow".into())}
+    let scale=pz.iter().chain(px.iter()).chain(py.iter()).chain(origin_mm.iter()).fold(1.0_f64,|a,v|a.max(v.abs()));
+    let numerical_margin=128.*f64::EPSILON*scale;
+    for (point,n) in [(pz,z),(px,x),(py,y_hint)]{
+        let residual=dot(n,sub(origin_mm,point)).abs();
+        if !residual.is_finite()||residual>numerical_margin{return Err("nominal datum intersection residual exceeds numerical margin".into())}
+    }
+    let x=unit(cross(y,z))?;
     Ok(Frame{origin_mm,x,y,z})
 }
 pub fn evaluate(scene:&ValidatedScene,s:&Scenario)->Result<Report,String>{
