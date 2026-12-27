@@ -21,6 +21,13 @@ pub struct Probe{
 #[derive(Debug,Serialize)]
 pub struct Extremum{pub probe_id:String,pub value_mm:f64,pub variables:Vec<f64>}
 #[derive(Debug,Serialize)]
+pub struct DirectionalSeed{
+    pub measurement_id:String,pub objective:&'static str,pub values:Vec<f64>,
+    pub missing_axis_ids:Vec<String>,pub additive_prediction_mm:Option<f64>,
+    pub probe_id:Option<String>,pub observed_mm:Option<f64>,pub observed_minus_prediction_mm:Option<f64>,
+    pub status:&'static str,
+}
+#[derive(Debug,Serialize)]
 pub struct Target{
     pub measurement_id:String,pub a:FaceKey,pub b:FaceKey,pub limits_mm:[f64;2],
     pub observed_min:Option<Extremum>,pub observed_max:Option<Extremum>,
@@ -33,7 +40,7 @@ pub struct Report{
     pub nominal:CaseReport,pub probes:Vec<Probe>,pub targets:Vec<Target>,
     pub resolved_probes:usize,pub unknown_probes:usize,pub observed_joint_violations:usize,
     pub termination:&'static str,pub poll_rounds:usize,pub controlling_cases:Vec<Case>,
-    pub global_bounds_certified:bool,
+    pub global_bounds_certified:bool,pub directional_seeds:Vec<DirectionalSeed>,
 }
 const PRIMES:[u32;48]=[2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223];
 fn radical(mut k:usize,p:u32)->f64{
@@ -63,6 +70,9 @@ impl Search<'_,'_>{
         }
         self.probes.push(Probe{id,values:q.values,measurements:q.measurements,status:q.status,diagnostic:q.diagnostic,cold_retried:q.cold_retried});
         self.seen.insert(k,i);Ok(Some(i))
+    }
+    fn observed(&self,i:usize,target:usize)->Option<f64>{
+        self.probes.get(i)?.measurements.as_ref()?.get(target).map(|v|v.value_mm)
     }
     fn best(&self,target:usize,maximize:bool)->Option<usize>{
         let mut best:Option<(usize,f64)>=None;
@@ -94,13 +104,59 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         diagnostic:nominal.diagnostic.clone(),cold_retried:nominal.cold_retried});
     search.seen.insert(key(&vec![0.0;n]),0);
     let mut termination="poll_round_limit";
-    // Explore both correlated corners and individual manufacturing axes.
+    // Explore all-low/all-high corners and individual manufacturing axes.
     let lo:Vec<_>=s.variables.iter().map(|v|v.lower).collect();
     let hi:Vec<_>=s.variables.iter().map(|v|v.upper).collect();
     for x in [lo,hi]{if search.add(x)?.is_none(){termination="evaluation_budget";break}}
     'axis:for j in 0..n{for edge in [s.variables[j].lower,s.variables[j].upper]{
         let mut x=vec![0.0;n];x[j]=edge;if search.add(x)?.is_none(){termination="evaluation_budget";break 'axis}
     }}
+    // Build mixed-sign seeds from actual single-axis measurements, not from
+    // inferred correlations or a claim that the response is affine.
+    // Missing endpoint evidence is disclosed; zero remains an admissible
+    // fallback coordinate, but does not count as an observed endpoint.
+    let mut axes=Vec::with_capacity(n);
+    for (j,v) in s.variables.iter().enumerate(){
+        let endpoints=[v.lower,v.upper].map(|edge|{
+            let mut x=vec![0.0;n];x[j]=edge;
+            search.seen.get(&key(&x)).copied()
+        });
+        axes.push(endpoints);
+    }
+    let mut directional_seeds=Vec::with_capacity(2*m);
+    for (j,t) in s.measurements.iter().enumerate(){
+        for maximize in [false,true]{
+            let mut x=vec![0.0;n];let mut missing=Vec::new();
+            let base=search.observed(0,j);let mut estimate=base;
+            if let Some(b)=base{
+                for (k,v) in s.variables.iter().enumerate(){
+                    let mut best=b;
+                    let mut complete=true;
+                    for (edge,i) in [v.lower,v.upper].into_iter().zip(axes[k]){
+                        let Some(y)=i.and_then(|i|search.observed(i,j))else{complete=false;continue};
+                        let improves=if maximize{y>best}else{y<best};
+                        if improves{best=y;x[k]=edge;}
+                    }
+                    if !complete{missing.push(v.id.clone());}
+                    estimate=estimate.map(|z|z+(best-b)).filter(|z|z.is_finite());
+                }
+            }else{
+                missing.extend(s.variables.iter().map(|v|v.id.clone()));
+            }
+            if !missing.is_empty(){estimate=None;}
+            let i=if base.is_some(){search.add(x.clone())?}else{None};
+            if base.is_some()&&i.is_none(){termination="evaluation_budget";}
+            let observed=i.and_then(|i|search.observed(i,j));
+            let difference=observed.zip(estimate).map(|(y,p)|y-p).filter(|d|d.is_finite());
+            directional_seeds.push(DirectionalSeed{
+                measurement_id:t.id.clone(),objective:if maximize{"maximum"}else{"minimum"},
+                values:x,missing_axis_ids:missing,additive_prediction_mm:estimate,
+                probe_id:i.map(|i|search.probes[i].id.clone()),observed_mm:observed,
+                observed_minus_prediction_mm:difference,
+                status:if base.is_none(){"nominal_unresolved"}else if i.is_none(){"budget_exhausted"}else if observed.is_none(){"probe_unresolved"}else{"probe_resolved"},
+            });
+        }
+    }
     for k in 1..=r.interior_seed_count{
         let x=s.variables.iter().enumerate().map(|(j,v)|(v.lower+(v.upper-v.lower)*radical(k,PRIMES[j])).clamp(v.lower,v.upper)).collect();
         if search.add(x)?.is_none(){termination="evaluation_budget";break}
@@ -142,7 +198,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     let resolved=search.probes.iter().filter(|p|p.measurements.is_some()).count();
     let violations=search.probes.iter().filter(|p|p.measurements.as_ref().is_some_and(|v|v.iter().any(|v|!v.within_limits))).count();
     let probes=search.probes;let unknown=probes.len()-resolved;
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, low-discrepancy interior seeds and bounded rotating coordinate polls. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Deterministic nominal, box corners, axis endpoints, mixed-sign seeds guided by resolved axis responses, low-discrepancy interior seeds and bounded rotating coordinate polls. Every probe uses the same existing local nonlinear solver and start policy. Observed extrema are inner observations, not certified outer bounds; unresolved local searches remain unknown. Controlling cases can be re-solved independently.",
         variable_order:s.variables.iter().map(|v|v.id.clone()).collect(),nominal,probes,targets,resolved_probes:resolved,
-        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false})
+        unknown_probes:unknown,observed_joint_violations:violations,termination,poll_rounds:rounds,controlling_cases,global_bounds_certified:false,directional_seeds})
 }
