@@ -294,3 +294,5 @@ pub mod parametric_knowledge;
 pub mod parametric_datum_targets;
 
 pub mod parametric_contribution;
+
+pub mod parametric_measurement;

@@ -648,3 +648,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Parametric knowledge, datum and contribution visual review (development only)
 - Add three workbench jobs (42 total), dedicated standard/process provenance and 3-2-1 target review panels, target-specific signed contribution bars and native-face selection. Schematic UV/analytic segments can be colored by the dominant linked variable's signed share only where exact face/native identity is available; unavailable geometry stays gray. Explicit legend and no invented interpolation/displacement. No compile/tests.
+
+### Native parametric functional targets and annotation geometry (development only)
+- `--brep exchange.json --parametric-targets request.json`: explicit native face IDs and UV witnesses, exact nominal signed normal gap, projected distance or point distance, projection endpoint distinct from actual witness. Reuse identical measurement kernel in nonlinear propagation. Missing reviewer, source, limits or native evidence yields nominal-only candidate; no inferred manufacturing limits. Optional existing reviewed pose scenario provides bounded simple contact graph paths with distinct parallel contact IDs, strictly connectivity only. Reviewed target exports a measurement input, not a solved scenario. No compile/tests.

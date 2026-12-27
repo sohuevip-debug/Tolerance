@@ -207,13 +207,7 @@ impl<'a> Model<'a>{
             let a=self.vary(pa,m.a.uv,a,x)?;let b=self.vary(pb,m.b.uv,b,x)?;
             let ta=*poses.get(m.a.face.occurrence_key.as_str()).ok_or("missing measurement pose A")?;
             let tb=*poses.get(m.b.face.occurrence_key.as_str()).ok_or("missing measurement pose B")?;
-            let delta=sub(pose::transform(b.point_mm,tb),pose::transform(a.point_mm,ta));
-            let value=match &m.kind{
-                MeasureKind::SignedNormalGap=>dot(delta,pose::rotate(a.normal,ta.rotation_vector_rad)),
-                MeasureKind::ProjectedDistance{direction_world,direction_follows_a}=>dot(delta,if *direction_follows_a{pose::rotate(*direction_world,ta.rotation_vector_rad)}else{*direction_world}),
-                MeasureKind::PointDistance=>norm(delta),
-            };
-            if !finite(value){return Err("functional measurement overflow".into())}
+            let value=crate::parametric_measurement::evaluate(&m.kind,a,b,ta,tb)?.value_mm;
             out.push(Value{id:m.id.clone(),value_mm:value,deviation_from_baseline_mm:baseline.map(|v|value-v[i]),
                 within_limits:value>=m.limits_mm[0]&&value<=m.limits_mm[1]});
         }
