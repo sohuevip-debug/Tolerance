@@ -19,7 +19,7 @@ pub struct Column{
 #[derive(Debug,Serialize)]
 pub struct Cell{
     pub variable_id:String,pub unit:String,pub bound_faces:Vec<FaceKey>,pub stable_slope_mm_per_unit:Option<f64>,
-    pub raw_fine_slope_mm_per_unit:Option<f64>,pub fixed_pose_mm_per_unit:Option<f64>,
+    pub sampling_scheme:Option<&'static str>,pub raw_fine_slope_mm_per_unit:Option<f64>,pub fixed_pose_mm_per_unit:Option<f64>,
     pub reseating_mm_per_unit:Option<f64>,
     pub linearized_deviation_mm:Option<[f64;2]>,pub stable_excursion_mm:Option<f64>,
     pub fraction_of_largest_stable_excursion:Option<f64>,pub screening_status:&'static str,
@@ -86,8 +86,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             let probe=solved.variables.iter().find(|q|q.variable_id==v.id);
             let q=probe.and_then(|q|q.slopes.iter().find(|x|x.measurement_id==m.id));
             let fixed=v.lower==0.0&&v.upper==0.0;
-            let slope=q.filter(|q|q.scale_and_side_consistent==Some(true)&&!q.contact_window_state_changed&&!q.contact_active_state_changed)
-                .and_then(|q|q.fine_mm_per_unit).filter(|x|x.is_finite());
+            let slope=q.and_then(sensitivity::Slope::qualified_local_slope);
             let interval=if fixed{Some([0.0,0.0])}else{slope.and_then(|x|{
                 let a=x*v.lower;let b=x*v.upper;(a.is_finite()&&b.is_finite()).then_some([a.min(b),a.max(b)])
             })};
@@ -104,7 +103,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             // raw derivatives of unlike units. Fixed columns contribute zero.
             row.push(if fixed{0.0}else{slope.unwrap_or(0.0)*(v.upper-v.lower)*0.5});
             cells.push(Cell{variable_id:v.id.clone(),unit:v.unit.clone(),bound_faces:s.bindings.iter().filter(|b|b.variable_id==v.id).map(|b|b.face.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),stable_slope_mm_per_unit:slope,
-                raw_fine_slope_mm_per_unit:q.and_then(|q|q.fine_mm_per_unit),
+                sampling_scheme:probe.map(|p|p.sampling_scheme),raw_fine_slope_mm_per_unit:q.and_then(|q|q.fine_mm_per_unit),
                 fixed_pose_mm_per_unit:q.and_then(|q|q.fixed_pose_mm_per_unit),
                 reseating_mm_per_unit:q.and_then(|q|q.reseating_component_mm_per_unit),
                 linearized_deviation_mm:interval,stable_excursion_mm:excursion,fraction_of_largest_stable_excursion:None,

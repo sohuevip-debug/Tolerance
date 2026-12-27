@@ -38,11 +38,22 @@ pub struct Slope{
     pub negative_side_mm_per_unit:Option<f64>,pub positive_side_mm_per_unit:Option<f64>,
     pub fixed_pose_mm_per_unit:Option<f64>,pub reseating_component_mm_per_unit:Option<f64>,
     pub scale_and_side_consistent:Option<bool>,pub contact_window_state_changed:bool,pub contact_active_state_changed:bool,
+    pub one_sided_scale_consistent:Option<bool>,pub inner_one_sided_mm_per_unit:Option<f64>,pub outer_one_sided_mm_per_unit:Option<f64>,
+}
+impl Slope{
+    /// Same observed contact state and adequate local finite-difference
+    /// evidence on the admissible domain, not a globally valid derivative.
+    pub(crate) fn qualified_local_slope(&self)->Option<f64>{
+        if self.contact_window_state_changed||self.contact_active_state_changed{return None}
+        if self.scale_and_side_consistent!=Some(true)&&self.one_sided_scale_consistent!=Some(true){return None}
+        self.fine_mm_per_unit.filter(|v|v.is_finite())
+    }
 }
 #[derive(Debug,Serialize)]
 pub struct VariableReport{
     pub variable_id:String,pub unit:String,pub step:f64,pub paths:Vec<ContactPath>,
     pub slopes:Vec<Slope>,pub cases:Vec<CaseReport>,
+    pub sampling_scheme:&'static str,pub signed_probe_offsets:Vec<f64>,
 }
 #[derive(Debug,Serialize)]
 pub struct MixedSlope{
@@ -139,8 +150,19 @@ fn active_changed(r:&CaseReport,base:&CaseReport,s:&propagation::Scenario)->bool
 }
 fn slope(a:Option<f64>,b:Option<f64>,h:f64)->Option<f64>{if !h.is_finite()||h==0.0{return None}let v=(a?-b?)/h;v.is_finite().then_some(v)}
 fn direct(v:&Option<Vec<Value>>,i:usize)->Option<f64>{v.as_ref().and_then(|v|v.get(i)).map(|v|v.value_mm)}
+#[derive(Clone,Copy)]
+struct ProbeStep{index:usize,h:f64,direction:f64}
+impl ProbeStep{
+    fn scheme(self)->&'static str{if self.direction==0.0{"symmetric"}else if self.direction>0.0{"positive_one_sided"}else{"negative_one_sided"}}
+    fn offsets(self)->[f64;4]{
+        let h=self.h;
+        if self.direction==0.0{[-h,h,-h*0.5,h*0.5]}else{
+            let d=self.direction*h;[d,d*0.5,d*0.25,d*0.75]
+        }
+    }
+}
 pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
-    if s.steps.is_empty()||s.steps.len()>32||s.interactions.len()>16||
+    if (s.steps.is_empty()&&s.model.variables.iter().any(|v|v.lower!=0.0||v.upper!=0.0))||s.steps.len()>32||s.interactions.len()>16||
         !s.slope_relative_tolerance.is_finite()||s.slope_relative_tolerance<0.0||
         !s.slope_absolute_tolerance.is_finite()||s.slope_absolute_tolerance<0.0{
         return Err("invalid sensitivity policy".into())
@@ -149,12 +171,26 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     for t in &s.steps{
         let i=s.model.variables.iter().position(|v|v.id==t.variable_id).ok_or("unknown sensitivity variable")?;
         let v=&s.model.variables[i];
-        if !t.step.is_finite()||t.step<=0.0||t.step*0.5==0.0||-t.step<v.lower||t.step>v.upper||
-            steps.insert(t.variable_id.clone(),(i,t.step)).is_some(){return Err("sensitivity requires unique symmetric in-box nonzero step".into())}
+        let h=t.step;
+        if !h.is_finite()||h<=0.0||h*0.5==0.0{return Err("invalid sensitivity step".into())}
+        // Do not choose a one-sided estimate simply to accommodate a
+        // too-large step on an otherwise two-sided reviewed interval.
+        let direction=if -h>=v.lower&&h<=v.upper{0.0}
+            else if v.lower==0.0&&h<=v.upper{1.0}
+            else if v.upper==0.0&&-h>=v.lower{-1.0}
+            else{return Err("sensitivity step outside admissible domain; use a smaller symmetric step if both sides are available".into())};
+        let step=ProbeStep{index:i,h,direction};
+        let offsets=step.offsets();
+        if offsets.iter().any(|x|!x.is_finite()||*x==0.0||*x<v.lower||*x>v.upper)||
+            (0..4).any(|k|(0..k).any(|j|offsets[k]==offsets[j]))||
+            steps.insert(t.variable_id.clone(),step).is_some(){
+            return Err("duplicate or numerically indistinct sensitivity probes".into())
+        }
     }
     let mut pairs=BTreeSet::new();
     for t in &s.interactions{
         if t.a==t.b||!steps.contains_key(&t.a)||!steps.contains_key(&t.b)||
+            steps.get(&t.a).is_some_and(|x|x.direction!=0.0)||steps.get(&t.b).is_some_and(|x|x.direction!=0.0)||
             !pairs.insert(if t.a<t.b{(t.a.clone(),t.b.clone())}else{(t.b.clone(),t.a.clone())}){
             return Err("invalid interaction variable pair".into())
         }
@@ -171,9 +207,9 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     // Each perturbation uses the same nominal continuation seed; never
     // chain unrelated +/- samples through each other.
     for t in &s.steps{
-        let (i,h)=steps[&t.variable_id];let mut cases=Vec::new();
+        let step=steps[&t.variable_id];let (i,h)=(step.index,step.h);let offsets=step.offsets();let mut cases=Vec::new();
         let mut direct_values=Vec::new();
-        for (k,delta) in [-h,h,-h*0.5,h*0.5].into_iter().enumerate(){
+        for (k,delta) in offsets.into_iter().enumerate(){
             let mut x=vec![0.0;n];x[i]=delta;
             direct_values.push(model.measurement_values(base_solution,&x,Some(&base_values)).ok());
             cases.push(model.solve(format!("sensitivity/{i}/{k}"),x,seed,Some(&base_values))?);
@@ -182,23 +218,47 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         let active_state_changed=cases.iter().any(|r|active_changed(r,&baseline,&s.model));
         let mut slopes=Vec::new();
         for (j,m) in s.model.measurements.iter().enumerate(){
-            let coarse=slope(measurement(&cases[1],j),measurement(&cases[0],j),2.0*h);
-            let fine=slope(measurement(&cases[3],j),measurement(&cases[2],j),h);
-            let negative=slope(Some(base_values[j]),measurement(&cases[2],j),h*0.5);
-            let positive=slope(measurement(&cases[3],j),Some(base_values[j]),h*0.5);
-            let fixed=slope(direct(&direct_values[3],j),direct(&direct_values[2],j),h);
-            let close=|a:f64,b:f64|(a-b).abs()<=s.slope_absolute_tolerance+s.slope_relative_tolerance*a.abs().max(b.abs());
-            let consistent=coarse.zip(fine).zip(negative.zip(positive)).map(|((a,b),(c,d))|close(a,b)&&close(c,d)&&!window_changed&&!active_state_changed);
+            let close=|a:f64,b:f64|{
+                let scale=a.abs().max(b.abs());
+                if scale==0.0{return true}
+                // Normalizing first avoids overflow of a-b and rel*scale.
+                (a/scale-b/scale).abs()<=s.slope_relative_tolerance+s.slope_absolute_tolerance/scale
+            };
+            let (coarse,fine,negative,positive,fixed,consistent,one_consistent,inner,outer)=if step.direction==0.0{
+                let coarse=slope(measurement(&cases[1],j),measurement(&cases[0],j),2.0*h);
+                let fine=slope(measurement(&cases[3],j),measurement(&cases[2],j),h);
+                let negative=slope(Some(base_values[j]),measurement(&cases[2],j),h*0.5);
+                let positive=slope(measurement(&cases[3],j),Some(base_values[j]),h*0.5);
+                let fixed=slope(direct(&direct_values[3],j),direct(&direct_values[2],j),h);
+                let consistent=coarse.zip(fine).zip(negative.zip(positive)).map(|((a,b),(c,d))|
+                    close(a,b)&&close(c,d)&&!window_changed&&!active_state_changed);
+                (coarse,fine,negative,positive,fixed,consistent,None,None,None)
+            }else{
+                let base=Some(base_values[j]);
+                let coarse=slope(measurement(&cases[0],j),base,offsets[0]);
+                let fine=slope(measurement(&cases[1],j),base,offsets[1]);
+                let inner=slope(measurement(&cases[2],j),base,offsets[2]);
+                let outer=slope(measurement(&cases[0],j),measurement(&cases[3],j),offsets[0]-offsets[3]);
+                let fixed=slope(direct(&direct_values[1],j),base,offsets[1]);
+                let one_consistent=coarse.zip(fine).zip(inner.zip(outer)).map(|((a,b),(c,d))|
+                    close(a,b)&&close(b,c)&&close(c,d)&&!window_changed&&!active_state_changed);
+                let (negative,positive)=if step.direction<0.0{(fine,None)}else{(None,fine)};
+                // Keep the two-sided consistency field absent: no
+                // observations are available on the prohibited side.
+                (coarse,fine,negative,positive,fixed,None,one_consistent,inner,outer)
+            };
             slopes.push(Slope{measurement_id:m.id.clone(),nominal_mm:base_values[j],coarse_mm_per_unit:coarse,fine_mm_per_unit:fine,
                 negative_side_mm_per_unit:negative,positive_side_mm_per_unit:positive,fixed_pose_mm_per_unit:fixed,
-                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b).filter(|x|x.is_finite()),scale_and_side_consistent:consistent,contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
+                reseating_component_mm_per_unit:fine.zip(fixed).map(|(a,b)|a-b).filter(|x|x.is_finite()),scale_and_side_consistent:consistent,
+                one_sided_scale_consistent:one_consistent,inner_one_sided_mm_per_unit:inner,outer_one_sided_mm_per_unit:outer,
+                contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
         }
         variables.push(VariableReport{variable_id:t.variable_id.clone(),unit:s.model.variables[i].unit.clone(),step:h,
-            paths:paths(&adj,&s.model,&t.variable_id),slopes,cases});
+            paths:paths(&adj,&s.model,&t.variable_id),slopes,cases,sampling_scheme:step.scheme(),signed_probe_offsets:offsets.to_vec()});
     }
     let mut interactions=Vec::new();
     for t in &s.interactions{
-        let (i,h)=steps[&t.a];let (k,z)=steps[&t.b];let mut cases=Vec::new();
+        let sa=steps[&t.a];let sb=steps[&t.b];let (i,h)=(sa.index,sa.h);let (k,z)=(sb.index,sb.h);let mut cases=Vec::new();
         for (j,(a,b)) in [(-h,-z),(-h,z),(h,-z),(h,z)].into_iter().enumerate(){
             let mut x=vec![0.0;n];x[i]=a;x[k]=b;
             cases.push(model.solve(format!("interaction/{i}/{k}/{j}"),x,seed,Some(&base_values))?);
@@ -244,6 +304,6 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         interactions.push(InteractionReport{a:t.a.clone(),b:t.b.clone(),slopes,cases,
             contact_window_state_changed:window_changed,contact_active_state_changed:active_state_changed});
     }
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local symmetric two-scale perturbation solves from one nominal seed; fixed-pose versus reseated derivative and selected mixed finite differences with four observed additive residuals and nominal branch checks; a same-branch mixed estimate is single scale, not a converged Hessian; contact graph paths are connectivity diagnostics, not a unique physical propagation path; unresolved evaluations omitted, no global sensitivity proof",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Local symmetric two-scale or reviewed single-sided four-point perturbation solves from one nominal seed; fixed-pose versus reseated derivative and selected mixed finite differences with four observed additive residuals and nominal branch checks; a same-branch mixed estimate is single scale, not a converged Hessian; contact graph paths are connectivity diagnostics, not a unique physical propagation path; unresolved evaluations omitted, no global sensitivity proof",
         graph,baseline,variables,interactions})
 }

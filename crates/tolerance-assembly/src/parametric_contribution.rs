@@ -112,8 +112,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             let slope=sr.variables.iter().find(|t|t.variable_id==v.id)
                 .and_then(|t|t.slopes.iter().find(|x|x.measurement_id==q.id));
             let fixed=v.lower==0.0&&v.upper==0.0;
-            let usable=slope.filter(|x|x.scale_and_side_consistent==Some(true)&&!x.contact_window_state_changed&&!x.contact_active_state_changed)
-                .and_then(|x|x.fine_mm_per_unit).filter(|x|x.is_finite());
+            let usable=slope.and_then(sensitivity::Slope::qualified_local_slope);
             if !fixed&&usable.is_none(){all_slopes=false;}
             // Fixed coordinates have no variation in any in-box record.
             // Zero effective coefficient is bookkeeping, not a measured derivative.
@@ -122,7 +121,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
             let associated_faces=links.get(v.id.as_str()).into_iter().flatten().map(|(f,id)|LinkedFace{face:f.clone(),occt_tshape_id:*id}).collect();
             vc.push(VariableContribution{variable_id:v.id.clone(),unit:v.unit.clone(),slope_mm_per_unit:if fixed{None}else{usable},
                 signed_variance_mm2:None,signed_share:None,associated_faces,
-                slope_status:if fixed{"fixed_zero_interval_no_derivative_required"}else if usable.is_some(){"consistent_local_slope"}else if slope.is_some(){"unresolved_or_inconsistent_local_slope"}else{"not_perturbed"}});
+                slope_status:if fixed{"fixed_zero_interval_no_derivative_required"}else if usable.is_some()&&slope.is_some_and(|q|q.one_sided_scale_consistent==Some(true)){"consistent_one_sided_local_slope"}else if usable.is_some(){"consistent_local_slope"}else if slope.is_some(){"unresolved_or_inconsistent_local_slope"}else{"not_perturbed"}});
         }
         let attr=if all_slopes&&covariance_usable{
             Some(process_records::signed_attribution(&beta,matrix.as_ref().ok_or("missing covariance")?)?)
@@ -154,7 +153,7 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         targets.push(TargetContribution{measurement_id:q.id.clone(),linearized_variance_mm2:var,linearized_sigma_mm:var.map(f64::sqrt),
             contributions:vc,face_indicators:indicators.into_values().collect(),covariance_breakdown,status});
     }
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Re-solved consistent two-scale derivatives, covariance of aligned in-domain process records, local beta_i*(Sigma beta)_i signed variance allocation. Compensating correlations may yield negative shares or shares above one; missing nonfixed variable slopes suppress attribution; fixed zero intervals need no physical derivative. Diagonal and signed pair terms expose covariance amplification or cancellation, not causal contributions. Face values are maximum linked-variable shares, not additive face contributions, displacement fields or nonlinear variance certification.",
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Re-solved consistent symmetric or admissible one-sided local estimates, covariance of aligned in-domain process records, local beta_i*(Sigma beta)_i signed variance allocation. Compensating correlations may yield negative shares or shares above one; missing nonfixed variable slopes suppress attribution; fixed zero intervals need no physical derivative. Diagonal and signed pair terms expose covariance amplification or cancellation, not causal contributions. Face values are maximum linked-variable shares, not additive face contributions, displacement fields or nonlinear variance certification.",
         process:metadata,variable_order:ids,in_box_records:count,outside_records:outside,outside_fraction,covariance_in_box:matrix,
         local_linearization_evidence:r.local_linearization_evidence.clone(),sensitivity:sr,targets})
 }
