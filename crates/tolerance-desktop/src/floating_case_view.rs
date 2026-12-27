@@ -166,6 +166,14 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
         ui.label(format!("Reviewed domain {} · possible outer intervals {}",text(&d["original_domain"]),text(&d["possible_outer_intervals"])));
         ui.label(format!("Proven-empty intervals {} · witnessed points {}",text(&d["proven_empty_intervals"]),text(&d["witnessed_values"])));
         ui.small("All other manufacturing offsets fixed. Non-excluded intervals are necessary outer bounds, never guaranteed allowable ranges.");
+        for o in d["options"].as_array().into_iter().flatten(){
+            ui.collapsing(format!("Reviewed candidate {} · {}",text(&o["id"]),text(&o["status"])),|ui|{
+                ui.label(format!("Interval {} · witness {} · known empty intersections {}",text(&o["interval"]),text(&o["witnessed_variable_value"]),text(&o["known_empty_intersections"])));
+                ui.label(format!("Evidence: {}",text(&o["evidence"])));
+                ui.small("Candidate existence only; not allocation approval or all-values qualification.");
+                case(ui,&o["result"]);
+            });
+        }
         if !item["result"].is_null(){
             ui.label(format!("Slice {} · {} · witnessed point {}",text(&item["interval"]),text(&item["status"]),text(&item["witnessed_variable_value"])));
             case(ui,&item["result"]);

@@ -795,3 +795,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Coalition, conflict and projection workbench (development only)
 - Three new jobs (71 total). Show subset mask/step provenance, conflict target indices/attempts and conditional projection bins/witness points with existing nominal-face identity and case evidence. Export corresponding engineering summary tables; no physical release, pose preview, optimization approval or tests.
+
+### Reviewed interval-option screening (development only)
+- Conditional projection accepts up to eight explicit candidate manufacturing intervals with distinct IDs and evidence within the original domain. Solve candidates independently alongside the 24 partition bins using the same compiled model and shared bounded search budget (32 total). Report existential witnesses, proven exclusions, unresolved results and intersections with known-empty bins. Detect inconsistent overlapping witness/exclusion evidence. No inferred interval, cost, process capability, all-values guarantee or approval. No tests.

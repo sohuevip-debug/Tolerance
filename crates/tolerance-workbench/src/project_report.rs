@@ -119,7 +119,13 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
             for t in d["slices"].as_array().into_iter().flatten(){
                 let _=writeln!(out,"| {} | {} | {} |",first(t,&["interval"]),first(t,&["status"]),first(t,&["witnessed_variable_value"]));
             }
-            out.push_str("\nNecessary outer projection conditional on other fixed offsets. Not a guaranteed allowable tolerance interval.\n");
+            if d["options"].as_array().is_some_and(|a|!a.is_empty()){
+                out.push_str("\n| Reviewed candidate | Interval | Numerical status | Witnessed value | Known empty intersections |\n|---|---|---|---|---|\n");
+                for t in d["options"].as_array().into_iter().flatten(){
+                    let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["interval"]),first(t,&["status"]),first(t,&["witnessed_variable_value"]),first(t,&["known_empty_intersections"]));
+                }
+            }
+            out.push_str("\nNecessary outer projection conditional on other fixed offsets. Candidate witness is existential only; not a guaranteed allowable tolerance interval or engineering approval.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);
