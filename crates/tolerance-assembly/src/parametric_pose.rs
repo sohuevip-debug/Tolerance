@@ -8,7 +8,7 @@ use tolerance_core::bounded_lm;
 use crate::{finite_position::{self as pose,Pose},parametric_constraints::{self,ContactKind,Witness},
     parametric_contact::{sub,add,norm,dot},rigid_contact::Part};
 type V=[f64;3];
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mate{
     pub id:String,pub a:Witness,pub b:Witness,pub kind:ContactKind,
@@ -27,7 +27,7 @@ pub struct SlidingWindow{
     /// lies on the physical face, not just on the underlying support.
     pub evidence:String,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub document_key:String,pub reviewer:String,pub source:String,
@@ -139,13 +139,24 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
 /// Re-solve a shared parametric assembly under explicit manufacturing perturbations.
 /// Warm start is a local continuation hint, not a uniqueness assumption.
 pub(crate) fn evaluate_variant(exchange:&Exchange,s:&Scenario,variation:&impl Fn(&WorldPatch,[f64;2],Sample)->Result<Sample,String>,warm:Option<&[f64]>)->Result<Report,String>{
+    let patches=parametric::catalog(exchange).map_err(|e|format!("{e:?}"))?;
+    let (prepared,mut initial,lower,upper)=prepare(exchange,s,&patches)?;
+    solve_prepared(s,variation,warm,&prepared,&mut initial,&lower,&upper)
+}
+/// Validate exactly the same inputs as the solver, without running it.
+pub(crate) fn validate_scenario(exchange:&Exchange,s:&Scenario)->Result<(),String>{
+    let patches=parametric::catalog(exchange).map_err(|e|format!("{e:?}"))?;
+    prepare(exchange,s,&patches)?;
+    Ok(())
+}
+fn prepare<'a>(exchange:&Exchange,s:&'a Scenario,patches:&'a [WorldPatch])
+    ->Result<(Vec<PreparedMate<'a>>,Vec<f64>,Vec<f64>,Vec<f64>),String>{
     if s.document_key!=exchange.document_key||s.reviewer.trim().is_empty()||s.source.trim().is_empty()||
         !(2..=16).contains(&s.parts.len())||s.mates.is_empty()||s.mates.len()>128||
         !s.rotation_scale_mm.is_finite()||s.rotation_scale_mm<=0.0||s.rotation_scale_mm>1e6||
         !s.residual_mm.is_finite()||s.residual_mm<=0.0||s.residual_mm>0.01||!(1..=200).contains(&s.max_iterations){
         return Err("invalid parametric finite pose scenario".into())
     }
-    let patches=parametric::catalog(exchange).map_err(|e|format!("{e:?}"))?;
     let mut index=BTreeMap::new();let mut lower=Vec::new();let mut upper=Vec::new();let mut initial=Vec::new();
     let mut fixed=BTreeSet::new();
     for (i,p) in s.parts.iter().enumerate(){
@@ -174,8 +185,8 @@ pub(crate) fn evaluate_variant(exchange:&Exchange,s:&Scenario,variation:&impl Fn
         let key=|w:&Witness|(w.face.clone(),w.uv.map(|v|if v==0.0{0}else{v.to_bits()}));
         let ka=key(&m.a);let kb=key(&m.b);
         if !used.insert(if ka<=kb{(ka,kb)}else{(kb,ka)}){return Err("duplicate finite correspondence".into())}
-        let (pa,a)=parametric_constraints::sample(&patches,&m.a)?;
-        let (pb,b)=parametric_constraints::sample(&patches,&m.b)?;
+        let (pa,a)=parametric_constraints::sample(patches,&m.a)?;
+        let (pb,b)=parametric_constraints::sample(patches,&m.b)?;
         graph[ia].push(ib);graph[ib].push(ia);
         let a_slide=prepare_sliding(pa,&m.a,m.a_sliding.as_ref(),&mut initial,&mut lower,&mut upper)?;
         let b_slide=prepare_sliding(pb,&m.b,m.b_sliding.as_ref(),&mut initial,&mut lower,&mut upper)?;
@@ -185,19 +196,23 @@ pub(crate) fn evaluate_variant(exchange:&Exchange,s:&Scenario,variation:&impl Fn
     let mut reached=fixed.clone();let mut stack:Vec<_>=fixed.iter().copied().collect();
     while let Some(i)=stack.pop(){for &j in &graph[i]{if reached.insert(j){stack.push(j)}}}
     if reached.len()!=s.parts.len(){return Err("unanchored parametric contact component".into())}
+    Ok((prepared,initial,lower,upper))
+}
+fn solve_prepared(s:&Scenario,variation:&impl Fn(&WorldPatch,[f64;2],Sample)->Result<Sample,String>,warm:Option<&[f64]>,
+    prepared:&[PreparedMate<'_>],initial:&mut [f64],lower:&[f64],upper:&[f64])->Result<Report,String>{
     if let Some(w)=warm{
         if w.len()!=initial.len()||(0..w.len()).any(|i|!w[i].is_finite()||w[i]<lower[i]||w[i]>upper[i]){
             return Err("invalid finite pose continuation seed".into())
         }
         initial.copy_from_slice(w);
     }
-    let sol=bounded_lm::solve(&initial,&lower,&upper,s.residual_mm,s.max_iterations,|x|{
+    let sol=bounded_lm::solve(initial,lower,upper,s.residual_mm,s.max_iterations,|x|{
         let p=poses(s,x)?;let mut r=Vec::new();
-        for c in &prepared{r.extend(eval(c,&p,s,x,variation)?.0)}
+        for c in prepared{r.extend(eval(c,&p,s,x,variation)?.0)}
         Ok(r)
     })?;
     let p=poses(s,&sol.parameters)?;let mut mates=Vec::new();
-    for c in &prepared{mates.push(eval(c,&p,s,&sol.parameters,variation)?.1)}
+    for c in prepared{mates.push(eval(c,&p,s,&sol.parameters,variation)?.1)}
     let locally_satisfied=sol.converged&&mates.iter().all(|m|m.constraints_within_numeric_residual);
     Ok(Report{document_key:s.document_key.clone(),reviewer:s.reviewer.clone(),source:s.source.clone(),
         parts:s.parts.iter().zip(p).map(|(v,pose)|PartPose{occurrence_key:v.occurrence_key.clone(),pose}).collect(),mates,solver:sol,

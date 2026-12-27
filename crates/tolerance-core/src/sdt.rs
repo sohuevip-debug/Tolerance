@@ -8,7 +8,7 @@ fn sub(a:V,b:V)->V{std::array::from_fn(|i|a[i]-b[i])}
 fn dot(a:V,b:V)->f64{a.iter().zip(b).map(|(x,y)|x*y).sum()}
 fn cross(a:V,b:V)->V{[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
 fn finite(v:V)->bool{v.iter().all(|x|x.is_finite())}
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variable{
     pub id:String,pub unit:String,pub source:String,pub lower:f64,pub upper:f64,

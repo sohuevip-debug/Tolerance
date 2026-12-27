@@ -7,7 +7,7 @@ use std::collections::{BTreeMap,BTreeSet};
 use tolerance_core::bounded_lm;
 use tolerance_drafton_bridge::exchange::{AnalyticSurface,FaceKey,ValidatedScene};
 type V=[f64;3];
-#[derive(Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Part{
     pub occurrence_key:String,pub pivot_mm:V,pub initial_translation_mm:V,pub initial_rotation_rad:V,

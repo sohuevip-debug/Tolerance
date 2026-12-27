@@ -7,7 +7,7 @@ use tolerance_drafton_bridge::{exchange::{Exchange,FaceKey},parametric::{self,Wo
 use tolerance_core::bounded_envelope as be;
 use crate::{mobility::{self,cross},parametric_contact::{sub,norm,dot,add}};
 type V=[f64;3];
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Witness{
     pub face:FaceKey,

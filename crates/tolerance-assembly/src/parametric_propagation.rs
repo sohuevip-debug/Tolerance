@@ -23,23 +23,23 @@ pub enum Effect{
 #[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding{pub variable_id:String,pub face:FaceKey,pub occt_tshape_id:u64,pub source:String,pub effect:Effect}
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum MeasureKind{
     SignedNormalGap,
     ProjectedDistance{direction_world:V,direction_follows_a:bool},
     PointDistance,
 }
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Measurement{
     pub id:String,pub a:Witness,pub b:Witness,pub kind:MeasureKind,
     pub limits_mm:[f64;2],pub source:String,
 }
-#[derive(Clone,Debug,Deserialize)]
+#[derive(Clone,Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Case{pub id:String,pub values:Vec<f64>}
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub assembly:solver::Scenario,pub variables:Vec<Variable>,pub bindings:Vec<Binding>,
