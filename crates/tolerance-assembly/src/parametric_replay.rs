@@ -3,7 +3,7 @@
 use serde::{Deserialize,Serialize};
 use std::collections::{BTreeSet,BTreeMap};
 use tolerance_drafton_bridge::exchange::Exchange;
-use crate::{parametric_propagation::{Scenario,Model,CaseReport,MeasurementGeometry},parametric_pose};
+use crate::{parametric_propagation::{Scenario,Model,CaseReport,MeasurementGeometry},parametric_pose,parametric_constraints::Witness};
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Expectation{pub measurement_id:String,pub expected_mm:f64,pub allowed_difference_mm:f64}
@@ -15,14 +15,20 @@ pub struct Request{
 }
 #[derive(Debug,Serialize)]
 pub struct Target{
-    pub measurement_id:String,pub nominal:Option<MeasurementGeometry>,pub case:Option<MeasurementGeometry>,
+    pub measurement_id:String,pub a:Witness,pub b:Witness,pub limits_mm:[f64;2],pub measurement_source:String,pub nominal:Option<MeasurementGeometry>,pub case:Option<MeasurementGeometry>,
     pub deviation_mm:Option<f64>,pub case_within_limits:Option<bool>,
-    pub expected_mm:Option<f64>,pub reproduction_difference_mm:Option<f64>,pub expectation_met:Option<bool>,
+    pub expected_mm:Option<f64>,pub allowed_difference_mm:Option<f64>,pub reproduction_difference_mm:Option<f64>,pub expectation_met:Option<bool>,pub expectation_status:&'static str,
+}
+#[derive(Debug,Serialize)]
+pub struct ReplayVariable{
+    pub id:String,pub unit:String,pub source:String,pub reviewed_bounds:[f64;2],
 }
 #[derive(Debug,Serialize)]
 pub struct Report{
     pub document_key:String,pub replay_id:String,pub engineering_source:String,pub basis:&'static str,
+    pub variable_order:Vec<String>,pub reviewed_variables:Vec<ReplayVariable>,pub nominal_warm_start_requested:bool,
     pub nominal:CaseReport,pub case:CaseReport,pub targets:Vec<Target>,
+    pub expected_count:usize,pub reproduced_count:usize,pub mismatch_count:usize,pub unresolved_expected_count:usize,
     pub expected_values_reproduced:Option<bool>,pub status:&'static str,
 }
 fn geometries(model:&Model<'_>,case:&CaseReport)->Result<BTreeMap<String,MeasurementGeometry>,String>{
@@ -60,9 +66,14 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
         let diff=b.as_ref().zip(expected).map(|(b,e)|b.geometry.value_mm-e.expected_mm);
         let met=diff.zip(expected).map(|(d,e)|d.abs()<=e.allowed_difference_mm);
         let within=b.as_ref().map(|g|g.geometry.value_mm>=t.limits_mm[0]&&g.geometry.value_mm<=t.limits_mm[1]);
-        targets.push(Target{measurement_id:t.id.clone(),deviation_mm:a.as_ref().zip(b.as_ref()).map(|(a,b)|b.geometry.value_mm-a.geometry.value_mm),
-            nominal:a,case:b,case_within_limits:within,expected_mm:expected.map(|e|e.expected_mm),reproduction_difference_mm:diff,expectation_met:met});
+        targets.push(Target{measurement_id:t.id.clone(),a:t.a.clone(),b:t.b.clone(),limits_mm:t.limits_mm,measurement_source:t.source.clone(),deviation_mm:a.as_ref().zip(b.as_ref()).map(|(a,b)|b.geometry.value_mm-a.geometry.value_mm),
+            nominal:a,case:b,case_within_limits:within,expected_mm:expected.map(|e|e.expected_mm),allowed_difference_mm:expected.map(|e|e.allowed_difference_mm),reproduction_difference_mm:diff,expectation_met:met,
+            expectation_status:match (expected,met){(None,_)=>"not_requested",(Some(_),None)=>"unresolved",(Some(_),Some(true))=>"matched",(Some(_),Some(false))=>"mismatch"}});
     }
+    let expected_count=r.expected.len();
+    let reproduced_count=targets.iter().filter(|t|t.expectation_met==Some(true)).count();
+    let mismatch_count=targets.iter().filter(|t|t.expectation_met==Some(false)).count();
+    let unresolved_expected_count=expected_count-reproduced_count-mismatch_count;
     let expected_values_reproduced=if r.expected.is_empty()||case.measurements.is_none(){None}else{
         Some(targets.iter().filter(|t|t.expected_mm.is_some()).all(|t|t.expectation_met==Some(true)))
     };
@@ -71,5 +82,8 @@ pub fn evaluate(exchange:&Exchange,r:&Request)->Result<Report,String>{
     }else{"replay_local_measurements_observed"};
     Ok(Report{document_key:exchange.document_key.clone(),replay_id:r.replay_id.clone(),engineering_source:r.engineering_source.clone(),
         basis:"Explicit case re-solved from common nominal/cold start, not a saved pose. Manufactured witness geometry uses the same numerical measurement formula. Rigid display meshes do not represent local manufactured face deformation; mismatch may reflect local solution selection. No global feasibility certificate.",
-        nominal,case,targets,expected_values_reproduced,status})
+        variable_order:s.variables.iter().map(|v|v.id.clone()).collect(),
+        reviewed_variables:s.variables.iter().map(|v|ReplayVariable{id:v.id.clone(),unit:v.unit.clone(),source:v.source.clone(),reviewed_bounds:[v.lower,v.upper]}).collect(),
+        nominal_warm_start_requested:r.nominal_warm_start,nominal,case,targets,
+        expected_count,reproduced_count,mismatch_count,unresolved_expected_count,expected_values_reproduced,status})
 }
