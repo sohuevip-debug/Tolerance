@@ -288,3 +288,5 @@ pub mod parametric_route_allocation;
 pub mod parametric_continuous_allocation;
 
 pub mod parametric_semantic_feedback;
+
+pub mod parametric_knowledge;
