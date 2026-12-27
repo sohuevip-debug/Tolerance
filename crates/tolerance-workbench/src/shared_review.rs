@@ -141,7 +141,7 @@ pub fn attach(project:&Project,draft:&Draft,reviewer:&str,sharing_source:&str,co
 
 #[derive(Clone,Debug)]
 pub struct PolicyRow{
-    pub id:String,pub current_bounds_mm:[f64;2],pub source:String,
+    pub id:String,pub unit:String,pub current_bounds:[f64;2],pub source:String,
     pub min_half_width:String,pub max_half_width:String,pub cost_coefficient:String,
 }
 #[derive(Clone,Debug)]
@@ -166,7 +166,7 @@ pub fn prepare_policy(project:&Project)->Result<PolicyDraft,String>{
         let lo=v["lower_mm"].as_f64().filter(|x|x.is_finite()).ok_or("missing lower deviation")?;
         let hi=v["upper_mm"].as_f64().filter(|x|x.is_finite()).ok_or("missing upper deviation")?;
         if lo>hi{return Err("invalid shared variable bounds".into())}
-        rows.push(PolicyRow{id:id.into(),current_bounds_mm:[lo,hi],source:String::new(),
+        rows.push(PolicyRow{id:id.into(),unit:"mm".into(),current_bounds:[lo,hi],source:String::new(),
             min_half_width:String::new(),max_half_width:String::new(),cost_coefficient:String::new()});
     }
     Ok(PolicyDraft{report_sha256:crate::report_hash(r)?,inputs:r.inputs.clone(),executable:r.executable.clone(),cost_model_source:String::new(),rows})
@@ -180,8 +180,8 @@ pub fn policy_value(d:&PolicyDraft)->Result<Value,String>{
         let min=number(&v.min_half_width).ok_or_else(||format!("{}: enter positive minimum half-width",v.id))?;
         let max=number(&v.max_half_width).ok_or_else(||format!("{}: enter positive maximum half-width",v.id))?;
         let cost=number(&v.cost_coefficient).ok_or_else(||format!("{}: enter positive cost coefficient",v.id))?;
-        if min>max||v.source.trim().is_empty(){return Err(format!("{}: ordered widths and source required",v.id))}
-        rows.push(json!({"id":v.id,"unit":"mm","source":v.source.trim(),"min_half_width":min,"max_half_width":max,"cost_coefficient":cost}));
+        if min>max||v.source.trim().is_empty()||v.unit.trim().is_empty(){return Err(format!("{}: ordered widths and source required",v.id))}
+        rows.push(json!({"id":v.id,"unit":v.unit,"source":v.source.trim(),"min_half_width":min,"max_half_width":max,"cost_coefficient":cost}));
     }
     Ok(json!({"cost_model_source":d.cost_model_source.trim(),"variables":rows}))
 }
@@ -190,7 +190,7 @@ pub fn attach_policy(project:&Project,draft:&PolicyDraft,confirmed:bool,dir:&Pat
     let policy=policy_value(draft)?;
     let original=prepare_policy(project)?;
     if original.report_sha256!=draft.report_sha256||original.inputs!=draft.inputs||original.executable!=draft.executable||
-        original.rows.len()!=draft.rows.len()||original.rows.iter().zip(&draft.rows).any(|(a,b)|a.id!=b.id||a.current_bounds_mm!=b.current_bounds_mm){
+        original.rows.len()!=draft.rows.len()||original.rows.iter().zip(&draft.rows).any(|(a,b)|a.id!=b.id||a.unit!=b.unit||a.current_bounds!=b.current_bounds){
         return Err("shared calculation changed; rebuild allocation policy".into())
     }
     if original.inputs.len()!=6{return Err("shared calculation input schema mismatch".into())}

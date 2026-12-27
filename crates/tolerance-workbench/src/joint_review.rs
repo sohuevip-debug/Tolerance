@@ -262,3 +262,46 @@ pub fn observation_template(project:&Project)->Result<Value,String>{
     if ids.is_empty()||ids.len()!=units.len(){return Err("invalid variable order".into())}
     Ok(json!({"document_key":r.document_key,"variable_ids":ids,"variable_units":units,"source_kind":"","source":"","records":[]}))
 }
+
+use crate::shared_review::{PolicyDraft,PolicyRow,policy_value};
+pub fn prepare_policy(project:&Project)->Result<PolicyDraft,String>{
+    let r=latest(project,Job::JointFit)?;
+    let input=r.inputs.get(3).ok_or("missing joint model")?;
+    let reviewed:tolerance_assembly::joint_fit::Scenario=read_json(&input.path,MAX_JSON)?;
+    if stamp(&input.path)?!=*input{return Err("joint source model changed".into())}
+    let ids=r.payload["projected_sdt"]["variable_ids"].as_array().ok_or("missing variable IDs")?;
+    let units=r.payload["projected_sdt"]["variable_units"].as_array().ok_or("missing variable units")?;
+    if ids.len()!=reviewed.inputs.len()||units.len()!=ids.len()||ids.is_empty()||ids.len()>128{return Err("joint variable order mismatch".into())}
+    let mut rows=Vec::new();
+    for (i,x) in reviewed.inputs.iter().enumerate(){
+        let v=&x.variable;
+        if ids[i].as_str()!=Some(v.id.as_str())||units[i].as_str()!=Some(v.unit.as_str())||!pair([v.lower,v.upper]){
+            return Err("joint variable identity, unit or bounds mismatch".into())
+        }
+        rows.push(PolicyRow{id:v.id.clone(),unit:v.unit.clone(),current_bounds:[v.lower,v.upper],
+            source:String::new(),min_half_width:String::new(),max_half_width:String::new(),cost_coefficient:String::new()});
+    }
+    Ok(PolicyDraft{report_sha256:report_hash(r)?,inputs:r.inputs.clone(),executable:r.executable.clone(),cost_model_source:String::new(),rows})
+}
+pub fn attach_policy(project:&Project,d:&PolicyDraft,confirmed:bool,dir:&Path)->Result<Attachment,String>{
+    if !confirmed{return Err("confirm mixed allocation bounds and surrogate cost assumptions".into())}
+    let policy=policy_value(d)?;let current=prepare_policy(project)?;
+    if current.report_sha256!=d.report_sha256||current.inputs!=d.inputs||current.executable!=d.executable||
+        current.rows.len()!=d.rows.len()||current.rows.iter().zip(&d.rows).any(|(a,b)|a.id!=b.id||a.unit!=b.unit||a.current_bounds!=b.current_bounds){
+        return Err("joint result or variable order changed".into())
+    }
+    fs::create_dir(dir).map_err(|e|e.to_string())?;
+    let result=(||{
+        let root=fs::canonicalize(dir).map_err(|e|e.to_string())?;let path=root.join("joint-allocation-policy.json");
+        write_json(&path,&policy)?;let policy_stamp=stamp(&path)?;
+        write_json(&root.join("joint-allocation-source.json"),&json!({"status":"reviewed_mixed_allocation_request_not_calculated",
+            "source_report_sha256":current.report_sha256,"source_inputs":current.inputs,"source_executable":current.executable,"policy":policy_stamp}))?;
+        let again=prepare_policy(project)?;
+        if again.report_sha256!=current.report_sha256||again.inputs!=current.inputs||again.executable!=current.executable||stamp(&path)?!=policy_stamp{
+            return Err("joint allocation inputs changed during export".into())
+        }
+        Ok(Attachment{paths:vec![current.inputs[3].path.clone(),path],directory:root})
+    })();
+    if result.is_err(){for name in ["joint-allocation-policy.json","joint-allocation-source.json"]{let _=fs::remove_file(dir.join(name));}let _=fs::remove_dir(dir);}
+    result
+}
