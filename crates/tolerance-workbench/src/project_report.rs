@@ -47,8 +47,8 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         "baseline_index","cost_change_from_baseline","termination","joint_pass_shortfall","unknown_fraction_excess"]);
     metrics(out,v,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds","unknown_fraction"]);
     if let Some(q)=v.get("quality"){metrics(out,q,&["accepted","rejected","out_of_box","unresolved_in_box","all_records_pass_fraction_bounds"]);}
-    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingDatumDiagnostics){
-        let q=if r.job==Job::FloatingJointAllocationRebuild{if v["reanalysis"].is_null(){&v["original_review"]["analysis"]["case_qualification"]}else{&v["reanalysis"]["case_qualification"]}}else if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
+    if matches!(r.job,Job::FloatingCaseQualification|Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingTargetConflicts|Job::FloatingManufacturingProjection|Job::FloatingJointProjection|Job::FloatingJointAllocation|Job::FloatingJointAllocationReview|Job::FloatingAdaptiveProjection|Job::FloatingBoxExpansion|Job::FloatingJointAllocationRebuild|Job::FloatingHighdimensional|Job::FloatingObservedCover|Job::FloatingDatumDiagnostics){
+        let q=if r.job==Job::FloatingJointAllocationRebuild{if v["reanalysis"].is_null(){&v["original_review"]["analysis"]["case_qualification"]}else{&v["reanalysis"]["case_qualification"]}}else if matches!(r.job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview|Job::FloatingObservedCover){&v["analysis"]["case_qualification"]}else{&v["case_qualification"]};
         metrics(out,q,&["basis","witnessed","infeasible_in_model","unresolved","outside_domain","finite_existence_bounds"]);
         out.push_str("\n| Fixed case | Numerical qualification | Selected search nodes | Base diagnosis |\n|---|---|---|---|\n");
         for t in q["cases"].as_array().into_iter().flatten(){
@@ -180,6 +180,29 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
             metrics(out,&v["reanalysis"]["joint_allocation"],&["status","pareto_option_ids","unresolved_option_ids"]);
             metrics(out,&v["revised_model_draft"],&["parent_revision_id","proposed_revision_id","selected_option_id","revised_anchor"]);
             out.push_str("\nFresh single-option reconstruction is not a new global Pareto comparison or release. Original scenario unchanged.\n");
+        }else if r.job==Job::FloatingHighdimensional{
+            let d=&v["highdimensional"];
+            metrics(out,d,&["axes","candidate_box","status","full_fixed_adjustable_proof","crossing_structural_edges","universal_counterexample_block_ids"]);
+            metrics(out,&d["full_result"],&["status","fixed_adjustable_box_certificate"]);
+            out.push_str("\n| Block | Component | Axis indices | Cross-block neighbors | Conditional status |\n|---|---|---|---|---|\n");
+            for t in d["blocks"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["component_id"]),first(t,&["axis_indices"]),first(t,&["crossing_neighbor_axis_indices"]),first(t,&["status"]));
+            }
+            out.push_str("\nConditional local slices do not establish full joint feasibility. No automatic dimensional reduction.\n");
+        }else if r.job==Job::FloatingObservedCover{
+            metrics(out,v,&["reviewer","source","comparability_evidence","variable_order","variable_units","requires_engineering_confirmation"]);
+            metrics(out,&v["analysis"]["adaptive_projection"],&["root_intervals","cover_status"]);
+            out.push_str("\n| Route | Source kind | Total weighted units | Witnessed model | Excluded model | Unknown | Finite numeric bounds |\n|---|---|---|---|---|---|---|\n");
+            for t in v["routes"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} |",first(t,&["id"]),first(t,&["source_kind"]),first(t,&["total_units"]),first(t,&["model_witnessed_units"]),first(t,&["model_excluded_units"]),first(t,&["unknown_units"]),first(t,&["finite_weight_fraction_bounds"]));
+            }
+            for t in v["routes"].as_array().into_iter().flatten(){
+                let _=writeln!(out,"\nRoute {}: complete record association weight {}",first(t,&["id"]),first(t,&["complete_record_weight_for_association"]));
+                for a in t["descriptive_associations"].as_array().into_iter().flatten(){
+                    let _=writeln!(out,"- {}: descriptive weighted Pearson {}",first(a,&["variable_ids"]),first(a,&["descriptive_weighted_pearson"]));
+                }
+            }
+            out.push_str("\nSupplied weighted finite record bounds only, not population yield or actual physical qualification. Full record evidence remains in the raw report.\n");
         }else if r.job==Job::FloatingDatumDiagnostics{
             let d=&v["datum_diagnostics"];
             metrics(out,d,&["recovered_model_witnesses","contradictory_classifications","requires_engineering_confirmation"]);

@@ -51,7 +51,7 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
     let mut highlight=false;
     let q=if job==Job::FloatingJointAllocationRebuild{
         if report["reanalysis"].is_null(){&report["original_review"]["analysis"]["case_qualification"]}else{&report["reanalysis"]["case_qualification"]}
-    }else if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
+    }else if matches!(job,Job::FloatingCaseProcessOptions|Job::FloatingCaseSensitivity|Job::FloatingCaseInteractions|Job::FloatingCaseCoalitions|Job::FloatingJointAllocationReview|Job::FloatingObservedCover){&report["analysis"]["case_qualification"]}else{&report["case_qualification"]};
     ui.heading("Selected common-configuration qualification");
     ui.small("Fixed manufacturing offsets and shared adjustable columns in a reviewed first-order numerical model; no physical seating or manufacturing-yield certificate.");
     ui.label(format!("Witnessed {} · infeasible in model {} · unresolved {} · outside domain {}",text(&q["witnessed"]),text(&q["infeasible_in_model"]),text(&q["unresolved"]),text(&q["outside_domain"])));
@@ -271,6 +271,45 @@ pub fn show(ui:&mut egui::Ui,job:Job,report:&Value,item:&Value,selected:&mut Opt
         let draft=&report["revised_model_draft"];
         if !draft.is_null(){ui.label(format!("Draft revision {} → {} · fresh anchor {}",text(&draft["parent_revision_id"]),text(&draft["proposed_revision_id"]),text(&draft["revised_anchor"])));}
         ui.colored_label(Color32::YELLOW,"Separate draft only; no changes to current geometry, PMI, or released model.");
+    }else if job==Job::FloatingHighdimensional{
+        let d=&report["highdimensional"];
+        ui.heading("High-dimensional joint candidate");
+        ui.label(format!("{} · full fixed-adjustable proof {} · crossing structural edges {}",text(&d["status"]),text(&d["full_fixed_adjustable_proof"]),text(&d["crossing_structural_edges"])));
+        ui.label(format!("Axis order {} · candidate box {}",text(&d["axes"]),text(&d["candidate_box"])));
+        ui.label(format!("Conditional counterexample blocks {}",text(&d["universal_counterexample_block_ids"])));
+        ui.collapsing("Full joint numerical result",|ui|case(ui,&d["full_result"]));
+        for c in d["components"].as_array().into_iter().flatten(){
+            ui.label(format!("Structural component {} · axes {} · edges {}",text(&c["id"]),text(&c["axis_indices"]),text(&c["structural_edge_count"])));
+        }
+        if !item["result"].is_null(){
+            ui.label(format!("Block {} · axes {} · crossing neighbors {} · {}",text(&item["id"]),text(&item["axis_indices"]),text(&item["crossing_neighbor_axis_indices"]),text(&item["status"])));
+            ui.label(format!("Conditional sub-box {}",text(&item["intervals"])));
+            case(ui,&item["result"]);
+        }
+        ui.small("Block witnesses cannot be combined. Structural separation does not establish independence or automatic variable elimination.");
+    }else if job==Job::FloatingObservedCover{
+        let d=&report["analysis"]["adaptive_projection"];
+        ui.heading("External joint-record finite assessment");
+        ui.label(format!("Fresh cover {} · root {} · axes {}",text(&d["cover_status"]),text(&d["root_intervals"]),text(&d["axes"])));
+        ui.label(format!("Route {} · {} · source {}",text(&item["id"]),text(&item["source_kind"]),text(&item["source"])));
+        ui.label(format!("Units {} · numerical witnessed {} · excluded {} · unknown {} · unrepresented {}",text(&item["total_units"]),text(&item["model_witnessed_units"]),text(&item["model_excluded_units"]),text(&item["unknown_units"]),text(&item["unrepresented_units"])));
+        ui.label(format!("Finite weighted numerical existence bounds {}",text(&item["finite_weight_fraction_bounds"])));
+        ui.collapsing("Descriptive complete-record associations",|ui|{
+            ui.label(format!("Complete record weight {}",text(&item["complete_record_weight_for_association"])));
+            for a in item["descriptive_associations"].as_array().into_iter().flatten(){
+                ui.label(format!("{} · weighted Pearson {}",text(&a["variable_ids"]),text(&a["descriptive_weighted_pearson"])));
+            }
+        });
+        ui.collapsing("External record evidence",|ui|{
+            for r in item["records"].as_array().into_iter().flatten(){
+                ui.collapsing(format!("{} · count {} · {}",text(&r["id"]),text(&r["multiplicity"]),text(&r["status"])),|ui|{
+                    ui.label(format!("Supporting nodes {} · anchor witness {} · outside variables {} · changed unselected {}",
+                        text(&r["supporting_node_ids"]),text(&r["anchor_witness_used"]),text(&r["outside_model_variable_ids"]),text(&r["changed_unselected_variable_ids"])));
+                    ui.label(format!("Evidence {}",text(&r["evidence"])));
+                });
+            }
+        });
+        ui.small("Supplied finite joint records only. No imputation, physical manufactured pass rate or population-yield estimate.");
     }else if job==Job::FloatingDatumDiagnostics{
         let d=&report["datum_diagnostics"];
         ui.heading(format!("Counterfactual datum stage · {} / {}",text(&item["frame_id"]),text(&item["priority"])));

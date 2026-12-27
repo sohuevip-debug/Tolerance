@@ -840,3 +840,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### External weighted joint-record cover assessment (development only)
 - `--floating-observed-cover trim.json cylinders.json request.json`: 1–8 explicitly sourced measured or externally simulated routes, up to 4096 joint records with integer frequency weights, exact variable order/native units and explicit unrepresented counts. Fresh adaptive cover applies only to complete in-model records with all unselected coordinates equal to anchor and selected coordinates inside root. Match sufficient/excluded cells or exact joint witness; uncertain rows remain unknown, no imputation. Weighted finite existence bounds, coverage reasons and descriptive weighted Pearson on complete rows, not a population distribution, production quality or causal correlation. No DFM inference or tests.
+
+### High-dimensional and external-record workbench (development only)
+- Add 78th and 79th jobs. Present complete high-dimensional joint search separately from block slices, structural cross-block neighbors and universal counterexamples; present external record finite weighted bounds, route source types, exact cover-node/anchor evidence and descriptive associations. Existing native face links and stamped raw/engineering report retained. No inferred process data or tests.
