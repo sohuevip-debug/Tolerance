@@ -71,7 +71,7 @@ fn reserve(seen:&mut BTreeSet<(&'static str,String)>,category:&'static str,id:&s
     if !present(id)||!present(e)||!seen.insert((category,id.to_owned())){return Err("duplicate, empty or undocumented scenario edit".into())}
     Ok(())
 }
-fn findings(a:&graph::Report)->BTreeSet<ConflictFinding>{
+pub(crate) fn findings(a:&graph::Report)->BTreeSet<ConflictFinding>{
     let mut out=BTreeSet::new();
     for g in a.equivalent_measurement_limit_groups.iter().filter(|q|q.conflicting){
         let mut ids:Vec<_>=g.members.iter().map(|m|m.measurement_id.clone()).collect();ids.sort();ids.dedup();
