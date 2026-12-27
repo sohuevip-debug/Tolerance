@@ -600,3 +600,6 @@ The same bounded solver, shared manufacturing variables, assembly and datum cons
 
 ### Nonlinear parametric process quality (development only)
 - `--brep exchange.json --parametric-quality scenario.json`: reuse shared correlated Gaussian RNG/PSD factor or complete joint empirical records. Re-solve each in-box sample from same nominal seed with optional cold retry, retain out-of-domain and unresolved cases as unknown. Per-measurement conditional moments, quantiles, input/output covariance, associations, bounded issue traces and finite-record pass fraction range; Wilson interval only for all-classified Gaussian model samples. Bounded work; no production-yield, global feasibility or physical collision claim. No compile/tests.
+
+### Non-Gaussian joint process (development only)
+- `parametric-quality` process kind `gaussian_copula`: ordered variable IDs, per-variable evidence, explicit normal/uniform/triangular/discrete marginals and latent Gaussian correlation. Reuse PSD factor, deterministic RNG and normal CDF; inverse marginal transforms, no inferred independence or correlation. Latent correlation is not transformed physical Pearson correlation; observed covariance reported separately. Same unknown-case accounting and simulated-record Wilson interval only if every record classifies. No compile/tests.

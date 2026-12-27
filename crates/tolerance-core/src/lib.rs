@@ -286,3 +286,5 @@ pub mod process_records;
 pub mod pareto;
 
 pub mod bounded_envelope;
+
+pub mod copula_records;

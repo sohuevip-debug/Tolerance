@@ -2,19 +2,36 @@
 //! assembly model. Local solve failures and outside-domain samples are unknown,
 //! not manufacturing defects. Every record uses the same nominal start policy.
 use serde::{Deserialize,Serialize};
-use tolerance_core::{mixed::Process,process_records::{self,Moments,Association,Covariance}};
+use tolerance_core::{mixed::Process,copula_records,process_records::{self,Moments,Association,Covariance}};
 use tolerance_drafton_bridge::exchange::Exchange;
 use crate::parametric_propagation::{self as propagation,Model,CaseReport};
 #[derive(Debug,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub model:propagation::Scenario,
-    pub process:Process,
+    pub process:ProcessInput,
     /// Optional same nominal continuation seed for every record; retry cold
     /// when local solve is unresolved. Never seed from the previous record.
     pub nominal_warm_start:bool,
     /// Store first N nonpassing/unresolved/outside examples for diagnosis.
     pub max_trace_records:usize,
+}
+#[derive(Debug,Deserialize)]
+#[serde(untagged)]
+pub enum ProcessInput{Existing(Process),Copula(CopulaInput)}
+#[derive(Debug,Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum CopulaInput{GaussianCopula{model:copula_records::Model}}
+impl ProcessInput{
+    fn metadata(&self)->Result<process_records::Metadata,String>{
+        match self{Self::Existing(p)=>process_records::metadata(p),Self::Copula(CopulaInput::GaussianCopula{model})=>copula_records::metadata(model)}
+    }
+    fn visit(&self,ids:&[String],max_records:usize,consume:impl FnMut(&[f64])->Result<(),String>)->Result<process_records::Metadata,String>{
+        match self{
+            Self::Existing(p)=>process_records::visit(p,ids.len(),max_records,consume),
+            Self::Copula(CopulaInput::GaussianCopula{model})=>copula_records::visit(model,ids,max_records,consume),
+        }
+    }
 }
 #[derive(Debug,Serialize)]
 pub struct ProcessTrace{
@@ -41,6 +58,7 @@ pub struct Report{
     /// record set, not confidence bounds on physical production yield.
     pub all_records_pass_fraction_bounds:[f64;2],
     pub gaussian_model_wilson_95:Option<[f64;2]>,
+    pub simulated_model_wilson_95:Option<[f64;2]>,
     pub measurements:Vec<MeasurementQuality>,
     pub resolved_input_covariance:Option<Vec<Vec<f64>>>,
     pub resolved_measurement_covariance_mm2:Option<Vec<Vec<f64>>>,
@@ -52,7 +70,8 @@ fn quantiles(v:&mut [f64])->Option<[f64;3]>{
     Some([0.05_f64,0.5,0.95].map(|p|v[((p*v.len() as f64).ceil() as usize).saturating_sub(1).min(v.len()-1)]))
 }
 pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
-    let meta=process_records::metadata(&s.process)?;
+    let meta=s.process.metadata()?;
+    let ids:Vec<_>=s.model.variables.iter().map(|v|v.id.clone()).collect();
     let n=s.model.variables.len();let m=s.model.measurements.len();
     if meta.records>4096||s.max_trace_records>256||meta.records.saturating_mul(n.max(1)).saturating_mul(m.max(1))>10_000_000{
         return Err("nonlinear process record or attribution budget exceeded".into())
@@ -69,7 +88,7 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
     let mut outside=0usize;let mut unresolved=0usize;let mut pass=0usize;let mut fail=0usize;
     let mut cold_retries=0usize;let mut index=0usize;let mut traces=Vec::new();let mut omitted=0usize;
     let mut trace=|t:ProcessTrace|{if traces.len()<s.max_trace_records{traces.push(t)}else{omitted+=1}};
-    process_records::visit(&s.process,n,4096,|x|{
+    s.process.visit(&ids,4096,|x|{
         let i=index;index+=1;
         if x.iter().zip(&s.model.variables).any(|(x,v)|*x<v.lower||*x>v.upper){
             outside+=1;trace(ProcessTrace{record_index:i,values:x.to_vec(),classification:"outside_reviewed_manufacturing_domain",
@@ -104,13 +123,14 @@ pub fn evaluate(exchange:&Exchange,s:&Scenario)->Result<Report,String>{
         observed_mean_mm:moments[i].mean(),observed_sample_sigma_mm:moments[i].sigma(),observed_range_mm:moments[i].range(),
         observed_p05_p50_p95_mm:quantiles(&mut outputs[i]),pearson_by_variable:associations[i].iter().map(|a|a.pearson()).collect(),
     }).collect();
-    let gaussian_model_wilson_95=if meta.seed.is_some()&&unknown==0{process_records::wilson_95(pass,index)}else{None};
-    Ok(Report{document_key:exchange.document_key.clone(),basis:"Joint Gaussian or empirical records with shared variables; finite local pose/sliding solve for each in-box record; resolved-only moments and associations are conditional; unknown records retained in finite-sample pass bounds; no physical yield certification, independent-fit guarantee or full solid interference",
+    let simulated_model_wilson_95=if meta.seed.is_some()&&unknown==0{process_records::wilson_95(pass,index)}else{None};
+    let gaussian_model_wilson_95=if meta.method=="joint_gaussian_scenario"{simulated_model_wilson_95}else{None};
+    Ok(Report{document_key:exchange.document_key.clone(),basis:"Joint Gaussian, explicit Gaussian-copula marginals or empirical records with shared variables; finite local pose/sliding solve for each in-box record; resolved-only moments and associations are conditional; unknown records retained in finite-sample pass bounds; no physical yield certification, independent-fit guarantee or full solid interference",
         process:meta,variable_order:s.model.variables.iter().map(|v|v.id.clone()).collect(),
         measurement_order:s.model.measurements.iter().map(|m|m.id.clone()).collect(),nominal,
         in_box:index-outside,out_of_box:outside,locally_resolved:resolved,unresolved_in_box:unresolved,
         accepted:pass,rejected:fail,cold_retries,resolved_only_pass_fraction:(resolved>0).then(||pass as f64/resolved as f64),
         all_records_pass_fraction_bounds:[pass as f64/index as f64,(pass+unknown) as f64/index as f64],
-        gaussian_model_wilson_95,measurements,resolved_input_covariance:cv_in.sample_matrix(),
+        gaussian_model_wilson_95,simulated_model_wilson_95,measurements,resolved_input_covariance:cv_in.sample_matrix(),
         resolved_measurement_covariance_mm2:cv_out.sample_matrix(),traces,omitted_trace_records:omitted})
 }
