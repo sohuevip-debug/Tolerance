@@ -1,7 +1,7 @@
 //! Cylindrical size-fit drafting using exact full-band/material-side evidence.
 //! Diameter-specific catalogs are supplied by the caller; linear dimension
 //! tables are never silently assumed applicable to holes or shafts.
-use crate::{approval::Origin,catalog::{self,Catalog,Context,OccurrenceContext},contact::TrimInput,fit::{self,CylinderTrimInput,FitCandidate,FitPolicy},radial::{self,RadialScenario},semantic::{self,LinearRanker}};
+use crate::{approval::Origin,catalog::{self,Catalog,Context,OccurrenceContext},contact::{self,TrimInput,ContactPolicy},fit::{self,CylinderTrimInput,FitCandidate,FitPolicy},radial::{self,RadialScenario},semantic::{self,LinearRanker}};
 use serde::Deserialize;
 use serde_json::{json,Value};
 use std::collections::BTreeMap;
@@ -51,13 +51,18 @@ fn suggestion(key:&FaceKey,d:f64,table:&Catalog,ctx:&BTreeMap<&str,&OccurrenceCo
         "lower_deviation_mm":rule.map(|r|r.lower_mm),"upper_deviation_mm":rule.map(|r|r.upper_mm),"origin":origin})
 }
 pub fn draft(scene:&ValidatedScene,planes:&TrimInput,trim:&CylinderTrimInput,request:&Request,model:&LinearRanker,tables:&DiameterCatalogs,ctx:&Context)->Result<Value,String>{
-    let ranked=semantic::rank(semantic::features(scene,planes,trim,model.reference_length_mm)?,model)?;
-    draft_ranked(scene,trim,request,&ranked,tables,ctx)
+    let contacts=contact::discover(scene,planes,ContactPolicy::default())?;
+    let fits=fit::discover(scene,trim,FitPolicy::default())?;
+    let ranked=semantic::rank(semantic::features_with_relations(scene,model.reference_length_mm,&contacts,&fits)?,model)?;
+    draft_with_fits(scene,trim,request,&ranked,tables,ctx,&fits)
 }
 pub(crate) fn draft_ranked(scene:&ValidatedScene,trim:&CylinderTrimInput,request:&Request,ranked:&semantic::RankReport,tables:&DiameterCatalogs,ctx:&Context)->Result<Value,String>{
+    let report=fit::discover(scene,trim,FitPolicy::default())?;
+    draft_with_fits(scene,trim,request,ranked,tables,ctx,&report)
+}
+pub(crate) fn draft_with_fits(scene:&ValidatedScene,trim:&CylinderTrimInput,request:&Request,ranked:&semantic::RankReport,tables:&DiameterCatalogs,ctx:&Context,report:&fit::FitReport)->Result<Value,String>{
     if request.document_key!=scene.document_key||request.max_targets==0||request.max_targets>100{return Err("invalid radial drafting policy".into())}
     let context=contexts(scene,tables,ctx)?;
-    let report=fit::discover(scene,trim,FitPolicy::default())?;
     if report.truncated{return Err("incomplete fit evidence".into())}
     if ranked.document_key!=scene.document_key{return Err("rank revision mismatch".into())}
     let fits:BTreeMap<_,_>=report.candidates.iter().map(|f|((&f.hole,&f.shaft),f)).collect();

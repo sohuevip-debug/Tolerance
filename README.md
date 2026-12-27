@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md) · [Development plan](docs/ROADMAP.md)
 
-**Status: Phase 1 foundational implementation, not a complete EZtol replacement.**
+**Status: active development; native integration and engineering validation are incomplete. Not a complete EZtol replacement.**
 
 A Rust-native engineering tolerance-stackup engine intended to integrate with [Drafton](https://github.com/sohuevip-debug/Drafton), reusing its CAD-IR/OCCT exact B-Rep pipeline. The long-term scope is no-PMI assembly interpretation, engineering relation graphs, automatic functional stack-up extraction, AI-assisted engineering semantics, deterministic tolerance solvers, statistical quality prediction and cost-aware allocation.
 
@@ -15,8 +15,8 @@ A Rust-native engineering tolerance-stackup engine intended to integrate with [D
 - Inverse RSS tolerance allocation with explicit process bounds, known sensitivities and a declared cost surrogate.
 - Headless CLI, fixtures and unit tests; standalone Windows/Linux CI.
 
-## Not implemented yet
-Direct runtime loading of Drafton documents/STEP; CAD assembly contact discovery; automatic functional datum selection; AI trained models; automatic standards-library allocation; 2D/3D tolerance solvers; GD&T semantics; process-data-backed quality prediction; optimization; Drafton ribbon and visualization. These are tracked in docs/ROADMAP.md.
+## Current development boundary
+Drafton native STEP export is staged on its separate integration branch; Tolerance provides a standalone desktop workbench and existing analytical, parametric, semantic, GD&T, quality and allocation workflows. Native compilation and real industrial STEP validation, trained industrial model weights, full standards conformance, arbitrary trimmed geometry coverage and measured production-quality validation remain open. See docs/ROADMAP.md. Historical batches below describe their state when introduced, not current overall completion.
 
 ## Build
 ```bash
