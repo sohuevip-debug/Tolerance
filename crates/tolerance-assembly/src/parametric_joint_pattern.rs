@@ -24,7 +24,8 @@ pub struct Request{pub analysis:joint::Request,pub patterns:Vec<Group>}
 #[derive(Debug,Serialize)]
 pub struct CasePattern{
     pub case_id:String,pub status:&'static str,pub missing_check_ids:Vec<String>,
-    pub observations_source:Option<String>,pub evaluation:Option<Value>,\n    pub diagnostic:Option<String>,pub unresolved_member_details:Vec<UnresolvedMember>,
+    pub observations_source:Option<String>,pub evaluation:Option<Value>,
+    pub diagnostic:Option<String>,pub unresolved_member_details:Vec<UnresolvedMember>,
 }
 #[derive(Debug,Serialize)]
 pub struct UnresolvedMember{pub check_id:String,pub status:&'static str,pub diagnostic:Option<String>}

@@ -152,7 +152,7 @@ pub struct MultiPinTrace{
     pub common_basis_world:[V;2],pub rotation_axis_world:V,pub gauge_column_indices:[usize;3],
     pub gauge_coefficients_mm_per_unit:Vec<[[Vec<f64>;2];2]>,
 }
-#[derive(Debug,Deserialize)]
+#[derive(Debug,Deserialize,Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scenario{
     pub mobility:MobilityScenario,pub reviewer:String,pub source:String,pub confirmed_linear_model:bool,

@@ -22,7 +22,8 @@ pub struct Proposal {
     pub document_key:String,
     pub edges:Vec<ProposedEdge>,
     pub nominal_mm:f64,
-    /// Number of eligible same-occurrence pairs represented implicitly.\n    pub checked_dimension_pairs:usize,
+    /// Number of eligible same-occurrence pairs represented implicitly.
+    pub checked_dimension_pairs:usize,
     pub status:&'static str,
 }
 /// Shortest edge-count path in a bounded graph. The shortest path is not

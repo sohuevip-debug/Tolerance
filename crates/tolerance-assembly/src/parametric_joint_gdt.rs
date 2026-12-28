@@ -64,7 +64,8 @@ pub struct Request{
 #[derive(Debug,Serialize)]
 pub struct FrameTrace{
     pub datum_system_id:String,pub mode:&'static str,pub definition_evidence:String,
-    pub locator_observations_source:Option<String>,pub nominal:gdt::Frame,pub located:Option<gdt::Frame>,pub diagnostic:Option<String>,\n    pub locator_diagnostics:Option<LocatorDiagnostics>,
+    pub locator_observations_source:Option<String>,pub nominal:gdt::Frame,pub located:Option<gdt::Frame>,pub diagnostic:Option<String>,
+    pub locator_diagnostics:Option<LocatorDiagnostics>,
 }
 #[derive(Debug,Serialize)]
 pub struct LocatorDiagnostics{

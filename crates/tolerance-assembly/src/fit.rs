@@ -37,7 +37,8 @@ pub struct FitCandidate {
 pub struct FitReport {
     pub candidates:Vec<FitCandidate>,
     pub skipped_unsupported:usize,
-    /// Cross-occurrence, opposite material-side pairs evaluated.\n    pub checked_pairs:usize,pub truncated:bool,
+    /// Cross-occurrence, opposite material-side pairs evaluated.
+    pub checked_pairs:usize,pub truncated:bool,
 }
 #[derive(Clone,Copy)]
 pub struct FitPolicy {

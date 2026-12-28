@@ -34,7 +34,8 @@ pub struct ContactCandidate {
 #[derive(Debug,Serialize)]
 pub struct ContactReport {
     pub candidates:Vec<ContactCandidate>,
-    /// Cross-occurrence pairs evaluated; same-body pairs are ineligible.\n    pub checked_pairs:usize,
+    /// Cross-occurrence pairs evaluated; same-body pairs are ineligible.
+    pub checked_pairs:usize,
     pub truncated:bool,
     pub skipped_unsupported:usize,
 }
