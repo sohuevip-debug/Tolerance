@@ -104,14 +104,55 @@ fn ids(v:&Value)->String{
     if a.len()>32{let _=write!(result," (+{} more; see JSON)",a.len()-32);}
     result
 }
+fn render_review(out:&mut String,r:&Value){
+    metrics(out,r,&["reviewer","source","scope_evidence","model_id","training_data_id","candidate_search_incomplete","omitted_search_pairs","omitted_draft_contacts","unselected_ranked_pairs","pairs_without_retained_candidates","scope_coverage_gaps_reported","requires_scalar_conflict_resolution_before_use","pose_only_sliding_contacts_excluded"]);
+    let _=writeln!(out,"- Unselected occurrences: {}",ids(&r["unselected_occurrences"]));
+    if let Some(a)=r.get("structural_review_advisories").filter(|a|a.is_object()){
+        out.push_str("\n### Structural review advisories\n");
+        for k in ["cross_component_target_ids","targets_with_multiple_equally_near_references","targets_with_unbound_endpoint_faces","targets_without_potential_nonfixed_variables","nonfixed_variables_without_structural_target_link","nonzero_fixed_occurrences"]{
+            let _=writeln!(out,"- {}: {}",cell(k),ids(&a[k]));
+        }
+        metrics(out,a,&["multiply_bound_nonfixed_effect_channel_count","equivalent_nonfixed_variable_action_count"]);
+    }
+    out.push_str("\n| Reviewed mate | Candidate index | Original role | Confirmed role | Raw score margin | Originally abstained | Override evidence |\n|---|---:|---|---|---:|---|---|\n");
+    for t in r["traces"].as_array().into_iter().flatten().take(256){
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} |",first(t,&["mate_id"]),first(t,&["ranked_candidate_index"]),first(t,&["original_role"]),first(t,&["confirmed_role"]),first(t,&["score_margin"]),first(t,&["original_abstention"]),first(t,&["override_evidence"]));
+    }
+    out.push_str("\nAI rank is not engineering evidence or a calibrated probability. Review is scoped to selected candidates, and does not establish numerical feasibility.\n");
+}
+fn render_allocation_advice(out:&mut String,v:&Value){
+    let a=&v["allocation"];let r=&v["structural_policy_advice"];
+    metrics(out,a,&["status","cost_unit","baseline_index","recommended_index","cost_change_from_baseline","nominal_within_all_limits"]);
+    metrics(out,r,&["sample_qualified_alternative_count","equivalent_nonfixed_action_pair_count","all_numeric_gates_individually_reachable","numeric_gates_jointly_reachable","sample_recommendation_without_detected_scalar_conflicts"]);
+    let _=writeln!(out,"- Nonfixed variables without structural target link: {}",ids(&r["nonfixed_variables_without_structural_target_link"]));
+    out.push_str("\n| Policy gate | Target | Required | Best observed | Satisfying alternatives | Best alternative |\n|---|---|---:|---:|---:|---:|\n");
+    for g in r["policy_gates"].as_array().into_iter().flatten().take(256){
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} |",first(g,&["gate"]),first(g,&["measurement_id"]),first(g,&["required"]),first(g,&["best_observed"]),first(g,&["satisfying_alternative_count"]),first(g,&["best_alternative_index"]));
+    }
+    if let Some(f)=r["scalar_conflict_findings"].as_array(){
+        let _=writeln!(out,"\nDetected scalar conflict findings: {}",f.len());
+        for x in f.iter().take(256){
+            let _=writeln!(out,"- {} · measurements {} · contacts {}",first(x,&["kind"]),ids(&x["measurement_ids"]),ids(&x["contact_ids"]));
+        }
+    }
+    if let Some(c)=v.get("recommended_vs_baseline").filter(|c|c.is_object()){
+        out.push_str("\n### Recommended evaluated option compared with baseline\n");
+        metrics(out,c,&["before_index","after_index","cost_delta_per_unit","before_joint_pass_bounds","after_joint_pass_bounds","joint_conservative_pass_fraction_delta","unknown_fraction_delta"]);
+    }else{out.push_str("\nNo sample-policy recommendation is available; the highest observed pass option is diagnostic only.\n");}
+    out.push_str("\n| Changed variable | Baseline level | Proposed level | Isolated pass change | Conditional pass change | Related targets | Equivalent nonfixed actions |\n|---|---|---|---:|---:|---|---|\n");
+    for c in v["changes"].as_array().into_iter().flatten().take(256){
+        let _=writeln!(out,"| {} | {} | {} | {} | {} | {} | {} |",first(c,&["variable_id"]),first(&c["baseline_level"],&["id"]),first(&c["recommended_level"],&["id"]),first(&c["isolated_from_baseline"],&["joint_conservative_pass_fraction_delta"]),first(&c["conditional_at_recommended_context"],&["joint_conservative_pass_fraction_delta"]),ids(&c["structurally_related_target_ids"]),ids(&c["equivalent_nonfixed_action_variable_ids"]));
+    }
+    out.push_str("\nSeparate gate attainment does not imply a simultaneously qualifying option. Finite evaluated alternatives are not global optimization, causal effects, inferred process capability or engineering release. No proposal is applied.\n");
+}
 fn render_workflow(out:&mut String,v:&Value){
     metrics(out,v,&["workflow_id","status","requested_stage","executed_stage","analysis_blocked_reason","structural_graph_location","engineering_release_authorized","cad_or_pmi_modified"]);
     if v.get("requested_stage").is_some()&&v["executed_stage"].is_null(){
         out.push_str("\nNumerical stage not executed. Review/correction evidence only.\n");
     }
     let r=&v["review"];
-    metrics(out,r,&["reviewer","source","model_id","training_data_id","candidate_search_incomplete","omitted_search_pairs","omitted_draft_contacts","unselected_ranked_pairs","pairs_without_retained_candidates","scope_coverage_gaps_reported","requires_scalar_conflict_resolution_before_use"]);
-    let _=writeln!(out,"- Unselected occurrences: {}\n- Additional reviewed measurement IDs: {}",ids(&r["unselected_occurrences"]),ids(&v["added_measurement_ids"]));
+    render_review(out,r);
+    let _=writeln!(out,"- Additional reviewed measurement IDs: {}",ids(&v["added_measurement_ids"]));
     let graph=v.get("structural_graph").filter(|g|g.is_object()).unwrap_or(&r["structural_audit"]);
     if graph.is_object(){
         metrics(out,graph,&["total_contact_cycle_rank","exact_scalar_limit_conflict_count","unbound_reviewed_face_count","sliding_contacts_excluded_from_scalar_checks"]);
@@ -369,10 +410,24 @@ fn render(out:&mut String,r:&Report)->Result<(),String>{
         }
         out.push_str("\nNumerical first-order witnesses only; no physical seated pose, yield or arbitrary whole-profile certification. Modeled profile sufficient limits rely on reviewed interpolation.\n");
     }else if r.job==Job::ParametricReviewPacket{
-        metrics(out,v,&["model_id","training_data_id","total_ranked_rows","omitted_review_rows","excluded_not_functional"]);
+        metrics(out,v,&["model_id","training_data_id","total_ranked_rows","omitted_review_rows","excluded_not_functional","eligible_pairs_without_selected_review"]);
+        out.push_str("\n| Occurrence pair | Eligible geometry / abstained / ranked | Selected geometry / abstained / ranked | Excluded nonfunctional |\n|---|---|---|---|\n");
+        for p in v["occurrence_pair_coverage"].as_array().into_iter().flatten().take(256){
+            let c=&p["counts"];
+            let _=writeln!(out,"| {} | {} / {} / {} | {} / {} / {} | {} |",ids(&p["occurrence_pair"]),first(c,&["eligible_geometry_review"]),first(c,&["eligible_abstained_review"]),first(c,&["eligible_ranked_review"]),first(c,&["selected_geometry_review"]),first(c,&["selected_abstained_review"]),first(c,&["selected_ranked_review"]),first(c,&["excluded_not_functional"]));
+        }
+        out.push_str("\nUnselected or omitted pairs are not negative training labels.\n");
     }else if r.job==Job::ParametricReviewRound{
         metrics(out,v,&["model_id","training_data_id","reviewed_confirmations","reviewed_corrections","reviewed_abstention_resolutions","deferred"]);
+        out.push_str("\n| Predicted role | Confirmed role | Geometry review required | Abstention reasons | Review status |\n|---|---|---|---|---|\n");
+        for c in v["comparisons"].as_array().into_iter().flatten().take(256){
+            let _=writeln!(out,"| {} | {} | {} | {} | {} |",first(c,&["predicted_role"]),first(c,&["confirmed_role"]),first(c,&["geometry_review_required"]),ids(&c["abstention_reasons"]),first(c,&["status"]));
+        }
         out.push_str("\nSelected reviewed records only, not model accuracy.\n");
+    }else if r.job==Job::ParametricReview{
+        render_review(out,v);
+    }else if r.job==Job::ParametricAllocationAdvice{
+        render_allocation_advice(out,v);
     }else if r.job==Job::ParametricWorkflow{
         render_workflow(out,v);
     }else if r.job==Job::ParametricJointPattern{
