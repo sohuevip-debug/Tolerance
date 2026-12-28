@@ -18,7 +18,7 @@ fn flag(v:&Value)->Result<bool,String>{v.as_bool().ok_or_else(||"missing boolean
 fn vector(v:&Value)->Result<[f64;3],String>{
     let a=v.as_array().ok_or("missing pose vector")?;
     if a.len()!=3{return Err("invalid pose vector length".into())}
-    let mut out=[0.;3];for i in 0..3{
+    let mut out=[0.0_f64;3];for i in 0..3{
         out[i]=a[i].as_f64().ok_or("nonnumeric pose vector")?;
         if !out[i].is_finite()||out[i].abs()>1e12{return Err("pose vector outside numeric domain".into())}
     }Ok(out)

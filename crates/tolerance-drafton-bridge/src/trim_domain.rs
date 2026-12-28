@@ -41,7 +41,7 @@ impl LinearTrim{
         let scale=u.into_iter().chain(v).fold(1.0_f64,|a,b|a.max(b.abs()));
         let guard=scale*1e-10;
         let mut inside=false;
-        for l in &self.loops{
+        for (li,l) in self.loops.iter().enumerate(){
             for i in 0..l.len(){
                 let a=l[i];let b=l[(i+1)%l.len()];
                 if let Some(boxes)=self.boundary_boxes.get(li){
